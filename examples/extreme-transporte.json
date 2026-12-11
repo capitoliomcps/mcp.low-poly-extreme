@@ -1,0 +1,83 @@
+{
+  "name": "extreme-transporte",
+  "preset": "studio",
+  "appearance": "clay",
+  "width": 960,
+  "height": 540,
+  "animation": {
+    "frames": 132,
+    "fps": 24
+  },
+  "camera": {
+    "location": [
+      -1.6,
+      -4.5,
+      2.0
+    ],
+    "target": [
+      0.65,
+      -0.08,
+      0.87
+    ],
+    "lens": 42
+  },
+  "objects": [
+    {
+      "id": "diretor",
+      "kind": "actor",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "appearance": "color",
+      "actor": {
+        "model": "male",
+        "color": "#406da3"
+      }
+    },
+    {
+      "id": "apoio",
+      "kind": "cube",
+      "location": [
+        0.32,
+        -0.56,
+        0
+      ],
+      "scale": [
+        0.37,
+        0.36,
+        0.84
+      ],
+      "appearance": "clay"
+    },
+    {
+      "id": "caixa",
+      "kind": "cube",
+      "location": [
+        0.32,
+        -0.56,
+        0.84
+      ],
+      "scale": [
+        0.26,
+        0.26,
+        0.24
+      ],
+      "color": "#d79135",
+      "appearance": "color"
+    }
+  ],
+  "physics_drop": "caixa",
+  "physics_carry": {
+    "actor": "diretor",
+    "support": "apoio",
+    "reach_at": 0.22,
+    "grab_at": 0.85,
+    "walk_at": 1.42,
+    "release_at": 3.28,
+    "stop_at": 4.12,
+    "distance": 1.28,
+    "lift": 0.04
+  }
+}

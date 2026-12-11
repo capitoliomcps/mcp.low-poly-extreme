@@ -1,0 +1,116 @@
+name: low-poly-director
+services:
+  low-poly:
+    build: .
+    image: low-poly-director:0.11.1
+    init: true
+    stdin_open: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777
+    user: "${LOW_POLY_UID:-1000}:${LOW_POLY_GID:-1000}"
+    environment:
+      HOME: /tmp
+      LOW_POLY_PUBLIC_WORKSPACE: ${LOW_POLY_OUTPUT_DIR:-}
+      LOW_POLY_PUBLIC_PROJECTS: ${LOW_POLY_PROJECTS_DIR:-${LOW_POLY_OUTPUT_DIR:-}}
+      LOW_POLY_RENDER_TIMEOUT_SECONDS: ${LOW_POLY_RENDER_TIMEOUT_SECONDS:-900}
+      LOW_POLY_UPDATE_CHECK: ${LOW_POLY_UPDATE_CHECK:-1}
+      LOW_POLY_COMPACT_HISTORY: ${LOW_POLY_COMPACT_HISTORY:-0}
+      LOW_POLY_RENDER_CACHE_MIB: ${LOW_POLY_RENDER_CACHE_MIB:-0}
+      LOW_POLY_HTTP_TOKEN: ${LOW_POLY_HTTP_TOKEN:-}
+      LOW_POLY_HTTP_PUBLIC_URL: ${LOW_POLY_HTTP_PUBLIC_URL:-}
+    volumes:
+      - type: bind
+        source: ${LOW_POLY_OUTPUT_DIR:-./output}
+        target: /workspace
+      - type: bind
+        source: ${LOW_POLY_PROJECTS_DIR:-${LOW_POLY_OUTPUT_DIR:-./output}}
+        target: /projects
+      - type: bind
+        source: ${LOW_POLY_LIBRARY_DIR:-./LOW_POLY_LIBRARIES}
+        target: /app/LOW_POLY_LIBRARIES
+        read_only: true
+  chat-http:
+    profiles: [chat]
+    build: .
+    image: low-poly-director:0.11.1
+    init: true
+    restart: unless-stopped
+    entrypoint: ["python3", "/app/chat_http.py"]
+    user: "${LOW_POLY_UID:-1000}:${LOW_POLY_GID:-1000}"
+    ports:
+      - "127.0.0.1:${LOW_POLY_HTTP_PORT:-57883}:8000"
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777
+    environment:
+      HOME: /tmp
+      LOW_POLY_HTTP_HOST: 0.0.0.0
+      LOW_POLY_HTTP_PORT: 8000
+      LOW_POLY_HTTP_TOKEN: ${LOW_POLY_HTTP_TOKEN:-}
+      LOW_POLY_HTTP_PUBLIC_URL: ${LOW_POLY_HTTP_PUBLIC_URL:-http://127.0.0.1:57883}
+      LOW_POLY_HTTP_ALLOWED_HOSTS: ${LOW_POLY_HTTP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,chat-http:8000}
+      LOW_POLY_PUBLIC_WORKSPACE: ${LOW_POLY_OUTPUT_DIR:-}
+      LOW_POLY_PUBLIC_PROJECTS: ${LOW_POLY_PROJECTS_DIR:-${LOW_POLY_OUTPUT_DIR:-}}
+      LOW_POLY_RENDER_TIMEOUT_SECONDS: ${LOW_POLY_RENDER_TIMEOUT_SECONDS:-900}
+      LOW_POLY_UPDATE_CHECK: ${LOW_POLY_UPDATE_CHECK:-1}
+      LOW_POLY_COMPACT_HISTORY: ${LOW_POLY_COMPACT_HISTORY:-0}
+      LOW_POLY_RENDER_CACHE_MIB: ${LOW_POLY_RENDER_CACHE_MIB:-0}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s=socket.create_connection(('127.0.0.1',8000),2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    volumes:
+      - type: bind
+        source: ${LOW_POLY_OUTPUT_DIR:-./output}
+        target: /workspace
+      - type: bind
+        source: ${LOW_POLY_PROJECTS_DIR:-${LOW_POLY_OUTPUT_DIR:-./output}}
+        target: /projects
+      - type: bind
+        source: ${LOW_POLY_LIBRARY_DIR:-./LOW_POLY_LIBRARIES}
+        target: /app/LOW_POLY_LIBRARIES
+        read_only: true
+  chat-tunnel:
+    profiles: [chat]
+    build:
+      context: ./.docker-work/tunnel-runtime
+    image: low-poly-director-tunnel:local
+    init: true
+    restart: unless-stopped
+    depends_on:
+      chat-http:
+        condition: service_healthy
+    command: ["run"]
+    environment:
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:-}
+      CONTROL_PLANE_TUNNEL_ID: ${LOW_POLY_TUNNEL_ID:-}
+      MCP_SERVER_URL: http://chat-http:8000/mcp
+      MCP_STARTUP_WAIT_TIMEOUT: 60s
+      MCP_EXTRA_HEADERS: "Authorization: Bearer ${LOW_POLY_HTTP_TOKEN:-}"
+      MCP_OAUTH_DISCOVERY: disabled
+      HEALTH_LISTEN_ADDR: 127.0.0.1:8080
+      LOG_LEVEL: info
+      LOG_FORMAT: json
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+  github:
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: Dockerfile.github
+    image: low-poly-director-github:local
+    init: true
+    environment:
+      GH_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPOSITORY: ${LOW_POLY_GITHUB_REPOSITORY:-capitoliomcps/mcp.low-poly-extreme}
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=32m,mode=1777
+    volumes:
+      - type: bind
+        source: .
+        target: /repo

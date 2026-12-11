@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Low Poly Director</title>
+  <style><!-- DIRECTOR_CSS --></style>
+</head>
+<body>
+  <div id="director-shell">
+  <header class="masthead">
+    <div class="mast-inner">
+      <h1><span class="poly-mark" aria-hidden="true"><i></i><i></i><i></i></span>Low Poly <span class="wordmark-tail">Director</span></h1>
+      <span id="connection" class="connection" role="status">Conectando</span>
+    </div>
+  </header>
+  <main>
+    <div class="scene-heading">
+      <div class="scene-ident">
+        <button id="project" class="project" type="button" aria-label="Alterar projeto" aria-expanded="false" aria-controls="project-form" hidden>
+          <span class="icon folder" aria-hidden="true"></span><span id="project-name">Projeto</span><span class="chevron" aria-hidden="true"></span>
+        </button>
+        <h2 id="scene-label">Prévia da cena</h2>
+      </div>
+      <output id="revision" class="revision" hidden></output>
+    </div>
+    <form id="project-form" class="project-form" hidden>
+      <div class="project-fields">
+        <label for="project-id">Nome do projeto</label>
+        <input id="project-id" required maxlength="48" pattern="[a-z0-9][a-z0-9_\-]{0,47}" autocapitalize="off" spellcheck="false" title="Letras minúsculas, números, hífen e sublinhado.">
+        <span id="project-folder-label">Salvar em</span>
+        <div class="project-folder-field" aria-labelledby="project-folder-label">
+          <span id="project-folder">Carregando pasta…</span>
+          <button id="choose-project-folder" class="secondary-button" type="button" disabled>Escolher pasta</button>
+        </div>
+        <p id="project-folder-note" class="project-folder-note"></p>
+      </div>
+      <button id="open-project" type="submit" disabled>Abrir projeto</button>
+      <p id="project-error" class="error" role="alert" hidden></p>
+    </form>
+    <dialog id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title">
+      <h3 id="folder-picker-title">Escolher onde salvar o projeto</h3>
+      <p class="folder-intro">Escolha a pasta que vai receber o novo projeto.</p>
+      <nav id="folder-roots" class="folder-roots" aria-label="Locais disponíveis"></nav>
+      <form id="folder-path-form" class="folder-path-form">
+        <label class="visually-hidden" for="folder-path">Caminho da pasta</label>
+        <input id="folder-path" type="text" autocomplete="off" spellcheck="false">
+        <button type="submit" class="secondary-button">Ir</button>
+      </form>
+      <div class="folder-current"><button id="folder-parent" class="secondary-button" type="button" disabled>↑ Voltar</button><span id="folder-current-name"></span></div>
+      <p id="folder-status" class="folder-status" role="status" hidden></p>
+      <ul id="folder-list" class="folder-list" aria-label="Pastas"></ul>
+      <footer class="folder-actions"><button id="folder-cancel" class="secondary-button" type="button">Cancelar</button><button id="folder-use" type="button" disabled>Usar esta pasta</button></footer>
+    </dialog>
+
+    <div class="workspace">
+      <div class="stage-column">
+      <section id="preview" class="preview" aria-label="Monitor de cena" tabindex="0">
+        <header class="monitor-bar">
+          <h3><span class="icon monitor-icon" aria-hidden="true"></span>Monitor de cena</h3>
+          <div class="monitor-tools">
+            <button id="path-toggle" class="tool" type="button" aria-expanded="false" aria-controls="path-controls" title="Desenhar trajetória em planta" disabled>Trajetória</button>
+            <button id="prop-toggle" class="tool" type="button" aria-expanded="false" aria-controls="prop-controls" disabled>Mover peças</button>
+            <button id="object-speed-toggle" class="tool" type="button" aria-expanded="false" aria-controls="object-speed-controls" hidden>Ritmo por item</button>
+            <button id="world-profile-toggle" class="tool" type="button" aria-expanded="false" aria-controls="world-profile-controls" hidden>Perfil de mundo</button>
+            <button id="vehicle-response-toggle" class="tool" type="button" aria-expanded="false" aria-controls="vehicle-response-controls" hidden>Reação do carro</button>
+            <button id="guide-toggle" class="tool" type="button" aria-pressed="true" title="Alternar guias de composição">
+              <span class="icon grid-icon" aria-hidden="true"></span><span>Guias</span>
+            </button>
+            <button id="display-mode" class="tool icon-only" type="button" aria-pressed="false" aria-label="Ampliar monitor" title="Ampliar monitor">
+              <span class="icon corners" aria-hidden="true"></span>
+            </button>
+          </div>
+        </header>
+        <div class="view-strip">
+          <div class="view-modes" role="group" aria-label="Visualização do monitor">
+            <button id="view-color" type="button" aria-pressed="true" title="Ver a aparência dirigida, incluindo escolhas individuais de Clay e Color" disabled>Color</button>
+            <button id="view-clay" type="button" aria-pressed="false" title="Inspeção temporária em Clay; as cores ficam guardadas" disabled>Clay</button>
+            <button id="view-depth" type="button" aria-pressed="false" title="Ver a distância das superfícies até a câmera" disabled>Profundidade</button>
+          </div>
+          <button id="depth-export" class="depth-export" type="button" disabled>Exportar profundidade</button>
+          <details id="depth-settings" class="depth-settings">
+            <summary>Ajustes de profundidade</summary>
+            <fieldset id="depth-fields" disabled>
+              <legend class="visually-hidden">Distâncias e vidro no mapa de profundidade</legend>
+              <label for="depth-near">Perto (m)<input id="depth-near" type="number" min="0.06" max="209.99" step="0.01" value="0.06" inputmode="decimal"></label>
+              <label for="depth-far">Longe (m)<input id="depth-far" type="number" min="0.07" max="210" step="0.01" value="210" inputmode="decimal"></label>
+              <label class="depth-glass-label" for="depth-glass">Vidro<select id="depth-glass"><option value="surface">Contar como superfície</option><option value="ignore">Ignorar superfícies de vidro</option></select></label>
+              <label class="depth-invert-label" for="depth-invert"><input id="depth-invert" type="checkbox">Inverter branco e preto</label>
+              <div id="depth-scale" class="depth-scale" aria-hidden="true"><span id="depth-scale-near">0,06 m</span><i></i><span id="depth-scale-far">210 m</span></div>
+              <p class="depth-note">O mapa mede profundidade no eixo da câmera, com intervalo fixo durante todo o plano. Vidros precisam estar identificados na geometria. A exportação guarda o quadro 1 em PNG de 16 bits e uma prévia em PNG de 8 bits.</p>
+            </fieldset>
+          </details>
+          <p id="depth-mode-note" class="depth-note" hidden></p>
+          <p id="depth-status" class="depth-status" role="status" hidden></p>
+          <p id="depth-location" class="depth-location" hidden></p>
+          <button id="depth-download" class="depth-download" type="button" hidden>Baixar profundidade</button>
+        </div>
+        <div id="stage" class="stage" data-empty="true" data-guides="true">
+          <div id="empty-stage" class="empty-stage"></div>
+          <div id="monitor-guides" class="monitor-guides" aria-hidden="true">
+            <canvas id="empty-art"></canvas>
+            <div class="thirds"></div><div class="safe-frame"></div>
+          </div>
+          <div id="stage-caption" class="stage-caption">Aguardando uma cena</div>
+          <div id="card-overlay" class="card-overlay" aria-live="polite" hidden></div>
+          <canvas id="path-canvas" hidden tabindex="0" aria-label="Desenhar trajetória no plano do ambiente"></canvas>
+        </div>
+        <div id="prop-controls" class="drop-controls prop-controls" hidden>
+          <p id="prop-status" role="status"></p>
+          <div>
+            <label>Ajustar <select id="prop-mode"><option value="estado">A partir deste quadro</option><option value="trecho">Desvio temporário</option><option value="take">Take inteiro</option></select></label>
+            <label>Peça <select id="prop-object" aria-label="Peça da cena"></select></label>
+            <span id="prop-static-fields" class="prop-fields" hidden>
+              <label>Altura (m) <input id="prop-height" type="number" min="-10000" max="10000" step="any" disabled></label>
+              <label>Giro (°) <input id="prop-yaw" type="number" min="-3600" max="3600" step="any" disabled></label>
+            </span>
+            <span id="prop-interval" class="prop-fields">
+              <span>Início <output id="prop-start" aria-label="Quadro inicial">—</output></span>
+              <label>Fim <input id="prop-end" type="number" min="1" step="any" aria-label="Quadro final" disabled></label>
+              <button id="prop-mark-end" class="tool" type="button" disabled>Usar quadro atual como fim</button>
+            </span>
+            <span id="prop-state" class="prop-fields" hidden>
+              <span>Vale a partir de <output id="prop-state-start" aria-label="Quadro da edição">—</output></span>
+            </span>
+            <button id="prop-cancel" class="tool" type="button">Cancelar</button>
+            <button id="prop-rehearse" class="tool" type="button" disabled>Ensaiar</button>
+            <button id="prop-apply" class="tool" type="button" disabled>Aplicar revisão</button>
+          </div>
+        </div>
+        <div id="object-speed-controls" class="drop-controls object-speed-controls" hidden>
+          <div class="object-speed-row">
+            <label for="object-speed-object">Elemento
+              <select id="object-speed-object"></select>
+            </label>
+            <label for="object-speed-window">Janela
+              <select id="object-speed-window"><option value="new">Nova janela</option></select>
+            </label>
+            <output id="object-speed-source-now" class="object-speed-source-now" aria-live="off">Fonte atual: —</output>
+          </div>
+          <div class="object-speed-row">
+            <label for="object-speed-start">Início (s fonte)
+              <input id="object-speed-start" type="number" min="0" step="any" inputmode="decimal">
+            </label>
+            <button id="object-speed-mark-start" class="tool" type="button" title="Usar o segundo-fonte atual como início">Marcar início</button>
+            <label for="object-speed-end">Fim (s fonte)
+              <input id="object-speed-end" type="number" min="0" step="any" inputmode="decimal">
+            </label>
+            <button id="object-speed-mark-end" class="tool" type="button" title="Usar o segundo-fonte atual como fim">Marcar fim</button>
+            <label for="object-speed-rate">Ritmo (×)
+              <input id="object-speed-rate" type="number" min="0" max="4" step="0.05" value="0.5" inputmode="decimal">
+            </label>
+            <div class="object-speed-presets" role="group" aria-label="Atalhos de ritmo">
+              <button id="object-speed-preset-stop" class="tool" type="button" aria-pressed="false" title="Parar só este elemento (0×)">Parar 0×</button>
+              <button id="object-speed-preset-slow" class="tool" type="button" aria-pressed="false" title="Deixar mais lento (0,5×)">Lento 0,5×</button>
+              <button id="object-speed-preset-normal" class="tool" type="button" aria-pressed="false" title="Voltar ao normal (1×) removendo a janela deste trecho">Normal 1×</button>
+              <button id="object-speed-preset-fast" class="tool" type="button" aria-pressed="false" title="Acelerar só este elemento (2×)">Rápido 2×</button>
+            </div>
+          </div>
+          <p id="object-speed-preserve-note" class="object-speed-note"></p>
+          <p class="object-speed-hint">Ao sair da janela, o objeto volta ao ritmo normal a partir da posição em que ficou. Configure início e fim pelos segundos-fonte, não pelo tempo de tela.</p>
+          <ul id="object-speed-saved-list" class="object-speed-saved-list" aria-label="Janelas salvas do elemento" hidden></ul>
+          <div class="object-speed-actions">
+            <button id="object-speed-clear" class="tool" type="button" disabled>Limpar janelas</button>
+            <button id="object-speed-cancel" class="tool" type="button">Cancelar</button>
+            <button id="object-speed-rehearse" class="tool" type="button" disabled>Ensaiar</button>
+            <button id="object-speed-apply" class="tool" type="button" disabled>Aplicar revisão</button>
+          </div>
+          <p id="object-speed-status" role="status" hidden></p>
+        </div>
+        <div id="world-profile-controls" class="drop-controls world-profile-controls" hidden>
+          <div>
+            <label for="world-profile-select">Perfil
+              <select id="world-profile-select">
+                <option value="studio">Estúdio</option>
+                <option value="realistic">Realista</option>
+                <option value="cartoon">Cartunesco</option>
+                <option value="fantasy">Fantástico</option>
+              </select>
+            </label>
+            <label for="world-profile-vehicle-response">Carro reage ao impacto
+              <select id="world-profile-vehicle-response">
+                <option value="inherit">Do perfil</option>
+                <option value="on">Ligado</option>
+                <option value="off">Desligado</option>
+              </select>
+            </label>
+            <button id="world-profile-rehearse" class="tool" type="button">Ensaiar</button>
+            <button id="world-profile-apply" class="tool" type="button">Aplicar revisão</button>
+            <button id="world-profile-cancel" class="tool" type="button">Cancelar</button>
+          </div>
+          <p id="world-profile-rule-summary" class="world-profile-rule-summary"></p>
+          <p id="world-profile-scope" class="world-profile-scope">Nesta versão, os perfis ajustam a reação do carro após o impacto.</p>
+          <p id="world-profile-status" role="status" hidden></p>
+        </div>
+        <div id="vehicle-response-controls" class="drop-controls" hidden>
+          <div>
+            <label><input id="vehicle-response-enabled" type="checkbox" aria-describedby="vehicle-response-mass"> Simular o carro após o impacto</label>
+            <button id="vehicle-response-rehearse" class="tool" type="button">Ensaiar</button>
+            <button id="vehicle-response-apply" class="tool" type="button">Aplicar revisão</button>
+            <button id="vehicle-response-cancel" class="tool" type="button">Cancelar</button>
+          </div>
+          <p id="vehicle-response-mass">No Estúdio, carros dirigidos podem reagir ao colidir entre si ou com peças reposicionadas. A massa dessas peças é estimada pelo tamanho e pelo tipo.</p>
+          <p id="vehicle-response-status" role="status" hidden></p>
+        </div>
+        <div id="drop-controls" class="drop-controls" hidden>
+          <p id="drop-status" role="status"></p>
+          <div>
+            <label>Altura inicial (m) <input id="drop-height" type="number" min="0" max="20" step="0.01" disabled></label>
+            <button id="drop-cancel" class="tool" type="button" disabled>Cancelar</button>
+            <button id="drop-rehearse" class="tool" type="button" disabled>Ensaiar</button>
+            <button id="drop-apply" class="tool" type="button" disabled>Aplicar revisão</button>
+          </div>
+        </div>
+        <div id="path-controls" class="path-controls" hidden>
+          <label for="path-target">Trajetória de</label><select id="path-target"></select>
+          <button id="path-redirect" class="tool" type="button" aria-pressed="false" hidden>Redirecionar daqui</button>
+          <div class="path-shape" role="group" aria-label="Forma do percurso">
+            <button id="path-shape-linear" type="button" aria-pressed="true">Reta</button><button id="path-shape-bezier" type="button" aria-pressed="false">Curva Bézier</button>
+          </div>
+          <div id="path-node-tools" class="path-node-tools" role="group" aria-label="Ponto selecionado" hidden>
+            <span>Ponto</span><button id="path-node-smooth" type="button" aria-pressed="false" title="Alças alinhadas: a curva passa sem quina">Suave</button><button id="path-node-corner" type="button" aria-pressed="false" title="Alças independentes: permite uma quina">Canto</button>
+          </div>
+          <div class="path-view" role="group" aria-label="Vista do editor">
+            <button id="path-view-plan" type="button" aria-pressed="true" title="Editar o traçado visto de cima">Planta</button><button id="path-view-scene" type="button" aria-pressed="false" title="Ensaiar o rascunho na câmera, com reprodução e tempo">Cena</button><button id="path-view-thread" type="button" aria-pressed="false" title="Editar e ver o trajeto até o fim na câmera da cena" hidden>Fio na cena</button>
+          </div>
+          <p id="path-thread-legend" hidden>Tracejado claro · percurso dirigido. Linha laranja · desvio. Pontilhado azul · reação simulada. Ponto marcado com × · destino interrompido. Outros carros afetados têm fios identificados pelo nome.</p>
+          <div class="path-navigate" role="group" aria-label="Navegar na planta">
+            <button id="path-hand" type="button" aria-pressed="false" title="Mão: arrastar a planta sem mexer no traçado (H, ou segure Espaço)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-4.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.6a6 6 0 0 1-4.6-2.2L4.3 15a1.5 1.5 0 0 1 2.3-1.9L8 14.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mão</span></button><button id="path-center" type="button" title="Reenquadrar o percurso e o alvo na planta">Centralizar</button>
+          </div>
+          <div class="path-history" role="group" aria-label="Histórico do traçado">
+            <button id="path-undo" type="button" disabled title="Desfazer (Cmd/Ctrl+Z)">Desfazer</button><button id="path-redo" type="button" disabled title="Refazer (Shift+Cmd/Ctrl+Z)">Refazer</button>
+          </div>
+          <div id="path-aim" class="path-aim" hidden>
+            <div class="path-shape" role="group" aria-label="Direção da câmera">
+              <button id="path-aim-keep" type="button" aria-pressed="true" title="A câmera mantém a direção dirigida enquanto anda">Manter direção</button><button id="path-aim-path" type="button" aria-pressed="false" title="A câmera gira para olhar ao longo do trajeto">Olhar para o trajeto</button>
+            </div>
+            <span class="path-aim-caption">Ajuste geral</span>
+            <label class="path-aim-field">Giro <input id="path-aim-yaw" type="range" min="-180" max="180" step="1" value="0" disabled><output id="path-aim-yaw-value" for="path-aim-yaw">0°</output></label>
+            <label class="path-aim-field">Inclinação <input id="path-aim-pitch" type="range" min="-80" max="80" step="1" value="0" disabled><output id="path-aim-pitch-value" for="path-aim-pitch">0°</output></label>
+            <div id="path-point-look" class="path-point-look" hidden>
+              <div class="path-point-look-head"><strong id="path-point-look-title">Ponto de câmera</strong><span id="path-point-look-note">Somado ao ajuste geral</span></div>
+              <label class="path-aim-field">Giro local <input id="path-point-yaw" type="range" min="-180" max="180" step="1" value="0" disabled><output id="path-point-yaw-value" for="path-point-yaw">0°</output></label>
+              <label class="path-aim-field">Inclinação local <input id="path-point-pitch" type="range" min="-80" max="80" step="1" value="0" disabled><output id="path-point-pitch-value" for="path-point-pitch">0°</output></label>
+              <button id="path-point-level" class="path-point-level" type="button" disabled title="Zerar só o giro e a inclinação deste marcador. A altura Y fica como está.">Nivelar ponto</button>
+              <span class="path-point-look-spacer" aria-hidden="true"></span>
+              <label class="path-aim-field path-point-height" title="Altura Y deste marcador em metros, somada à altura dirigida. Positivo sobe, negativo desce.">Altura Y <input id="path-point-height" type="range" min="-30" max="30" step="0.05" value="0" disabled><input id="path-point-height-number" class="path-point-height-number" type="number" min="-500" max="500" step="0.05" value="0" disabled aria-label="Altura Y em metros"><span class="path-point-unit">m</span></label>
+              <button id="path-point-ground" class="path-point-level" type="button" disabled title="Zerar só a altura Y deste marcador">Zerar Y</button>
+            </div>
+          </div>
+          <p id="path-status" role="status">Desenhe o percurso na planta.</p>
+          <div id="path-initial" class="path-initial" role="group" aria-label="Trajetória inicial">
+            <div class="path-initial-head"><strong>Trajetória inicial</strong><span id="path-initial-note">O primeiro traço de cada alvo fica no histórico da cena.</span></div>
+            <button id="path-initial-load" type="button" disabled title="Põe em ensaio a primeira trajetória desenhada para este alvo. Não publica: Aplicar volta a ela.">Voltar à inicial</button>
+            <button id="path-initial-authored" type="button" disabled title="Põe em ensaio o movimento original, sem traço desenhado. Não publica: Aplicar remove o traço.">Sem traço</button>
+          </div>
+          <details id="path-library-box" class="path-library" open>
+            <summary>Trajetos salvos <span id="path-library-count" class="reference-count">0/10</span></summary>
+            <div class="path-library-save-row">
+              <input id="path-library-name" type="text" maxlength="60" placeholder="Nome, ex. Perseguição A" aria-label="Nome do trajeto">
+              <button id="path-library-save" type="button" title="Guarda uma cópia do rascunho em ensaio, ou da rota aplicada; não publica">Salvar trajeto</button>
+              <button id="path-library-new" type="button" title="Começa um rascunho novo; os salvos continuam na lista">Novo trajeto</button>
+            </div>
+            <div id="path-library-full" class="path-library-full" hidden>
+              <label for="path-library-replace">Lista cheia. Substituir</label><select id="path-library-replace"></select>
+              <button id="path-library-replace-confirm" type="button">Substituir este</button><button id="path-library-replace-cancel" type="button">Não salvar</button>
+            </div>
+            <p id="path-library-status" class="path-library-status" role="status" hidden></p>
+            <ul id="path-library-list" class="path-library-list" hidden></ul>
+          </details>
+          <div class="path-actions"><button id="path-reset" type="button">Redesenhar</button><button id="path-cancel" type="button">Cancelar</button><button id="path-rehearse-redirect" type="button" hidden>Ensaiar desvio</button><button id="path-apply" type="button" disabled>Aplicar percurso</button></div>
+        </div>
+        <div id="transport" class="transport" aria-label="Controles da prévia">
+          <div class="transport-top">
+            <div class="playback">
+              <button id="step-back" type="button" aria-label="Quadro anterior" title="Quadro anterior (←)" disabled><i class="step-glyph back" aria-hidden="true"></i></button>
+              <button id="play" type="button" class="play" aria-label="Reproduzir" title="Reproduzir ou pausar (espaço)" disabled></button>
+              <button id="step-next" type="button" aria-label="Próximo quadro" title="Próximo quadro (→)" disabled><i class="step-glyph" aria-hidden="true"></i></button>
+              <button id="play-reverse" type="button" class="reverse-toggle" aria-pressed="false" aria-label="Reproduzir em reverso" title="Reproduzir de trás para a frente no monitor (apenas prévia; não entra no MP4)" disabled><i class="reverse-glyph" aria-hidden="true"></i><span>Reverso</span></button>
+            </div>
+            <div class="transport-actions">
+              <output id="timecode" class="timecode" for="scrubber" aria-live="off">00:00.00</output>
+              <button id="export-mp4" class="export-button" type="button" disabled>Exportar MP4</button>
+            </div>
+          </div>
+          <div id="transport-readout" class="transport-readout" aria-label="Leitura de tempo e estado">
+            <div class="clock-readout">
+              <span class="clock-chip" title="Quadro e tempo de exibição no vídeo final">
+                <span class="clock-label">Tela</span>
+                <output id="screen-frame" aria-live="off">—</output>
+              </span>
+              <span class="clock-chip" title="Quadro e tempo-fonte do motor (sourceFrameAt)">
+                <span class="clock-label">Fonte</span>
+                <output id="source-frame" aria-live="off">—</output>
+              </span>
+            </div>
+            <div class="transport-badges">
+              <span id="monitor-state" class="transport-badge monitor-state" data-state="idle" hidden></span>
+              <span id="world-clock-state" class="transport-badge world-state" data-rate-kind="normal" hidden></span>
+              <span id="reverse-badge" class="transport-badge reverse-badge" hidden>Reverso · só prévia (não exporta)</span>
+              <span id="editorial-badge" class="transport-badge reverse-badge" hidden>Montagem · entra no MP4</span>
+              <output id="soft-contact-state" class="transport-badge world-state" aria-live="off" hidden></output>
+              <output id="flight-state" class="transport-badge world-state" aria-live="off" hidden></output>
+            </div>
+          </div>
+          <details id="editorial-controls" hidden>
+            <summary>Montagem do MP4</summary>
+            <div class="editorial-fields">
+              <label>Quadro inicial <input id="editorial-start" type="number" min="1" step="1"></label>
+              <button id="editorial-mark-start" class="tool" type="button">Marcar início</button>
+              <label>Quadro final <input id="editorial-end" type="number" min="2" step="1"></label>
+              <button id="editorial-mark-end" class="tool" type="button">Marcar fim</button>
+            </div>
+            <div class="editorial-fields">
+              <button id="editorial-save" class="tool" type="button">Aplicar reverso</button>
+              <button id="editorial-clear" class="tool" type="button">Retirar reverso</button>
+              <button id="editorial-preview" class="tool" type="button" aria-pressed="false">Ver montagem</button>
+            </div>
+            <p id="editorial-status" class="depth-note" role="status" hidden></p>
+          </details>
+          <div class="timeline">
+            <div id="card-marks" class="card-marks" aria-hidden="true"></div>
+            <input id="scrubber" type="range" min="1" max="1" step="1" value="1" aria-label="Quadro" disabled>
+            <div class="timeline-scale" aria-hidden="true"><span>0 s</span><span id="timeline-mid">—</span><span id="timeline-end">—</span></div>
+          </div>
+          <div id="export-result" class="export-result" hidden>
+            <p id="export-status" role="status" aria-live="polite"></p>
+            <button id="download-mp4" class="tool" type="button" hidden>Baixar MP4</button>
+            <button id="download-prompt" class="tool" type="button" hidden>Baixar prompt.txt</button>
+            <p id="export-contacts" class="export-contacts" role="alert" hidden></p>
+            <small id="export-location" hidden></small>
+          </div>
+        </div>
+        <footer class="monitor-foot"><span class="frame-label">Quadro <output id="frame-value" aria-live="off">—</output></span><span id="aspect">—</span></footer>
+        <p id="scene-error" class="error" role="alert" hidden></p>
+      </section>
+      <details id="cards-panel" class="camera-cards" open>
+        <summary>
+          <span class="cards-summary-title"><span class="icon camera-move-icon" aria-hidden="true"></span><span id="cards-title">Movimentos de câmera</span></span>
+          <span id="cards-count" class="reference-count" title="No prompt / total" hidden></span>
+          <span class="chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="cards-body">
+          <form id="move-form" class="move-form">
+            <label for="move-description">Descreva o movimento</label>
+            <div class="move-row">
+              <input id="move-description" type="text" maxlength="600" placeholder="Ex. uma câmera persegue o motoqueiro pelas costas" disabled>
+              <input id="move-subject" type="text" maxlength="80" placeholder="Sujeito, ex. o motoqueiro" aria-label="Sujeito do movimento" disabled>
+              <button id="move-suggest" class="secondary-button" type="submit" disabled>Sugerir</button>
+            </div>
+          </form>
+          <ul id="suggestion-list" class="suggestion-list" hidden></ul>
+          <p id="cards-empty" class="cards-empty" hidden>Nenhum card ainda. Peça um movimento no chat ou descreva acima.</p>
+          <ul id="card-list" class="card-list" aria-label="Cards do prompt" hidden></ul>
+          <p id="cards-status" class="appearance-status" role="status" hidden></p>
+          <button id="prompt-preview-toggle" class="tool prompt-toggle" type="button" disabled>Ver prompt.txt</button>
+          <pre id="prompt-preview" class="prompt-preview" hidden></pre>
+        </div>
+      </details>
+      </div>
+
+      <aside class="sidebar" aria-label="Detalhes da cena e referências">
+        <section class="specs" aria-labelledby="specs-label">
+          <h3 id="specs-label">Ficha da cena</h3>
+          <dl class="spec-grid">
+            <div><dt>Resolução</dt><dd id="resolution">—</dd></div>
+            <div><dt>Lente</dt><dd id="shot-lens">—</dd></div>
+            <div><dt>Cadência</dt><dd id="frame-rate">—</dd></div>
+            <div><dt>Duração</dt><dd id="shot-duration">—</dd></div>
+          </dl>
+          <div class="camera-inventory"><span id="camera-count">Câmeras</span><span id="camera-list">—</span></div>
+          <p id="quality-review" class="quality-review" role="status" hidden></p>
+        </section>
+        <section id="choreography-panel" class="choreography-panel" aria-labelledby="choreography-title" hidden>
+          <h3 id="choreography-title">Coreografia</h3>
+          <p id="choreography-summary" class="choreography-summary" hidden></p>
+          <ol id="choreography-events" class="choreography-events" aria-label="Acontecimentos da cena"></ol>
+          <p id="choreography-empty" class="choreography-note" hidden>A cena tem regras de continuidade. Peça pelo chat para dirigir os acontecimentos.</p>
+          <button id="choreography-check" class="choreography-check" type="button" disabled>Conferir momentos</button>
+          <p id="choreography-hint" class="choreography-note" hidden></p>
+          <p id="choreography-status" class="appearance-status" role="status" hidden></p>
+          <div id="choreography-review" class="choreography-review" role="status" hidden>
+            <strong id="choreography-review-title"></strong>
+            <ul id="choreography-findings"></ul>
+            <p id="choreography-review-note" class="choreography-note"></p>
+          </div>
+        </section>
+        <section class="appearance-panel" aria-labelledby="appearance-title">
+          <h3 id="appearance-title">Aparência</h3>
+          <div id="appearance-pending" class="appearance-pending" hidden>
+            <strong>Escolha a aparência antes de inserir</strong>
+            <select id="appearance-request" aria-label="Inserção aguardando escolha" hidden></select>
+            <p id="appearance-question"></p>
+            <div class="appearance-choices"><button id="pending-clay" type="button">Clay neste item</button><button id="pending-color" type="button">Color neste item</button></div>
+            <div class="appearance-choices"><button id="pending-all-clay" type="button">Tudo Clay</button><button id="pending-all-color" type="button">Tudo Color</button></div>
+            <small>“Tudo” aplica à cena inteira e às próximas inserções.</small>
+            <button id="pending-retry" class="secondary-button" type="button" hidden>Tentar inserir novamente</button>
+            <button id="pending-cancel" class="appearance-cancel" type="button">Cancelar inserção</button>
+          </div>
+          <fieldset id="appearance-controls" disabled>
+            <legend class="visually-hidden">Aparência da cena e dos elementos</legend>
+            <span class="appearance-label">Cena</span>
+            <div class="appearance-choices" role="group" aria-label="Aparência da cena">
+              <button id="scene-clay" type="button" aria-pressed="false">Clay</button><button id="scene-color" type="button" aria-pressed="false">Color</button>
+            </div>
+            <label for="appearance-object">Elemento</label>
+            <select id="appearance-object"><option value="">Selecione um elemento</option></select>
+            <label class="visually-hidden" for="appearance-object-mode">Aparência do elemento</label>
+            <select id="appearance-object-mode" disabled><option value="inherit">Seguir a cena</option><option value="clay">Clay</option><option value="color">Color</option></select>
+            <label for="appearance-future">Novos elementos</label>
+            <select id="appearance-future"><option value="ask">Perguntar ao inserir</option><option value="clay">Usar Clay automaticamente</option><option value="color">Usar Color automaticamente</option></select>
+            <div class="appearance-choices"><button id="all-clay" type="button">Tudo Clay</button><button id="all-color" type="button">Tudo Color</button></div>
+            <p class="appearance-note">A aparência da cena preserva as escolhas individuais. “Tudo” aplica a todos e às próximas inserções.</p>
+          </fieldset>
+          <p id="appearance-status" class="appearance-status" role="status" hidden></p>
+        </section>
+        <section class="references" aria-labelledby="references-label">
+          <div class="reference-heading">
+            <h3 id="references-label">Referências</h3><span id="reference-count" class="reference-count" hidden></span>
+          </div>
+          <input id="reference-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <div class="reference-options">
+            <label for="reference-kind">Tipo de referência</label>
+            <select id="reference-kind"><option value="environment">Ambiente</option><option value="trajectory">Trajetória</option></select>
+          </div>
+          <div id="trajectory-notes" class="trajectory-notes" hidden>
+            <label for="reference-notes">O que indicam as setas ou câmeras?</label>
+            <input id="reference-notes" type="text" maxlength="500" placeholder="Ex. Câmera B segue a linha azul">
+          </div>
+          <button id="dropzone" class="dropzone" type="button" disabled>
+            <span class="photo-stack" aria-hidden="true"><i></i><b>+</b></span>
+            <span class="dropzone-caption"><strong>Adicionar imagem</strong><small>Arraste ou escolha um arquivo</small><small>PNG, JPG ou WebP · até 5 MB</small></span>
+          </button>
+          <p id="upload-status" class="upload-status" role="status" hidden></p>
+          <ul id="reference-list" class="reference-list" hidden></ul>
+        </section>
+      </aside>
+    </div>
+  </main>
+  </div>
+  <script><!-- DIRECTOR_JS --></script>
+</body>
+</html>

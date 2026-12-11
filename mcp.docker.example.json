@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "low-poly-director": {
+      "command": "docker",
+      "args": [
+        "compose",
+        "--project-directory",
+        "/CAMINHO/ABSOLUTO/LOW-POLY",
+        "--env-file",
+        "/CAMINHO/ABSOLUTO/LOW-POLY/.env",
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "low-poly"
+      ]
+    }
+  }
+}

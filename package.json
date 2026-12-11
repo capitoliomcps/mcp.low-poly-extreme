@@ -1,0 +1,19 @@
+{
+  "name": "low-poly-director",
+  "version": "0.11.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "validate": "node scripts/validate.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.19.3",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "three": "0.186.0"
+  }
+}

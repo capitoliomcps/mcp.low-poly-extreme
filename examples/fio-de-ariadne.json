@@ -1,0 +1,74 @@
+{
+  "name": "fio-de-ariadne",
+  "preset": "studio",
+  "width": 640,
+  "height": 360,
+  "insertion_appearance": "color",
+  "camera": {
+    "location": [
+      0,
+      -13,
+      20
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "lens": 28
+  },
+  "animation": {
+    "frames": 97,
+    "fps": 24
+  },
+  "vehicle_impact_response": true,
+  "objects": [
+    {
+      "id": "azul",
+      "kind": "car",
+      "variant": "sedan",
+      "color": "#208cd6",
+      "location": [
+        -10,
+        0,
+        0
+      ],
+      "rotation_z": 0,
+      "keyframes": [
+        {
+          "frame": 97,
+          "location": [
+            10,
+            0,
+            0
+          ],
+          "rotation_z": 0
+        }
+      ]
+    },
+    {
+      "id": "coral",
+      "kind": "car",
+      "variant": "sedan",
+      "color": "#e66536",
+      "location": [
+        10,
+        0,
+        0
+      ],
+      "rotation_z": 180,
+      "keyframes": [
+        {
+          "frame": 97,
+          "location": [
+            -10,
+            0,
+            0
+          ],
+          "rotation_z": 180
+        }
+      ]
+    }
+  ],
+  "lighting": "overcast"
+}

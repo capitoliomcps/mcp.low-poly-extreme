@@ -1,0 +1,70 @@
+{
+  "name": "urban-take",
+  "seed": 27,
+  "preset": "urban_street",
+  "width": 960,
+  "height": 540,
+  "lighting": "golden_hour",
+  "animation": {
+    "frames": 168,
+    "fps": 24,
+    "speed_windows": [{"start": 3.125, "end": 3.625, "rate": 0.35}]
+  },
+  "palette": {
+    "terrain": "#928f85",
+    "foliage": "#677365",
+    "accent": "#a05039",
+    "water": "#507481"
+  },
+  "camera": {
+    "location": [-30.6, -3.45, 2.6],
+    "target": [-22.5, -1.4, 0.78],
+    "lens": 28,
+    "keyframes": [
+      {"frame": 24, "location": [-22.9, -3.7, 1.95], "target": [-15.1, -1.4, 0.66]},
+      {"frame": 44, "location": [-15.2, -3.05, 2.8], "target": [-8.5, -1.38, 0.68]},
+      {"frame": 59, "location": [-9.9, -1.5, 3.65], "target": [-3.6, -1.18, 0.68]},
+      {"frame": 69, "location": [-6.35, 0.2, 3.7], "target": [-0.8, -0.95, 0.67]},
+      {"frame": 78, "location": [-3.15, 2.05, 3.35], "target": [1.65, -0.18, 0.61]},
+      {"frame": 87, "location": [0.5, 3.4, 2.65], "target": [4.45, 1.05, 0.62]},
+      {"frame": 99, "location": [5.7, 4.05, 1.95], "target": [7.85, 1.6, 0.63]},
+      {"frame": 112, "location": [11.5, 4.15, 1.7], "target": [11.8, 1.76, 0.65]},
+      {"frame": 125, "location": [17.4, 3.75, 2.05], "target": [15.55, 1.62, 0.66]},
+      {"frame": 141, "location": [24.45, 2.0, 3.25], "target": [20.7, 1.22, 0.68]},
+      {"frame": 161, "location": [32.75, -0.75, 5.85], "target": [25.9, 0.58, 0.75]}
+    ]
+  },
+  "objects": [
+    {
+      "id": "moto-ambar",
+      "kind": "motorcycle",
+      "location": [-24, -1.94, 0],
+      "color": "#e87436",
+      "keyframes": [
+        {"frame": 57, "location": [-6.08, -1.94, 0]},
+        {"frame": 64, "location": [-3.84, -1.78, 0], "rotation_z": 8},
+        {"frame": 70, "location": [-1.92, -1.38, 0], "rotation_z": 16},
+        {"frame": 76, "location": [0, -0.65, 0], "rotation_z": 24},
+        {"frame": 82, "location": [1.92, 0.30, 0], "rotation_z": 27},
+        {"frame": 88, "location": [3.84, 1.19, 0], "rotation_z": 21},
+        {"frame": 94, "location": [5.76, 1.74, 0], "rotation_z": 12},
+        {"frame": 101, "location": [8, 1.95, 0], "rotation_z": 0},
+        {"frame": 161, "location": [27.2, 1.95, 0]}
+      ]
+    },
+    {
+      "id": "carro-oliva",
+      "kind": "car",
+      "location": [-14, -2.12, 0],
+      "color": "#86917c",
+      "keyframes": [{"frame": 161, "location": [24, -2.12, 0]}]
+    },
+    {
+      "id": "carro-azul",
+      "kind": "car",
+      "location": [2, 2.1, 0],
+      "color": "#667e90",
+      "keyframes": [{"frame": 161, "location": [32.4, 2.1, 0]}]
+    }
+  ]
+}

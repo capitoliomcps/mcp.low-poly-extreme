@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "low-poly-director": {
+      "command": "/bin/sh",
+      "args": ["/CAMINHO/ABSOLUTO/LOW-POLY/scripts/run-local.sh"]
+    }
+  }
+}

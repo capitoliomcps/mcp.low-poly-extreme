@@ -1,0 +1,13 @@
+{
+  "name": "extreme-queda",
+  "preset": "studio",
+  "appearance": "clay",
+  "width": 960,
+  "height": 540,
+  "animation": {"frames": 72, "fps": 24},
+  "camera": {"location": [3, -5, 2.4], "target": [0, 0, 0.55], "lens": 42},
+  "objects": [
+    {"id": "caixa", "kind": "cube", "location": [0, 0, 1], "scale": [0.4, 0.4, 0.4], "color": "#d79135", "appearance": "color"}
+  ],
+  "physics_drop": "caixa"
+}

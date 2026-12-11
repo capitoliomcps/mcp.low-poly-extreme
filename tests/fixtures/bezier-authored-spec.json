@@ -1,0 +1,92 @@
+{
+  "name": "legacy-fixture",
+  "preset": "studio",
+  "width": 960,
+  "height": 540,
+  "lighting": "clay",
+  "appearance": "color",
+  "animation": {
+    "frames": 49,
+    "fps": 24
+  },
+  "camera": {
+    "location": [
+      -6,
+      -10,
+      4
+    ],
+    "target": [
+      0,
+      0,
+      0.5
+    ],
+    "lens": 32,
+    "roll": 3,
+    "keyframes": [
+      {
+        "frame": 49,
+        "location": [
+          -2,
+          -8,
+          8
+        ],
+        "target": [
+          1,
+          2,
+          1.5
+        ],
+        "lens": 45,
+        "roll": 9
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "probe",
+      "kind": "cube",
+      "location": [
+        0,
+        0,
+        3
+      ],
+      "rotation_z": 17,
+      "pitch": 8,
+      "roll": -3,
+      "keyframes": [
+        {
+          "frame": 25,
+          "location": [
+            0,
+            0,
+            5
+          ],
+          "rotation_z": 33,
+          "pitch": 11,
+          "roll": 4
+        },
+        {
+          "frame": 49,
+          "location": [
+            0,
+            0,
+            7
+          ],
+          "rotation_z": 63,
+          "pitch": 2,
+          "roll": -1
+        }
+      ]
+    },
+    {
+      "id": "other",
+      "kind": "cube",
+      "location": [
+        22,
+        9,
+        0.5
+      ],
+      "rotation_z": 12
+    }
+  ],
+  "ground_paths": {}
+}

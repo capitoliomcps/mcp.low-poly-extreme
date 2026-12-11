@@ -1,0 +1,8 @@
+FROM python:3.13-slim-bookworm
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/github.py /usr/local/bin/low-poly-github.py
+WORKDIR /repo
+ENTRYPOINT ["python3", "/usr/local/bin/low-poly-github.py"]
+CMD ["status"]

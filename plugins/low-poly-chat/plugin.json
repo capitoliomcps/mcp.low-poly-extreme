@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "low-poly-chat",
+  "version": "0.11.1",
+  "description": "Dirija cenas 3D low poly pela conversa, com prévias e exportação no disco local.",
+  "author": {"name": "Capitolio MCPs"},
+  "repository": "https://github.com/capitoliomcps/mcp.low-poly-extreme",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "onboardingSkill": "./skills/low-poly-chat/SKILL.md",
+      "interface": {
+        "displayName": "LOW POLY — Chat local",
+        "shortDescription": "Cenas, prévias e vídeos pelo chat",
+        "developerName": "Capitolio MCPs",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write", "Interactive"],
+        "brandColor": "#F4B37A",
+        "defaultPrompt": ["Confira a instalação do LOW POLY e me ajude a criar uma cena pelo chat."]
+      }
+    }
+  }
+}

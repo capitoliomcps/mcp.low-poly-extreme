@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "low-poly-chat": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["${PLUGIN_ROOT}/launch.py"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

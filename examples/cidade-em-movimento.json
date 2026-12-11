@@ -1,0 +1,714 @@
+{
+  "name": "cidade-em-movimento",
+  "seed": 23,
+  "preset": "urban_street",
+  "width": 1280,
+  "height": 720,
+  "lighting": "cinematic",
+  "palette": {
+    "terrain": "#a5a6a1",
+    "foliage": "#707871",
+    "accent": "#888171",
+    "water": "#77878e"
+  },
+  "animation": {
+    "frames": 204,
+    "fps": 24,
+    "speed_windows": [
+      {
+        "start": 1.55,
+        "end": 1.94,
+        "rate": 0.46
+      },
+      {
+        "start": 5.26,
+        "end": 5.73,
+        "rate": 0.4
+      }
+    ]
+  },
+  "camera": {
+    "location": [
+      -35.4,
+      -0.35,
+      2.52
+    ],
+    "target": [
+      -27.95,
+      0.68,
+      1.06
+    ],
+    "lens": 30,
+    "roll": 1.4,
+    "interpolation": "smooth",
+    "keyframes": [
+      {
+        "frame": 23,
+        "location": [
+          -27.35,
+          -0.04,
+          2.38
+        ],
+        "target": [
+          -20.85,
+          0.59,
+          1.03
+        ],
+        "lens": 32,
+        "roll": 0.5,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 38,
+        "location": [
+          -20.9,
+          0.7,
+          2.01
+        ],
+        "target": [
+          -15.35,
+          0.4,
+          0.99
+        ],
+        "lens": 33,
+        "roll": -2.4,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 48,
+        "location": [
+          -17.2,
+          1.09,
+          1.88
+        ],
+        "target": [
+          -12.15,
+          0.01,
+          1.02
+        ],
+        "lens": 34,
+        "roll": -2.0,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 59,
+        "location": [
+          -12.0,
+          1.27,
+          1.57
+        ],
+        "target": [
+          -8.97,
+          -0.4,
+          1.08
+        ],
+        "lens": 32,
+        "roll": -0.8,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 70,
+        "location": [
+          -4.26,
+          2.76,
+          1.59
+        ],
+        "target": [
+          -4.69,
+          -0.58,
+          1.05
+        ],
+        "lens": 36,
+        "roll": 0.7,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 83,
+        "location": [
+          2.82,
+          1.0,
+          1.36
+        ],
+        "target": [
+          0.55,
+          -0.85,
+          1.28
+        ],
+        "lens": 46,
+        "roll": 0.6,
+        "depth_of_field": 0.32
+      },
+      {
+        "frame": 96,
+        "location": [
+          7.9,
+          -0.58,
+          1.34
+        ],
+        "target": [
+          5.75,
+          -1.04,
+          1.35
+        ],
+        "lens": 70,
+        "roll": 0,
+        "depth_of_field": 0.65
+      },
+      {
+        "frame": 102,
+        "location": [
+          10.2,
+          -0.53,
+          1.38
+        ],
+        "target": [
+          8.04,
+          -1.04,
+          1.35
+        ],
+        "lens": 69,
+        "roll": 0,
+        "depth_of_field": 0.64
+      },
+      {
+        "frame": 115,
+        "location": [
+          14.6,
+          1.55,
+          1.48
+        ],
+        "target": [
+          12.7,
+          -0.95,
+          1.16
+        ],
+        "lens": 37,
+        "roll": 1.15,
+        "depth_of_field": 0.12
+      },
+      {
+        "frame": 130,
+        "location": [
+          18.45,
+          3.57,
+          1.35
+        ],
+        "target": [
+          19.34,
+          -0.78,
+          1.01
+        ],
+        "lens": 28,
+        "roll": 0,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 146,
+        "location": [
+          24.7,
+          3.44,
+          1.54
+        ],
+        "target": [
+          25.41,
+          -0.7,
+          1.06
+        ],
+        "lens": 28,
+        "roll": -0.5,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 169,
+        "location": [
+          35.55,
+          2.67,
+          3.05
+        ],
+        "target": [
+          32.42,
+          -0.29,
+          1.08
+        ],
+        "lens": 35,
+        "roll": -0.3,
+        "depth_of_field": 0
+      },
+      {
+        "frame": 192,
+        "location": [
+          47.13,
+          3.64,
+          5.63
+        ],
+        "target": [
+          40.61,
+          0.3,
+          0.9
+        ],
+        "lens": 27,
+        "roll": 0,
+        "depth_of_field": 0
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "moto-marfim",
+      "kind": "motorcycle",
+      "color": "#cecfc3",
+      "rider": {
+        "model": "male",
+        "color": "#3c4751"
+      },
+      "location": [
+        -30,
+        0.78,
+        0
+      ],
+      "interpolation": "smooth",
+      "keyframes": [
+        {
+          "frame": 23,
+          "location": [
+            -22.3,
+            0.78,
+            0
+          ],
+          "rotation_z": 0,
+          "roll": 0
+        },
+        {
+          "frame": 35,
+          "location": [
+            -17.97,
+            0.49,
+            0
+          ],
+          "rotation_z": -7,
+          "roll": 11
+        },
+        {
+          "frame": 44,
+          "location": [
+            -14.52,
+            0.03,
+            0
+          ],
+          "rotation_z": -11,
+          "roll": 19
+        },
+        {
+          "frame": 51,
+          "location": [
+            -11.8,
+            -0.26,
+            0
+          ],
+          "rotation_z": -4,
+          "roll": 11
+        },
+        {
+          "frame": 61,
+          "location": [
+            -7.99,
+            -0.55,
+            0
+          ],
+          "rotation_z": -4,
+          "roll": 1
+        },
+        {
+          "frame": 79,
+          "location": [
+            -0.98,
+            -0.84,
+            0
+          ],
+          "rotation_z": -2,
+          "roll": 1.2
+        },
+        {
+          "frame": 100,
+          "location": [
+            7.24,
+            -1.04,
+            0
+          ],
+          "rotation_z": 0,
+          "roll": -1.8
+        },
+        {
+          "frame": 119,
+          "location": [
+            14.63,
+            -0.91,
+            0
+          ],
+          "rotation_z": 2,
+          "roll": -4.7
+        },
+        {
+          "frame": 140,
+          "location": [
+            22.79,
+            -0.68,
+            0
+          ],
+          "rotation_z": 2,
+          "roll": 0.5
+        },
+        {
+          "frame": 166,
+          "location": [
+            32.34,
+            -0.4,
+            0
+          ],
+          "rotation_z": 2
+        },
+        {
+          "frame": 192,
+          "location": [
+            41.35,
+            0.28,
+            0
+          ],
+          "rotation_z": 4,
+          "roll": -4
+        }
+      ]
+    },
+    {
+      "id": "onibus-linha-norte",
+      "kind": "bus",
+      "color": "#c7c9c1",
+      "location": [
+        -3.1,
+        -2.53,
+        0
+      ],
+      "rotation_z": 180,
+      "keyframes": [
+        {
+          "frame": 191,
+          "location": [
+            -58,
+            -2.53,
+            0
+          ],
+          "rotation_z": 180
+        }
+      ]
+    },
+    {
+      "id": "taxi-ocre",
+      "kind": "car",
+      "variant": "taxi",
+      "color": "#a48f5e",
+      "location": [
+        -24.2,
+        2.65,
+        0
+      ],
+      "keyframes": [
+        {
+          "frame": 192,
+          "location": [
+            21,
+            2.65,
+            0
+          ],
+          "rotation_z": 0
+        }
+      ]
+    },
+    {
+      "id": "plataforma-da-obra",
+      "kind": "truck",
+      "variant": "flatbed",
+      "color": "#899093",
+      "location": [
+        11.3,
+        -3.55,
+        0
+      ],
+      "keyframes": [
+        {
+          "frame": 192,
+          "location": [
+            13.5,
+            -3.55,
+            0
+          ],
+          "rotation_z": 0
+        }
+      ]
+    },
+    {
+      "id": "andaime-articulado",
+      "kind": "scaffolding",
+      "color": "#b8b8ab",
+      "location": [
+        18.4,
+        -4.44,
+        0.08
+      ],
+      "interpolation": "smooth",
+      "keyframes": [
+        {
+          "frame": 111,
+          "location": [
+            18.4,
+            -4.44,
+            0.08
+          ],
+          "rotation_z": 0,
+          "roll": 0
+        },
+        {
+          "frame": 121,
+          "location": [
+            18.4,
+            -4.44,
+            0.08
+          ],
+          "rotation_z": 0,
+          "roll": -14
+        },
+        {
+          "frame": 130,
+          "location": [
+            18.4,
+            -4.44,
+            0.08
+          ],
+          "rotation_z": 0,
+          "roll": -57
+        },
+        {
+          "frame": 145,
+          "location": [
+            18.4,
+            -4.44,
+            0.08
+          ],
+          "rotation_z": 0,
+          "roll": -88
+        }
+      ]
+    },
+    {
+      "id": "compacto-cinza",
+      "kind": "car",
+      "variant": "utility",
+      "color": "#828c90",
+      "location": [
+        39,
+        2.79,
+        0
+      ],
+      "keyframes": [
+        {
+          "frame": 192,
+          "location": [
+            65,
+            2.79,
+            0
+          ],
+          "rotation_z": 0
+        }
+      ]
+    },
+    {
+      "id": "pedestre-01",
+      "kind": "actor",
+      "actor": {
+        "model": "female",
+        "color": "#656d7a"
+      },
+      "location": [
+        -28.7,
+        6.1,
+        0.15
+      ],
+      "scale": [
+        0.97,
+        0.97,
+        0.97
+      ],
+      "rotation_z": -106
+    },
+    {
+      "id": "pedestre-02",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "color": "#77746c"
+      },
+      "location": [
+        -24.6,
+        -5.59,
+        0.15
+      ],
+      "scale": [
+        0.93,
+        0.93,
+        0.93
+      ],
+      "rotation_z": 75
+    },
+    {
+      "id": "pedestre-03",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "color": "#566471"
+      },
+      "location": [
+        -20.3,
+        5.85,
+        0.15
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_z": -94
+    },
+    {
+      "id": "pedestre-04",
+      "kind": "actor",
+      "actor": {
+        "model": "female",
+        "color": "#878180"
+      },
+      "location": [
+        -15.65,
+        6.58,
+        0.15
+      ],
+      "scale": [
+        0.97,
+        0.97,
+        0.97
+      ],
+      "rotation_z": -117
+    },
+    {
+      "id": "pedestre-05",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "color": "#736c61"
+      },
+      "location": [
+        -10.7,
+        5.48,
+        0.15
+      ],
+      "scale": [
+        0.97,
+        0.97,
+        0.97
+      ],
+      "rotation_z": -78
+    },
+    {
+      "id": "pedestre-06",
+      "kind": "actor",
+      "actor": {
+        "model": "female",
+        "color": "#757e86"
+      },
+      "location": [
+        -6.3,
+        -5.49,
+        0.15
+      ],
+      "scale": [
+        0.92,
+        0.92,
+        0.92
+      ],
+      "rotation_z": 98
+    },
+    {
+      "id": "pedestre-07",
+      "kind": "actor",
+      "actor": {
+        "model": "female",
+        "color": "#6a6474"
+      },
+      "location": [
+        4.7,
+        6.15,
+        0.15
+      ],
+      "scale": [
+        0.99,
+        0.99,
+        0.99
+      ],
+      "rotation_z": -90
+    },
+    {
+      "id": "pedestre-08",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "color": "#90917a"
+      },
+      "location": [
+        11.2,
+        -5.26,
+        0.15
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_z": 79
+    },
+    {
+      "id": "pedestre-09",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "color": "#696e78"
+      },
+      "location": [
+        18.5,
+        -5.56,
+        0.15
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "rotation_z": 96
+    },
+    {
+      "id": "pedestre-10",
+      "kind": "actor",
+      "actor": {
+        "model": "female",
+        "color": "#838584"
+      },
+      "location": [
+        25.73,
+        5.54,
+        0.15
+      ],
+      "scale": [
+        0.95,
+        0.95,
+        0.95
+      ],
+      "rotation_z": -70
+    }
+  ]
+}

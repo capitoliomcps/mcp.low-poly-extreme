@@ -1,0 +1,22 @@
+{
+  "title": "TWO IMPACTS",
+  "duration": 7.5,
+  "format": "vertical 9:16",
+  "look": "A live-action automotive test film in a dark industrial hangar with a rain-wet floor. Cool overhead lights and warm spill from a service door shape the cars. Use full-size car proportions, painted bodywork, and a yellow rubber traffic cone.",
+  "identity": "Exactly one blue car, one coral car, and one yellow cone. Preserve their screen directions, distinct colors and positions through the cuts. Keep both impacts readable.",
+  "shots": [
+    {"start": 0, "end": 1.541666666667, "action": "Low oblique view. Follow the blue car as it hits the cone. The cone tips, spins and slides along the ground."},
+    {"start": 1.541666666667, "end": 4.5, "action": "Cut high. Show the two cars approach in slow motion, collide, change heading and begin to separate."},
+    {"start": 4.5, "end": 7.5, "action": "Cut back low. Continue from the post-impact positions and keep the cone displaced. Preserve the final separation."}
+  ],
+  "events": [
+    {"id": "cone-impact", "time": 0.767, "action": "The blue bumper makes contact with the cone. The cone reacts after the contact."},
+    {"id": "car-impact", "time": 3.109, "action": "The blue and coral cars collide. After contact the cars rotate away from each other."}
+  ],
+  "freezes": [
+    {"start": 3.45, "end": 3.85}
+  ],
+  "speed_windows": [
+    {"start": 0.35, "end": 3.45, "rate": 0.45}
+  ]
+}

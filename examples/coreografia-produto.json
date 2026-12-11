@@ -1,0 +1,236 @@
+{
+  "name": "coreografia-produto",
+  "seed": 1,
+  "preset": "studio",
+  "width": 960,
+  "height": 540,
+  "lighting": "cinematic",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "animation": {
+    "frames": 120,
+    "fps": 24,
+    "camera_orbit": 0,
+    "speed_windows": []
+  },
+  "camera": {
+    "location": [
+      5,
+      -8,
+      4
+    ],
+    "target": [
+      0,
+      0,
+      1
+    ],
+    "lens": 45,
+    "roll": 0,
+    "focus_distance": 0,
+    "depth_of_field": 0,
+    "interpolation": "linear",
+    "keyframes": []
+  },
+  "cameras": [],
+  "palette": {},
+  "objects": [
+    {
+      "id": "produto",
+      "kind": "cylinder",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        2
+      ],
+      "rotation_z": 0,
+      "pitch": 0,
+      "roll": 0,
+      "color": "#427b82",
+      "parts": [],
+      "interpolation": "linear",
+      "keyframes": []
+    },
+    {
+      "id": "piso",
+      "kind": "ground",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        12,
+        12,
+        1
+      ],
+      "rotation_z": 0,
+      "pitch": 0,
+      "roll": 0,
+      "color": "#434b51",
+      "parts": [],
+      "interpolation": "linear",
+      "keyframes": []
+    }
+  ],
+  "ground_paths": {},
+  "choreography": {
+    "version": "choreography/1",
+    "plan": {
+      "events": [
+        {
+          "id": "revelacao",
+          "title": "Revelação do produto",
+          "setup_at": 0,
+          "at": 2,
+          "resolve_at": 4,
+          "preparation": "O produto é apresentado de perfil sob luz lateral.",
+          "action": "O produto chega à marca central e gira para a câmera.",
+          "aftermath": "O giro termina e o produto permanece legível no quadro.",
+          "participants": [
+            "object:produto"
+          ],
+          "cues": [
+            {
+              "location": [
+                -1,
+                0,
+                0
+              ],
+              "rotation_z": -30,
+              "target": "object:produto",
+              "at": 0
+            },
+            {
+              "location": [
+                0,
+                0,
+                0
+              ],
+              "rotation_z": 0,
+              "target": "object:produto",
+              "at": 2
+            },
+            {
+              "location": [
+                0.6,
+                0,
+                0
+              ],
+              "rotation_z": 30,
+              "target": "object:produto",
+              "at": 4
+            }
+          ]
+        }
+      ],
+      "continuity": {
+        "continuous_take": true,
+        "camera": "camera",
+        "fixed_lens": 45,
+        "identities": [
+          {
+            "object_id": "produto",
+            "fields": [
+              "kind",
+              "scale",
+              "variant",
+              "color",
+              "actor",
+              "rider",
+              "parts",
+              "vegetation",
+              "articulations"
+            ]
+          }
+        ],
+        "counts": [
+          {
+            "kind": "cylinder",
+            "count": 1
+          }
+        ],
+        "exclusions": [
+          "Não acrescentar pessoas, veículos ou texto sobre o produto."
+        ]
+      },
+      "visibility": [
+        {
+          "target": "object:produto",
+          "at": 2,
+          "min_screen_fraction": 0.005,
+          "require_unoccluded": true
+        }
+      ],
+      "clearances": [],
+      "motions": [
+        {
+          "target": "object:produto",
+          "start": 0,
+          "end": 2,
+          "min_speed": 0.49,
+          "max_speed": 0.51,
+          "clock": "world"
+        }
+      ],
+      "reference_notes": [],
+      "finish": "Produto enquadrado e com a mesma forma e acabamento aprovados.",
+      "delivery_style": "Substitua o sólido de ensaio pela modelagem autoral do produto antes da aprovação artística."
+    },
+    "tracks": [
+      {
+        "target": "object:produto",
+        "keys": [
+          {
+            "location": [
+              -1,
+              0,
+              0
+            ],
+            "rotation_z": -30,
+            "frame": 1
+          },
+          {
+            "location": [
+              0,
+              0,
+              0
+            ],
+            "rotation_z": 0,
+            "frame": 49
+          },
+          {
+            "location": [
+              0.6,
+              0,
+              0
+            ],
+            "rotation_z": 30,
+            "frame": 97
+          }
+        ]
+      }
+    ],
+    "identities": {
+      "produto": {
+        "kind": "cylinder",
+        "scale": [
+          0.7,
+          0.7,
+          2
+        ],
+        "variant": null,
+        "color": "#427b82",
+        "actor": null,
+        "rider": null,
+        "parts": [],
+        "vegetation": null,
+        "articulations": null
+      }
+    }
+  }
+}

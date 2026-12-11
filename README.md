@@ -1,0 +1,334 @@
+# LOW POLY DIRECTOR
+
+**v0.11.1** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+
+MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Direção no chat e painel lateral
+
+Com o MCP cadastrado, peça **“Abra o LOW POLY DIRECTOR”** para ver o projeto na lateral. Você pode discutir uma ideia, pedir um plano ou mandar compor a cena. Ao autorizar a criação, o modelo publica a primeira composição assim que a intenção e a disposição dos elementos estiverem claras. Continue orientando pelo chat para ajustar ambiente, formas, câmera e ação na mesma cena. Cada revisão aparece no painel, que consulta o projeto a cada segundo. Use a barra de tempo para conferir o movimento enquanto trabalha.
+
+Clique no nome do projeto para escolher o nome e **onde salvar** antes da primeira cena. Use **Escolher pasta**, navegue até o local desejado e confirme **Usar esta pasta**. O painel mostra o caminho completo da pasta que será criada. Cenas, referências e exportações ficam juntas nesse local. Projetos existentes conservam sua pasta.
+
+Em **Aparência**, escolha **Clay** ou **Color** para a cena e para cada elemento. Uma cena em Clay pode manter objetos selecionados em Color. A regra inicial é **Perguntar ao inserir**: cada novo elemento aguarda sua escolha, pelo chat ou pelo painel, antes de aparecer. **Tudo Clay** ou **Tudo Color** aplica à cena inteira e mantém a regra nas próximas inserções. As cores originais ficam salvas para alternar os modos sem reconstruir a modelagem. A aparência funciona com qualquer iluminação e também é respeitada nos PNGs e MP4s.
+
+O painel está registrado como aba da conversa nos clientes que oferecem a extensão de painéis MCP. Na instalação do Codex com o recurso experimental, `codex features enable enable_mcp_apps` habilita o suporte. O cliente decide como posicionar a tela e quando carregar uma configuração nova. A aba **LOW POLY DIRECTOR** pode ser aberta também no seletor de painéis da conversa, quando o cliente oferece esse acesso. [Documentação dos painéis da conversa](https://developers.openai.com/plugins/build/extensions).
+
+Anexe PNG, JPEG ou WebP de até 5 MiB em **Referências**, pelo botão ou arrastando o arquivo. Escolha **Ambiente** para orientar a aparência do lugar ou **Trajetória** para indicar deslocamento, câmeras e direção do olhar. Em Trajetória, acrescente uma legenda, como “a câmera B segue a linha azul e olha para a porta”. O modelo recupera a imagem e a legenda para interpretar o desenho no contexto da conversa. Também é possível enviar a imagem no próprio chat. Assim que o agente criar ou ajustar a cena, a interpretação aparece no visor 3D.
+
+No monitor, abra **Trajetória** para desenhar sobre uma vista de cima do próprio ambiente. Escolha a câmera, personagem ou objeto que vai percorrer o caminho e arraste ou marque pontos com cliques. Use a roda do mouse para aproximar a planta e **Shift + arrasto** para deslocá-la. Você pode arrastar pontos de uma rota existente, **Redesenhar**, **Cancelar** ou **Aplicar percurso**. Ao aplicar, a trajetória vira movimento na cena e pode ser conferida com a reprodução e a barra de tempo. O traço define o percurso no chão. A altura e os demais ajustes continuam disponíveis pelo chat.
+
+**Fio na cena.** Em **Trajetória**, selecione um objeto e abra **Fio na cena** para ver o traçado pela câmera do take. Arraste uma âncora ou clique no chão para acrescentar um ponto no final. O tracejado claro indica o percurso dirigido, o laranja indica a edição e o pontilhado azul mostra a continuação já simulada. Use a linha do tempo para conferir o último trecho. A sobreposição pertence ao monitor. O PNG e o MP4 usam a imagem da cena.
+
+Para repetir a prova, envie [examples/fio-de-ariadne.json](examples/fio-de-ariadne.json) como `scene` em `create_low_poly_scene` e abra o resultado em `open_low_poly_director`. Pause antes do impacto, escolha **azul**, clique em **Redirecionar daqui** e trace a continuação sobre o chão do monitor. **Ensaiar desvio** recalcula a reação dos dois carros. **Cancelar** volta ao estado salvo. **Aplicar percurso** guarda a revisão conferida. Em um projeto local, `sh scripts/run-local.sh --doctor` verifica as dependências antes de abrir o MCP.
+
+
+O percurso pode ser **Reta** (os pontos ligados por segmentos, como antes) ou **Curva Bézier**. Na curva, cada ponto ganha alças que você arrasta na planta: **Suave** mantém as duas alças alinhadas, **Canto** permite uma quina. O objeto percorre a curva em velocidade constante, no mesmo relógio da cena, e começa e termina nos mesmos quadros. **Desfazer** e **Refazer** (ou Cmd/Ctrl+Z e Cmd/Ctrl+Shift+Z) voltam um gesto inteiro de cada vez. O atalho não age enquanto você digita em um campo.
+
+Enquanto desenha, use **Planta** para editar e **Cena** para ensaiar: o monitor mostra o rascunho em 3D, com reprodução e barra de tempo, exatamente como ficará no vídeo. Nada é gravado durante o ensaio. **Cancelar** volta à cena publicada e **Aplicar** grava o rascunho ensaiado. Se outra revisão chegar enquanto você desenha, o rascunho fica marcado como desatualizado e o Aplicar é bloqueado, para que nada seja aplicado sobre uma cena diferente.
+
+Para câmeras há **Manter direção** (padrão, a câmera desliza sem girar) e **Olhar para o trajeto**, em que ela gira acompanhando a curva. Os controles de giro e inclinação ajustam esse olhar. Lente, rolagem e altura não mudam.
+
+Cada ponto da trajetória de uma câmera é um **marcador** numerado (C1, C2...) na planta, com o desenho da câmera apontando para onde ela olha e um resumo como `C2 ↓35° · Y−1,4 m`. Clique em um marcador para abrir o **Ponto de câmera**:
+
+- **Giro local** e **Inclinação local** dirigem o olhar naquele momento e se somam ao ajuste geral. Pedem **Olhar para o trajeto**.
+- **Altura Y**, em metros, sobe (positivo) ou desce (negativo) a câmera a partir da altura dirigida. Vale também em **Manter direção**, porque é posição, não olhar.
+- **Nivelar ponto** zera só o giro e a inclinação daquele marcador. **Zerar Y** zera só a altura.
+
+Entre um marcador e o seguinte, olhar e altura mudam aos poucos, no mesmo tempo do movimento. Assim um plano contínuo pode descer de drone olhando para baixo, passar sob a cabeceira de uma porta, nivelar dentro da casa e sair com um novo olhar. Arrastar um controle mostra o resultado ao vivo; soltar é um passo de Desfazer. Só selecionar um marcador não altera a rota publicada.
+
+**Trajetória inicial.** O primeiro traço desenhado para cada câmera ou objeto fica guardado no histórico da cena, em todos os projetos, inclusive nos criados antes deste recurso. Se o percurso for mudando até perder o formato, **Voltar à inicial** põe esse primeiro traço em ensaio, exatamente como era (pontos, alças, tempos e olhar), e **Aplicar** volta a ele. **Sem traço** volta ao movimento original da cena, de antes de qualquer desenho. Nada é gravado até Aplicar, e a trajetória inicial continua disponível depois de qualquer volta.
+
+Cada cena guarda até **10 trajetos com nome**. Salve o percurso atual ou o rascunho, teste outro e volte com **Carregar**: o trajeto carregado entra em ensaio e só é publicado ao Aplicar. Salvar a câmera com o movimento autoral guarda também a ausência de percurso, de modo que voltar a ele restaura a câmera original. Com a lista cheia, o painel pede qual trajeto substituir. Um trajeto que não cabe mais na cena (alvo removido ou duração menor) é recusado sem cortes.
+
+A ficha mostra quantas câmeras existem e qual está ativa. Peça pelo chat para adicionar câmeras com nome ou escolher qual delas filma o plano. A cena guarda as alternativas em `cameras` e a escolha em `active_camera`; a câmera principal permanece disponível. Cada câmera pode ter seu próprio percurso.
+
+> Abra o LOW POLY DIRECTOR no projeto “curta”. Use o meu rascunho para montar uma rua com dois carros e uma moto. Quero ver primeiro a composição. Depois faça a câmera sair de trás da moto e subir quando ela mudar de faixa. Exporte sete segundos de referência.
+
+## Como o modelo interpreta a direção
+
+O modelo de IA conectado interpreta a fala à luz da conversa. A ferramenta `plan_low_poly_direction` guia essa leitura e funciona apenas como consulta. O único argumento obrigatório é `request`, que recebe a fala literal. Para trabalhar com o que está na tela, o modelo informa o mesmo `project` do painel e pode indicar `scene_id` e `base_revision`. O argumento opcional `brief` reúne a interpretação e aceita preenchimento parcial ou completo. Na criação, `compose_low_poly_scene` recebe o pedido literal e monta no servidor os ambientes conhecidos, os detalhes recorrentes, a câmera e uma prévia. Assim, um cliente com poucos recursos não precisa listar cada poste, janela ou personagem.
+
+O modelo identifica o que você quer fazer agora. As opções são conversar (`discuss`), planejar (`plan`), abrir o painel (`open`), inspecionar (`inspect`), criar (`create`), revisar (`revise`) e exportar (`export`). Se o modelo começar só pela fala, a ferramenta indica os próximos campos a preencher. Ele pode seguir as orientações por etapas ou entregar a leitura completa em uma chamada. O método distingue exigências e escolhas criativas, relaciona cada escolha a um efeito visível e recupera o contexto relevante da revisão.
+
+Por exemplo, **“Por enquanto só planeje como mostrar que uma semente é levada pelo vento”** pede uma proposta. Uma leitura possível usa um talo imóvel como referência e mantém a semente de perfil ao se desprender. Mais tarde, **“Crie essa cena”** autoriza a composição. Já **“Só atrase a rajada em um segundo”** pede uma revisão pontual da ação, preservando o desenho da semente e o enquadramento.
+
+Ao criar ou revisar, o modelo pode passar o objeto `direction` devolvido pelo plano para `compose_low_poly_scene`, `create_low_poly_scene` ou `revise_low_poly_scene`. A direção fica registrada naquela revisão e pode ser consultada com `get_low_poly_scene`. A composição automática também grava uma revisão visual: exclusões explícitas, presença do assunto e variação básica da prévia. Uma referência visual ainda precisa ser comparada por uma pessoa ou por um agente capaz de ver a imagem.
+
+Uma direção parcial já pode produzir a composição inicial no visor. O modelo registra esse passe e continua refinando a mesma cena com as orientações seguintes. Pedidos como “só planeje” terminam na proposta no chat.
+
+## Cena e exportação
+
+- **Geometria.** Monte o assunto de cada projeto em peças facetadas do tipo `mesh`. Cada peça usa vértices locais, faces convexas ordenadas e material próprio, com cor, rugosidade, metal e emissão. A cena também pode usar ambientes e objetos prontos como ponto de partida.
+- **Composição por descrição.** `compose_low_poly_scene` reconhece rua urbana, Manhattanhenge, vila costeira e terreiro da caatinga. O terreiro reaproveita a casa, a cerca, o telhado e a vegetação já modelados; galinhas animadas entram quando pedidas. Preserva pedidos como “sem pessoas” e “sem carros”; pessoas e veículos entram apenas quando pedidos para a cena atual. Para outros assuntos, informe `setting` e `subjects` com ID e tipo básico ou use `create_low_poly_scene` com malha autoral. O retorno `needs_subjects` não publica uma cena genérica.
+- **Figuras.** O Body-kun original masculino e feminino é a forma visível. Para usar um dos 24 movimentos selecionados da Universal Animation Library Pro, mantenha `actor.model=male` ou `female` e defina `actor.motion` com o nome do clipe. Os aliases `universal_male` e `universal_female` aplicam movimentos Pro padrão (idle, caminhada ou corrida) ao mesmo Body-kun. `list_low_poly_character_motions` mostra os movimentos incluídos e os 120 disponíveis no pacote Pro local. Cenas antigas continuam com seus movimentos originais.
+- **Biblioteca local.** `list_low_poly_library_assets` mostra os 150 modelos CC0 de natureza e os veículos guardados em `LOW_POLY_LIBRARIES`. `add_low_poly_nature_asset` insere uma árvore, planta ou rocha; `add_low_poly_vehicle_asset` insere um veículo local pelo ID do catálogo. Ambas as ferramentas seguem a escolha Clay/Color. Os arquivos GLB licenciados ficam no computador do proprietário; cenas com esses veículos entregam PNG/MP4, mas não incluem o visualizador HTML no ZIP ou nos downloads.
+- **Direção.** Posição, escala, inclinação (`pitch` e `roll`), sombra, luz, mira e lente. A câmera e os objetos aceitam interpolação suave. `plan_low_poly_camera_move` e `direct_low_poly_camera_move` orientam órbita, aproximação, subida, descida ou acompanhamento de um assunto sem trocar a câmera nem reconstruir a cena. Percursos e cues existentes exigem edição explícita. Confira o movimento em vários quadros, principalmente junto a paredes e vãos.
+- **Tempo.** A pose inicial corresponde ao quadro-fonte 1. Os keyframes usam quadros-fonte crescentes. Cada janela de velocidade tem início e fim em segundos do clipe final e altera o relógio de todos os objetos e da câmera. O MP4 mantém a duração `frames / fps`.
+- **Coordenadas.** X e Y ficam no chão. Z aponta para cima. A rotação é em graus em torno de Z. A frente dos veículos aponta para +X no ângulo zero.
+- **Arquivos.** Cada mudança cria uma nova revisão com JSON de cena e HTML offline. A exportação gera PNG e MP4 H.264, com pixels `yuv420p` e sem áudio. O MP4 é o arquivo a fornecer como referência a uma IA de vídeo compatível.
+- **Exportar pelo painel.** Clique em **Exportar MP4**, junto à reprodução. A exportação usa a revisão exibida no momento do clique e permite continuar trabalhando. Ao terminar, o painel informa o local salvo e oferece **Baixar MP4** nos aplicativos que permitem downloads.
+
+Os rascunhos orientam o agente na composição e permanecem disponíveis para revisão. O exemplo urbano mostra uma carenagem facetada, rodas vazadas, piloto, tráfego e um andaime na lateral da rua. O observatório aplica o mesmo motor a uma arquitetura costeira feita com malhas próprias da cena.
+
+[Análise dos textos exibidos no vídeo](VIDEO-REFERENCE.md) · [Cena urbana](examples/cidade-em-movimento.json) · [Observatório costeiro](examples/observatorio-das-mares.json)
+
+## Método de arquitetura reproduzível
+
+O MCP oferece um método executável para arquitetura, acessível a qualquer agente. **Observar → separar evidências e suposições → parametrizar → modelar → conferir → guardar a receita.** A imagem precisa ser lida pelo agente: `observed_features` registra o que ele observou; o motor não finge extrair medidas ou reconhecer uma foto que não leu.
+
+- `get_low_poly_architecture_method`: etapas, limites e esquema dos parâmetros.
+- `plan_low_poly_architecture`: planeja sem publicar. Uma descrição reconhecível permite começar com apenas `request`; modelos mais avançados enviam os parâmetros completos.
+- `generate_low_poly_architecture`: gera ruas, pátios ou volumes customizados, com implantação, bases, recuos, coberturas, pilastras, cornijas e janelas. Não adiciona pessoas nem carros. A escolha Clay/Color continua obrigatória quando não estiver respondida.
+- `get_low_poly_architecture`: lê receita, versão do algoritmo, semente, observações, suposições e corredores caminháveis em metros.
+
+Os parâmetros incluem `layout`, `seed`, `origin`, `heading`, `scale`, `length`, `width`, `sidewalk_width`, `buildings_per_side`, `building_depth`, `height_range`, `floor_height`, `window_spacing`, `lit_window_fraction`, `setbacks`, `roof`, `style`, `camera_height`, `look_height`, `lens`, `volumes` e `landmarks`. Estilos: `masonry`, `modern`, `rural`; coberturas: `flat`, `gable`. A escala é estimada por padrão. `scale_basis="measured"` exige `scale_reference` com a referência informada pelo diretor.
+
+Novas receitas usam `architecture/2`, com `facade_mode="volumetric"`: paredes com espessura, espaço interno, lajes, vãos recortados, molduras sólidas, peitoris e vidro recuado. Parâmetros em metros: `wall_thickness` (0,24), `reveal_depth` (0,16, menor que a parede) e `frame_width` (0,07). `door_state="closed"` mantém a folha; `"open"` permite a passagem. `window_glass="recessed"` inclui vidro recuado; `"absent"` deixa o vão aberto. Nos lotes da rua, a entrada fica voltada para a calçada. Volumes customizados aceitam `entrance_side` (`front` = −Y, `left` = −X, `back` = +Y ou `right` = +X locais, antes da rotação). O gerador limita a quantidade de detalhes por edifício e a cena admite até 64 mil vértices autorais.
+
+Mesma receita, versão e semente geram os mesmos objetos. Receitas `architecture/1` continuam em `facade_mode="legacy"` e reproduzem a geometria anterior. Para migrar, leia a receita, escolha explicitamente `facade_mode="volumetric"` e regenere numa nova revisão. Só os objetos da receita são reconstruídos; outros objetos, movimentos e câmera são preservados. `update_camera=true` permite reenquadrar quando solicitado. Cenas autorais antigas não são substituídas por esse gerador.
+
+A revisão mede a integridade e a repetibilidade da receita, **não certifica semelhança com a foto**. O agente precisa conferir silhueta, hierarquia, proporções, luz e geometria, usando frente, lateral e oblíqua em Color, Clay e Profundidade. Uma prévia de profundidade acompanha a captura das novas receitas volumétricas; se falhar, a revisão avisa que precisa de conferência. O interior básico tem piso, lajes e cobertura: mobiliário, divisórias e ambientes específicos precisam de modelagem adicional.
+
+No Codex e no ChatGPT, as regras de modelagem definem o piso de qualidade. O agente pode acrescentar volumes, malhas próprias e detalhes específicos da referência, conservando as verificações de escala, circulação, profundidade, continuidade e aparência. Os demais agentes seguem o método prescrito para cada família. A configuração de cada conexão determina esse perfil. O plugin e o túnel nativos já selecionam o perfil OpenAI. Para o cadastro direto no Codex, use `LOW_POLY_MODELING_CLIENT = "openai"` no ambiente daquele servidor. As outras instalações usam o perfil estrito por padrão.
+
+## Uso pelo Chat, com painel opcional
+
+O motor aceita criação, revisão, escolha de aparência, referências e câmera por ferramentas MCP, sem exigir o painel. O [guia de Chat](CHAT.md) inclui instalação do plugin local, conexão HTTP opcional, limites do Chat hospedado e exemplos de pedidos. A instalação local não comprova disponibilidade no modo Chat hospedado: esse modo exige conexão registrada na conta e teste real.
+
+- `preview_low_poly_scene`: mostra um quadro como imagem na conversa, em Color, Clay ou Profundidade, preservando a revisão.
+- `start_low_poly_render`: inicia MP4/PNG em segundo plano e retorna um `job_id` rapidamente. `get_low_poly_render_job` consulta o mesmo trabalho, inclusive de outra conexão. O servidor precisa continuar disponível; encerramento do contêiner é informado como interrupção, sem sucesso falso.
+- `get_low_poly_downloads` e `read_low_poly_artifact`: entregam arquivos por identificador da revisão como anexos MCP. `include_project=true` monta um ZIP portável da revisão, sem credenciais, tarefas internas ou outras cenas.
+- Com o perfil Docker `chat`, o serviço autenticado permite baixar arquivos grandes por links temporários exclusivos de cada arquivo. A origem padrão `127.0.0.1:57883` funciona no computador que executa o Docker; acesso de outro dispositivo exige uma origem HTTPS configurada. O token real permanece no `.env`.
+
+## Profundidade geométrica
+
+No monitor, **Color · Clay · Profundidade** são modos temporários de inspeção. Preservam a aparência autoral e suas exceções e não publicam revisões. Perto é branco, longe é preto; ajuste a faixa em metros ou inverta a leitura. Luz, cor, neblina e profundidade de campo não alteram o passe geométrico. Nenhuma cor ou sombra pintada serve como substituto de relevo real: registre dimensões e recuos compatíveis com a referência e confira paralaxe e oclusão em vários ângulos.
+
+`export_low_poly_depth(scene_id, revision, project, video=false, frame=1, near?, far?, invert?, glass?)` usa a câmera ativa e a geometria animada daquela revisão. `scene.depth` pode guardar os parâmetros padrão. A faixa é fixa durante toda a animação, dentro do clipping da câmera (0,06–210 m), e os valores fora dela saturam. É Z linear na câmera, **não distância radial**. O fundo usa o limite distante.
+
+- `depth-16.png`: PNG cinza de 16 bits reais, sem gama; `q = round(65535 × (1 − clamp((Z − near)/(far − near), 0, 1)))`, salvo inversão. Passo métrico `(far − near)/65535`.
+- `depth.png`: visualização de 8 bits derivada do mesmo mapa.
+- `depth.json`: faixa, inversão, tratamento de vidro, quadro, câmera/clipping, precisão e identificação da cena/motor usados.
+- `depth.mp4` opcional: prévia H.264 de 8 bits do clipe completo, com `video=true` e `frame=1`. Compressão e contornos podem reduzir a precisão; não substitui o PNG de dados. Para outro quadro, use `video=false`.
+
+`glass="surface"` mede o vidro como superfície; `"ignore"` ignora somente malhas explicitamente marcadas `depth_role="glass"` no passe de profundidade. Novas fachadas e vidros dos veículos nativos têm essa marcação. Materiais antigos permanecem superfícies até serem marcados; a cor não determina o papel. Mapas novos são guardados por revisão, parâmetros, quadro e versão do motor. A exportação reconstrói seu visualizador a partir da especificação salva e preserva o HTML antigo e a cena. Consulte `get_low_poly_help(topic="depth")` para o fluxo guiado.
+
+## Multidões depois da arquitetura
+
+`plan_low_poly_crowd` planeja sem alterar a cena. `generate_low_poly_crowd` aplica o plano com a `base_revision` atual. `get_low_poly_crowd` recupera a receita por grupo. O método `crowd/1` guarda semente, parâmetros resolvidos e IDs; a mesma receita, relógio da cena e obstáculos reproduzem as posições e os movimentos.
+
+Defina `count` ou `density` (pessoas/m²), `areas` (corredores com caminho XYZ, largura em metros, faixas e sentido), `speed_range` (m/s), escala uniforme, variação de altura, afastamento e obstáculos circulares adicionais. Sem áreas explícitas, uma receita arquitetônica pode fornecer as calçadas. Cenas autorais e volumes customizados exigem corredores declarados. A densidade é convertida para uma quantidade resolvida na receita salva.
+
+O motor reutiliza Body-kuns originais masculino/feminino, com alturas, cores, velocidades, partidas e fases de passada individuais. A passada acompanha a distância. O planejamento confere todos os quadros-fonte e reserva envelopes conservadores de atores, veículos e árvores nativos existentes. Malhas autorais e cenários de presets precisam de obstáculos declarados; não há percepção autônoma da geometria. Se a quantidade não couber, retorna `needs_adjustment` e **não publica um grupo parcial**. A regeneração altera apenas o grupo identificado, preservando arquitetura, câmera, outros elementos e relógio. Clay/Color segue a regra persistente.
+
+## Vegetação e veículos com critérios de forma
+
+`get_low_poly_asset_rules` expõe o método por família: referência e silhueta → construção → variação controlada → implantação → conferência visual. Também está na ajuda guiada, nos tópicos `assets` e `crowds`.
+
+- **Vegetação:** `kind="tree"` com `vegetation` gera copa larga (`broadleaf`), conífera (`conifer`) ou palmeira (`palm`). Cada família tem construção própria de tronco, ramificação e copa/frondes. `height`, `crown_width`, `trunk_radius` e `seed` controlam a forma; a validação recusa proporções fora dos limites e escala não uniforme. O modelo apoia sua base no chão local. A implantação no terreno e os afastamentos são dirigidos pelo agente.
+- **Veículos:** use os modelos nativos com carroceria, cabine, vidros, rodas e eixos: `car` (`sedan`, `taxi`, `utility`), `bus`, `truck` (baú padrão ou `flatbed`) e `motorcycle` (`amber`). Varie cor e escala uniforme; outra categoria exige uma modelagem própria. A frente aponta para +X no ângulo zero. A revisão sinaliza deformação relevante por escala não uniforme e inclinação acentuada.
+- **Veículos da biblioteca local:** consulte `list_low_poly_library_assets(category="vehicles", search="...")` e insira o ID escolhido com `add_low_poly_vehicle_asset`. Use escala uniforme, posicione sobre a pista e confira a prévia em Color ou Clay. A cena pode animar o deslocamento com os keyframes normais. O pacote [Awbmecreations](https://awbmecreations.itch.io/low-poly-vehicles-optimized-package) é usado somente na instalação local; a exportação compartilhável é o resultado renderizado em PNG/MP4. O HTML gerado para o proprietário incorpora o modelo e não é oferecido no ZIP nem como download do MCP.
+- **Conferência:** veja perfil, frente e enquadramento final. Confira silhueta, sustentação, proporções, rodas/raízes no chão, circulação e materiais. As verificações estruturais não certificam beleza ou fidelidade à referência; a prévia precisa ser inspecionada antes de aprovar.
+
+Exemplo de árvore, em metros no sistema XYZ com Z para cima:
+
+```json
+{"id":"arvore-01","kind":"tree","location":[6,12,0],"scale":[1,1,1],"appearance":"color","vegetation":{"species":"broadleaf","height":6,"crown_width":4,"trunk_radius":0.2,"seed":41}}
+```
+
+## Acontecimentos, continuidade e vãos reais
+
+O método `choreography/1` coordena **preparação → ação → consequência** no relógio global da cena. Eventos têm participantes e movimentos explícitos; identidades, quantidades, lente e exclusões podem ser protegidas entre revisões. Juntas locais animam peças autorais e poses do piloto preservam os apoios no Body-kun. `plan_low_poly_opening` gera uma parede com vão real de porta, janela ou passagem, com folha articulada opcional.
+
+O painel **Coreografia** leva aos momentos de cada acontecimento e permite conferi-los sem publicar mudanças. A auditoria usa o motor real para verificar tamanho/oclusão aproximada, folgas por peça, lentes, velocidades, vínculos e passagens da câmera. A exportação reúne o roteiro da cena e os cards de câmera no `prompt.txt`. Não há simulação física automática ou certificação de beleza por um relatório numérico.
+
+[Fluxo completo, parâmetros e limites](CHOREOGRAPHY.md) · [Exemplo de porta](examples/coreografia-porta.json) · [Exemplo de produto](examples/coreografia-produto.json)
+
+### Prova integrada LOW-POLY Extreme
+
+Passe [examples/extreme-queda.json](examples/extreme-queda.json) como `scene` em `create_low_poly_scene` e abra a cena retornada com `open_low_poly_director`. Pause e arraste a caixa no monitor para alterar sua posição inicial. Ajuste a altura se necessário, selecione **Ensaiar** para conferir a queda e **Aplicar revisão** para salvar a versão conferida.
+
+Rapier roda em Node e grava as poses no tempo-fonte. O monitor e o exportador offline leem as poses da revisão salva. Para usar a nova dependência, rode `npm ci` no ambiente local ou reconstrua a imagem Docker do MCP.
+
+A [prova de transporte](examples/extreme-transporte.json) usa o Body-kun original, uma caixa com alça e um apoio no estúdio. A sequência dirigida mantém a mão na alça e ancora os pés durante a caminhada. Ao soltar, a caixa conserva a pose e a velocidade de saída e reage ao piso. A auditoria informa os desvios de mão e de apoio. Abra a cena para reproduzir e conferir quadro a quadro. O editor de posição inicial permanece disponível na prova de queda livre.
+
+### Mudar a posição de uma peça a partir do quadro pausado
+
+Pause no quadro da edição, abra **Mover peças** e arraste uma peça estática livre com **A partir deste quadro** selecionado. A posição muda imediatamente naquele quadro. A peça fica no novo lugar até outra edição. Em uma parada do mundo (0×), todos os quadros de tela que exibem o mesmo instante da cena mostram a mesma posição.
+
+**Ensaiar** reproduz desde um pouco antes da edição e confere possíveis contatos por quadro. **Cancelar** recupera a cena publicada. **Aplicar revisão** salva uma versão filha, desde que a revisão usada no ensaio ainda seja a atual. O MP4 e o roteiro exportado preservam o reposicionamento.
+
+**Take inteiro** reposiciona peças elegíveis desde o primeiro quadro. **Desvio temporário** ainda permite marcar um intervalo em que um veículo se afasta e depois retorna ao trajeto. As cenas de física e coreografia mantêm seus controles próprios.
+
+### Redirecionar o carro no quadro pausado
+
+Pause antes do ponto que deseja mudar. Abra **Trajetória**, escolha um carro com percurso e clique em **Redirecionar daqui**. Na planta, marque os pontos da continuação na ordem da passagem. O primeiro ponto acompanha a posição do carro. O desvio preserva a pose e a velocidade na entrada e termina com o carro parado no último ponto.
+
+Clique em **Ensaiar desvio** para recalcular os contatos e ver a reação das peças que participam da física em Studio. **Aplicar percurso** publica a revisão ensaiada. O MP4 usa a mesma trajetória e as poses de impacto dessa revisão.
+
+
+## Contatos entre objetos
+
+Em cenas **Studio**, reposicionar um cone, cubo, esfera ou cilindro com **A partir deste quadro** ativa sua simulação quando há um carro procedural dirigido na cena. A partir da edição, a peça pode cair, deslizar, girar e ser empurrada pelo carro. O Rapier calcula a reação a 240 Hz. O ensaio mostra o resultado e a revisão guarda as poses usadas no MP4. O carro segue a rota dirigida.
+
+A ferramenta `check_low_poly_contacts` também roda a mesma cena quadro a quadro e compara volumes aproximados dos objetos, com os personagens Body-kun medidos na pose em que estão. Ela lista possíveis contatos e passagens rentes, abaixo da folga pedida (0,3 m por padrão). Essa checagem continua disponível para cenas e pares fora da simulação de impacto. Formas côncavas, terreno em malha e peças articuladas podem acusar contato sem toque real. Confira o quadro indicado.
+
+### Perfis de mundo
+
+Escolha **Estúdio**, **Realista**, **Cartunesco** ou **Fantástico** no monitor. Neste piloto, os perfis controlam a **reação do carro após o impacto** em cenas Studio que aceitam a simulação. Com **Do perfil**, Realista ativa a reação por padrão. **Ligado** e **Desligado** definem uma exceção para a cena.
+
+Para conferir o efeito, abra o exemplo do Fio de Ariadne, selecione **Realista** e use **Ensaiar**. O carro segue a física após o impacto. Com **Desligado**, ele continua no percurso dirigido. **Aplicar revisão** salva a escolha e o roteiro exportado informa o perfil e a regra aplicada.
+
+## Testar um vídeo-guia em geração por IA
+
+Use o MP4 para dirigir trajetórias, contatos e reações. Escreva os cortes e a velocidade desejada no prompt. Declare a direção de arte separadamente e, se o destino aceitar, anexe uma imagem de aparência. O piloto em HappyWan 480p mostrou essa divisão em quatro saídas, com uma geração por condição. Em [Dois Impactos](examples/dois-impactos-video-guide.json), o manifesto registra os planos, os contatos esperados e a parada.
+
+```sh
+python3 scripts/video-guide.py prompt examples/dois-impactos-video-guide.json
+python3 scripts/video-guide.py prompt examples/dois-impactos-video-guide.json --text-only
+python3 scripts/video-guide.py prompt examples/dois-impactos-video-guide.json --freeze-in-edit
+python3 scripts/video-guide.py freeze examples/dois-impactos-video-guide.json saida.mp4 saida-com-pausa.mp4
+python3 scripts/video-guide.py compare examples/dois-impactos-video-guide.json guia.mp4 saida.mp4
+```
+
+Troque `--guide-label` pelo rótulo atribuído ao MP4 no destino. A comparação usa FFmpeg e FFprobe locais e informa duração, candidatos a corte e deriva de imagem na parada. Revise os impactos, a identidade e a aparência no vídeo. Para comparar condições, mantenha iguais configurações e direção de arte e guarde todas as tentativas.
+
+Use `--layer motion` para exportar câmera, ação e ritmo separadamente de `--layer context`, que exporta a direção de arte. Em um ensaio com dois ritmos, `python3 scripts/video-guide.py clock manifesto-a.json manifesto-b.json anotacoes.json` compara tempos anotados em segundos. Por exemplo, `{"cut:1": 1.083, "event:car-impact": 2.428}` informa o primeiro corte e o contato entre carros. O índice das âncoras mais separadas vale 0 no tempo A e 1 no tempo B.
+
+`freeze` usa o primeiro quadro de cada janela do manifesto para preencher o intervalo no MP4 de saída. Opera na cadência de 24 fps por padrão e conserva o áudio e os tempos fora da pausa, com o arredondamento da grade de quadros. A saída é um arquivo novo.
+
+## Reverso editorial no MP4
+
+No monitor, abra **Montagem do MP4**, marque o quadro inicial e o final e clique em **Aplicar reverso**. A revisão inverte um intervalo inclusivo. Por exemplo, os quadros 4 a 13 passam a aparecer como 13, 12, …, 4. O MP4 conserva a duração e os enquadramentos originais. **Ver montagem** alterna a ordem exibida no monitor. Para editar a cena e suas trajetórias, volte à ordem da cena. O botão **Reverso** do transporte continua controlando apenas a direção da reprodução local.
+
+O selo do monitor indica os quadros invertidos na exportação. Encurtar o take só é permitido se o intervalo salvo continuar cabendo. Cenas com contrato de coreografia protegido preservam a ordem de autoria. Os cards e a auditoria de contatos também usam essa ordem.
+
+## Queda livre e planeio
+
+[extreme-planeio.json](examples/extreme-planeio.json) demonstra um corpo rígido lançado no Estúdio. O campo `flight` indica o objeto, a velocidade inicial XYZ em m/s, o vento horizontal XY em m/s, a gravidade em m/s² e os fatores de arrasto e sustentação por metro. Vento positivo em Y sopra para +Y. Use sustentação zero para queda com arrasto e zere também o arrasto para a queda livre ideal.
+
+A trajetória integra as forças a 240 Hz em tempo-fonte. Câmera lenta, pausa global e reverso editorial alteram a reprodução. No modelo padrão `flight-1`, a atitude fica fixa e a peça para no primeiro toque no piso.
+
+[extreme-voo-controlado.json](examples/extreme-voo-controlado.json) demonstra o modelo `flight-2`. A cena começa no piso em repouso para a corrida de decolagem. Em `flight.controls`, declare comandos em segundos-fonte (`at`), começando em zero, com potência de 0 a 1 (`throttle`), arfagem em graus (`pitch`) e inclinação em graus (`bank`). Os comandos interpolam entre pontos. `thrust` é a aceleração máxima do motor e `brake` é a desaceleração no solo, ambas em m/s². No toque, a componente horizontal da velocidade inicia a corrida de pouso até a parada. O monitor distingue corrida, voo, frenagem e repouso.
+
+Ambos os modelos aceitam um corpo rígido no Estúdio. O contato físico é com o piso plano e os comandos são definidos no JSON da cena.
+
+## Contato dirigido entre palmas
+
+[contato-palmas.json](examples/contato-palmas.json) usa Body-kun e Body-chan em pé no Estúdio. Em `soft_contact`, indique os IDs da esquerda e da direita em `actors`, um ponto XYZ entre eles e os instantes `start`, `touch`, `release` e `end` em segundos-fonte. A espessura da mão no eixo da palma diminui até a fração `compression` e volta ao normal antes da separação.
+
+O monitor indica a fase, a compressão e se o contato saiu da tolerância. A auditoria mede a folga entre os planos amostrados das palmas, o desvio lateral dos centros e a sobreposição das projeções das mãos no eixo X. Essa sobreposição é uma estimativa unidimensional. O piloto é uma deformação dirigida pelos rigs, com pés fixos e configuração pelo JSON.
+
+## Movimentos de câmera para o prompt
+
+Descreva o movimento com suas palavras, no chat ou no painel (**Movimentos de câmera → Descreva o movimento**). O MCP procura na biblioteca e escreve a linha do prompt. Por exemplo, “uma câmera persegue o motoqueiro pelas costas” vira:
+
+> “um tracking over the shoulder do motoqueiro com lente de 24 mm ou 35 mm, enquanto uma segunda câmera num drone acompanha o movimento de cima em god view”
+
+- **Cards com tempo.** Cada sugestão aceita vira um card com início e fim em segundos do vídeo final. O card aparece sobre o monitor exatamente no seu intervalo, e a barra de tempo marca onde cada um começa e termina.
+- **Incluir, retirar e editar.** Desmarque **No prompt** para tirar um card sem perdê-lo, use **Editar** para mudar o texto ou os tempos (o botão **agora** usa o tempo do monitor) e **Retirar** para apagá-lo. Tudo também funciona pelo chat.
+- **Entrega.** **Exportar MP4** grava `scene.mp4` e `prompt.txt` lado a lado. O texto inclui o roteiro da cena e os cards habilitados, em ordem, com os tempos `[mm:ss.cc – mm:ss.cc]`. **Ver prompt.txt** gera o arquivo sem renderizar o vídeo.
+- **Biblioteca.** A base inicial (`camera_library.json`) traz os nove movimentos do guia “Movimento de câmera” e movimentos extras, como drone em god view, drone em perseguição, tracking frontal baixo e câmera travada. Movimentos novos do diretor ficam em `camera-library.user.json`, na pasta de trabalho, e se somam à base. As sugestões aceitas também contam pontos e ganham prioridade com o uso.
+
+## Instalação local
+
+Use Python 3.11 ou superior, Node.js 22 ou superior e FFmpeg com H.264. Execute na pasta do projeto.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm ci
+npx playwright install chromium
+```
+
+Confira as dependências com `sh scripts/run-local.sh --doctor`. Cadastre uma vez no Codex com o caminho absoluto ou use [mcp.local.example.json](mcp.local.example.json) em outro cliente MCP. Se necessário, passe `LOW_POLY_PYTHON`, `LOW_POLY_NODE` ou `LOW_POLY_FFMPEG` no ambiente do servidor. No Codex, use `--env NOME=valor` antes de `--`.
+
+```sh
+codex mcp add low-poly-director -- /bin/sh '/CAMINHO/LOW-POLY/scripts/run-local.sh'
+```
+
+Esse caminho funciona por stdio em macOS e Linux, sem Docker ou Colima. O exportador prefere o Chromium do Playwright. Também aceita o navegador indicado em `LOW_POLY_CHROMIUM_PATH`. Na instalação local, o servidor grava em `LOW-POLY/output`. Use `LOW_POLY_WORKSPACE_DIR` para escolher outro local.
+
+## Docker opcional
+
+Copie `.env.example` para `.env` se o arquivo ainda não existir. Crie a pasta de saídas antes de iniciar o serviço. Configure `LOW_POLY_OUTPUT_DIR` com o caminho absoluto dessa pasta para receber links do host. No Linux, use o UID e o GID do dono da pasta em `LOW_POLY_UID` e `LOW_POLY_GID`. [Modelo de configuração do MCP](mcp.docker.example.json).
+
+Para disponibilizar outra pasta no seletor usando Docker, informe seu caminho absoluto em `LOW_POLY_PROJECTS_DIR` no `.env` e recrie a conexão. Essa pasta é montada em `/projects`. O painel apresenta o caminho correspondente no host. Na instalação local, o seletor oferece a pasta de trabalho, a pasta pessoal e os volumes disponíveis. `LOW_POLY_PROJECT_ROOTS` permite configurar uma lista JSON de locais adicionais, por exemplo `[{"path":"/projects","public_path":"/caminho/no/host"}]`; no Docker, esses locais também precisam estar montados.
+
+```sh
+mkdir -p output
+docker compose --env-file .env build low-poly
+```
+
+O Docker CLI usa o contexto configurado no computador. Rode `docker context show` para identificá-lo e `docker info` para conferir a conexão com o daemon.
+
+## Histórico compacto em teste
+
+Para criar um projeto novo com histórico SQLite, passe `LOW_POLY_COMPACT_HISTORY=1` no ambiente do servidor. A gravação mantém cenas e poses pequenas no banco e compartilha o código do visor. O projeto reconhece seu banco nas próximas sessões. Os MP4s, prompts e ZIPs solicitados mantêm seus caminhos no projeto. O render lê os arquivos de origem em uma área temporária e os downloads podem ler o conteúdo diretamente do banco.
+
+Para reutilizar entradas de render, passe `LOW_POLY_RENDER_CACHE_MIB=64` para reservar até 64 MiB por projeto. O padrão é `0`, que usa entradas temporárias. A limpeza do cache considera tamanho e idade e respeita arquivos em uso. A opção abrange somente as entradas regeneráveis em `.history/derived-cache`. O HTML com veículos da biblioteca local usa a pasta temporária.
+
+Para verificar a migração de um projeto existente, indique a pasta atual e uma pasta nova de mesmo nome em outro workspace.
+
+```sh
+.venv/bin/python scripts/migrate-history.py '/ORIGEM/meu-projeto' '/OUTRO-WORKSPACE/meu-projeto' --dry-run
+```
+
+Com a origem fechada no MCP, retire `--dry-run` para criar a cópia verificada. Depois, aponte `LOW_POLY_WORKSPACE_DIR` para o novo workspace. Use um disco local para o SQLite. Para copiar ou fazer backup de um projeto compacto, feche o MCP e preserve a pasta inteira, incluindo `.history` e os arquivos exportados.
+
+A conexão inicial consulta a última release estável do GitHub, publicamente. A composição e a captura usam as dependências de renderização e os arquivos do projeto. O `.env` e a pasta de saídas ficam fora do contexto de build.
+
+## Verificar atualizações
+
+Ao conectar o MCP, o agente recebe o resultado da consulta de versão. Se houver uma release mais recente, ele informa a versão disponível e pergunta **“Tem atualização, posso instalar?”**. A consulta fica em cache por 15 minutos. Uma falha de rede mantém o trabalho disponível e pode ser consultada novamente.
+
+Peça **“Confira se há atualização do LOW POLY DIRECTOR”** para consultar manualmente, ou **“O que mudou na última atualização?”** para ler as notas instaladas. A consulta também está disponível no recurso `low-poly://updates`.
+
+Use `LOW_POLY_UPDATE_CHECK=0` no `.env` para desativar as consultas. A instalação de uma atualização ocorre após autorização do usuário.
+
+## Ferramentas MCP
+
+| Ferramenta | Finalidade |
+| --- | --- |
+| `get_low_poly_help` | Oferece ajuda guiada sobre início, ambiente, trajetória, câmeras, Clay/Color, exportação e problemas. |
+| `get_low_poly_status` | Confere versão, dependências e acesso à pasta de cenas e apresenta correções. |
+| `check_low_poly_updates` | Compara a versão instalada com a última release estável. Use `force=true` para consultar novamente. |
+| `get_low_poly_update_notes` | Entrega as notas da versão instalada ou da release disponível. |
+| `plan_low_poly_direction` | Orienta a interpretação do pedido e a próxima ação, com preenchimento guiado ou completo. |
+| `compose_low_poly_scene` | Compõe no servidor uma cena por descrição, gera prévia e devolve uma revisão visual. |
+| `open_low_poly_director` | Abre a interface e acompanha o projeto ou a cena indicada. |
+| `get_low_poly_project_location`, `configure_low_poly_project` | Consultam e escolhem a pasta de um projeto antes da primeira cena. |
+| `get_low_poly_capabilities` | Consulta o esquema de cena e o exemplo pronto. |
+| `get_low_poly_architecture_method`, `plan_low_poly_architecture` | Expõem o método e planejam a receita arquitetônica sem publicar. |
+| `generate_low_poly_architecture`, `get_low_poly_architecture` | Geram ou regeneram a arquitetura e recuperam sua receita e corredores. |
+| `plan_low_poly_crowd`, `generate_low_poly_crowd`, `get_low_poly_crowd` | Planejam, aplicam e leem grupos reproduzíveis de transeuntes. |
+| `get_low_poly_asset_rules` | Consulta critérios de forma para vegetação, veículos e personagens. |
+| `list_low_poly_library_assets`, `add_low_poly_vehicle_asset` | Localizam e inserem um veículo licenciado da biblioteca local; o MCP pergunta Clay/Color quando necessário. |
+| `get_low_poly_choreography_method`, `plan_low_poly_choreography` | Expõem o método e planejam acontecimentos, movimentos e continuidade sem publicar. |
+| `configure_low_poly_choreography`, `get_low_poly_choreography` | Aplicam ou leem o contrato da revisão; retirar a sobreposição volta à animação autoral. |
+| `check_low_poly_choreography` | Confere momentos, leitura, folgas e movimento no motor real; pode capturar PNGs. |
+| `plan_low_poly_camera_move`, `direct_low_poly_camera_move` | Planejam e aplicam uma manobra de câmera sobre a revisão atual, preservando objetos, lente e percursos autorais. |
+| `plan_low_poly_opening` | Gera uma parede com vão real e folha articulada opcional, sem inserir na cena. |
+| `get_low_poly_example` | Abre o roteiro 3D completo de um exemplo pelo nome. |
+| `create_low_poly_scene` | Compõe uma cena inicial e salva uma revisão. |
+| `revise_low_poly_scene` | Atualiza luz, câmera, tempo ou objetos de uma revisão identificada. |
+| `get_low_poly_scene`, `list_low_poly_scenes` | Recuperam a cena editável e o histórico do projeto. |
+| `get_low_poly_reference` | Entrega o rascunho como imagem para o agente inspecionar. |
+| `get_low_poly_trajectory` | Consulta as câmeras, a câmera ativa, os percursos e as referências de Trajetória. |
+| `apply_low_poly_path` | Aplica um percurso desenhado (reta ou Bézier com alças; para câmeras, o modo de olhar e, em `looks`, giro, inclinação e altura Y por ponto) à câmera, personagem ou objeto da revisão indicada. |
+| `list_low_poly_trajectories`, `get_low_poly_saved_trajectory` | Listam e abrem os até 10 trajetos salvos da cena, sem publicar nada. |
+| `save_low_poly_trajectory`, `remove_low_poly_trajectory` | Guardam (do percurso atual ou de um rascunho) e retiram trajetos salvos. Com a lista cheia, exigem `replace_id`. |
+| `restore_low_poly_trajectory` | Publica exatamente um trajeto salvo na revisão indicada, ou devolve a câmera ao movimento autoral; exige a `library_version` lida junto do trajeto para impedir uma troca silenciosa. |
+| `get_low_poly_initial_trajectory`, `reset_low_poly_trajectory` | Mostram e republicam a trajetória inicial de um alvo (o primeiro traço, tirado do histórico) ou tiram o traço para voltar ao movimento original. |
+| `get_low_poly_appearance` | Consulta a aparência da cena, as escolhas individuais, a regra de novas inserções e os itens aguardando resposta. |
+| `set_low_poly_appearance` | Altera a cena, elementos por ID ou a regra Clay/Color, protegendo a revisão atual. |
+| `resolve_low_poly_appearance` | Responde às escolhas pendentes e publica o rascunho pronto sem gerar os objetos novamente. |
+| `export_low_poly_scene` | Gera MP4, primeiro quadro e `prompt.txt` com roteiro e cards de câmera. Use `video=false` para apenas o PNG. |
+| `suggest_camera_movement` | Procura na biblioteca o movimento que traduz a descrição e escreve a linha do prompt, com segunda câmera quando combina. |
+| `list_camera_movements`, `save_camera_movement` | Consultam a biblioteca e guardam movimentos novos do diretor. |
+| `get_camera_cards`, `add_camera_card`, `update_camera_card`, `remove_camera_card` | Leem, adicionam, editam (texto, tempos, inclusão no prompt) e retiram cards da cena. |
+| `export_camera_prompt` | Grava o `prompt.txt` da revisão sem renderizar o vídeo. |
+| `check_low_poly_contacts` | Aponta quadro a quadro possíveis contatos entre objetos (caixas aproximadas) e passagens rentes, com tempos e quadros. |
+
+O projeto é um identificador informado na conversa e visto no painel. Cada revisão vive em `<pasta-do-projeto>/<cena>/revisions/<revisão>/`. O local padrão continua sendo `output/<projeto>`. O exportador reaproveita saídas concluídas da mesma revisão. O registro `.projects.json` na pasta de trabalho mantém a localização dos projetos entre conexões.

@@ -1,0 +1,90 @@
+# LOW POLY DIRECTOR v0.11.1
+
+- A revisão visual reconhece veículos locais como veículos completos e respeita pedidos como “sem carros”.
+- O planejamento de multidões reserva um espaço conservador para veículos da biblioteca local, conforme a categoria sugerida pelo nome do modelo.
+- As regras de qualidade descrevem a inserção local e o uso dos resultados renderizados.
+
+## Versão anterior: v0.11.0
+
+- Veículos do pacote Awbmecreations instalado pelo proprietário agora podem ser inseridos pelo ID do catálogo local, em Clay ou Color, com escala uniforme e animação de deslocamento.
+- O painel e o visualizador local carregam somente os modelos usados na cena. O visualizador HTML com GLB permanece local; downloads e ZIPs da revisão oferecem os resultados renderizados, como PNG e MP4.
+- Nenhum GLB licenciado foi incluído no repositório ou na imagem Docker.
+
+## Versão anterior: v0.10.0
+
+- Body-kun original masculino e feminino com 24 animações Pro transferidas para o rig existente. Nenhuma malha anatômica Quaternius substitui o personagem.
+- 24 movimentos selecionados da Universal Animation Library Pro, incluindo caminhada, corrida, dança, sentar e dirigir. O catálogo local informa os 120 clipes Pro disponíveis para selecionar em futuras importações.
+- Catálogo local de 150 modelos de natureza CC0 e inserção por ferramenta como malha autoral, com escolha Clay/Color. Veículos com licença restrita ficam fora do repositório.
+- O painel carrega os movimentos Pro sob demanda; prévias HTML os incorporam apenas quando a cena os usa. Nenhum aplicativo 3D externo é necessário.
+- A atuação sentada Body-kun com adereço e os testes de continuidade temporal foram integrados.
+
+## Versão anterior: v0.9.0
+
+- Direção de câmera em uma única revisão: órbita, aproximação, subida, descida e acompanhamento com mira no assunto em movimento.
+- O movimento preserva objetos, identidades, lente e percursos autorais. Câmeras já dirigidas pedem edição explícita.
+- Body-kun original com corrida dirigida pela distância, braços e tronco em contrarrotação, transferência lateral de peso e postura inclinada.
+- A ajuda guiada explica as novas ferramentas e a diferença entre movimento reproduzível e checagem visual de vãos e oclusões.
+
+## Versão anterior: v0.8.0
+
+- O plugin local inicia o motor diretamente no computador e grava as cenas no disco escolhido. O ChatGPT pode acessar o mesmo motor pelo túnel privado configurado no workspace.
+- A conversa oferece prévias de quadros, acompanhamento de renderizações em segundo plano e acesso às exportações por cena e revisão.
+- No Codex e no ChatGPT, os métodos de modelagem definem a base obrigatória e permitem detalhamento adicional. Os demais agentes seguem os métodos e limites definidos pelo MCP.
+- O painel carrega cenas grandes em formato compactado. Se a cena receber outra revisão durante uma troca de Clay ou Color, o painel mostra a revisão atual e permite reaplicar a escolha.
+
+Consulte o [guia do Chat](CHAT.md) para instalar o plugin local ou conectar o túnel ao ChatGPT.
+
+## Versão anterior: v0.7.0
+
+- Arquitetura volumétrica reproduzível `architecture/2`: paredes com espessura, espaço interno, lajes e vãos reais; vidros recuados, molduras e peitoris sólidos.
+- Medidas explícitas de parede, recuo e moldura, portas abertas/fechadas e vidro presente/ausente. Entradas voltadas às calçadas e janelas distribuídas pelos pavimentos.
+- Modos temporários Color, Clay e Profundidade no monitor, com ajustes de faixa métrica, inversão e tratamento explícito de vidro; preservam cores, exceções e revisões.
+- Exportação geométrica da câmera ativa em PNG cinza de 16 bits reais, com prévia PNG e MP4 opcional de 8 bits. Faixa fixa por animação e metadados de câmera, precisão, quadro e origem.
+- Geometria animada acompanhada no passe de profundidade, incluindo articulações, ossos e instâncias. Luz, cor, neblina e profundidade de campo não alteram os dados.
+- Captura automática de profundidade nas novas receitas volumétricas. Exportações por revisão e parâmetros, com verificação de integridade e recuperação de arquivos derivados incompletos.
+- Regras e ajuda guiada para conferir frente, lateral e oblíqua, separando medidas observadas de suposições. Profundidade não substitui a inspeção de fidelidade à referência.
+- Compatibilidade preservada: receitas `architecture/1` repetem a geometria anterior em modo legacy; migração volumétrica explícita em nova revisão.
+- Validação: 196 testes Python e 73 JavaScript aprovados, sem testes ignorados, além de ensaio MCP real com PNG de 16 bits, recurso binário, câmera animada e MP4 em projeto temporário.
+
+Reconecte o MCP após atualizar para carregar ferramentas e painel novos. Cenas pessoais existentes são preservadas. O MP4 é uma prévia comprimida de 8 bits; use o PNG de 16 bits para dados de profundidade.
+
+## Versão anterior: v0.6.0
+
+- Coreografia reproduzível com preparação, ação e consequência, participantes e movimentos no relógio global do vídeo.
+- Identidades, contagens e lente protegidas entre revisões, incluindo proteção contra uma base antiga contornar o contrato.
+- Painel Coreografia com acesso aos momentos e conferência sem publicar mudanças na cena.
+- Juntas por pivô local, poses articuladas de piloto Body-kun e geração de paredes com vãos reais de portas, janelas e passagens.
+- Auditoria no motor real de momentos, oclusão estimada, tamanho no quadro, folgas aproximadas, lente, velocidade e vínculos.
+- Capturas antes/durante/depois preservadas ao refazer a análise numérica; relatórios publicados atomicamente.
+- MP4 acompanhado de roteiro completo: identidades, aparência, referências, acontecimentos, continuidade, estado final e cards de câmera.
+- Método arquitetônico parametrizado, com implantação, fachadas, coberturas, semente e receita salvas na cena.
+- Multidões por corredores, sentidos, velocidade, densidade e afastamento, com passada individual dos Body-kuns originais.
+- Regras de qualidade para vegetação e veículos; três famílias de árvores com proporções validadas e construção própria.
+- Dois exemplos portáveis e guia de coreografia incluídos. Ajuda guiada ampliada para os métodos novos.
+- Validação: 187 testes Python e 59 JavaScript aprovados, além de testes MCP reais com capturas e MP4 em cenas temporárias.
+
+A animação é cinemática. Folgas e oclusão são aproximações; não há simulação física automática ou certificação de qualidade artística por relatório numérico. Cenas existentes são preservadas. Reconecte o MCP após atualizar para carregar ferramentas e painel novos.
+
+## Versão anterior: v0.5.0
+
+- Composição pelo pedido literal no servidor, com rua urbana, Manhattanhenge, vila costeira e terreiro da caatinga reutilizável.
+- Multidão Body-kun, veículos e galinhas animadas entram apenas quando pedidos; exclusões explícitas são verificadas.
+- Captura de prévia e revisão visual com legibilidade, visibilidade dos objetos e possíveis volumes suspensos.
+- Assuntos fora dos ambientes conhecidos pedem identidade e forma antes de publicar uma cena genérica.
+- Escolhas Clay/Color continuam valendo para cada inserção e para exceções na mesma cena.
+
+## Versão anterior: v0.4.0
+
+- Trajetórias retas ou Bézier com alças Suave/Canto, velocidade uniforme, Desfazer, Refazer, Mão e Centralizar.
+- Ensaio ao vivo do rascunho em Planta ou Cena; nada é publicado antes de Aplicar.
+- Marcadores C1, C2… para câmeras, com giro, inclinação e altura Y dirigidos por ponto.
+- Altura Y funciona também em Manter direção e permite rasantes sob portas sem alterar a inclinação.
+- Até dez trajetos nomeados por cena, preservados exatamente ao salvar, carregar e restaurar.
+- Trajetória inicial recuperada do histórico e opção Sem traço para voltar ao movimento autoral.
+- Biblioteca de movimentos de câmera, cards temporizados e prompt.txt entregue junto do MP4.
+- Conferência quadro a quadro de possíveis contatos e passagens rentes entre objetos.
+- Proteções contra revisão desatualizada, respostas tardias e substituições concorrentes.
+- Painel escuro responsivo, com os controles de trajetória legíveis em desktop e telas estreitas.
+
+A versão mantém Clay/Color por cena e elemento, escolha de pasta por projeto, referências visuais e compatibilidade
+com cenas e trajetórias antigas.

@@ -1,0 +1,19 @@
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+__pycache__/
+output/
+projects/
+cookies/
+sessions/
+.DS_Store
+.pytest_cache/
+*.pyc
+CLAUDE-CODEX.md
+PROPOSTA-VISUAL-CLAUDE.md
+Claude outputs/
+revisao/
+.docker-work/
+LOW_POLY_LIBRARIES/
