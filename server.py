@@ -39,7 +39,7 @@ from references import ReferenceKind, list_references, read_reference, save_refe
 from scene_spec import Animation, EditorialReverse
 from scene_spec import OBJECT_SPEED_MAX_OBJECTS, OBJECT_SPEED_MAX_WINDOWS, PROFILE_VEHICLE_RESPONSE, SpeedWindow, driven_cars, editable_object_speed_ids, impact_bodies, impact_pair, object_speed_blockers, realistic_speed_rule, vehicle_pair, CARRY_DEFAULT_LIFT, WorldProfile, WorldRuleOverrides, world_configured, Angle, MotionOffset, OffsetXY, PoseEvent, Camera, DepthSettings, GroundPath, GroundPosition, RouteRedirect, AppearanceMode, InsertionAppearance, Kind, Lighting, ObjectChanges, PathAim, PathInterpolation, PathTarget, Position, Preset, Revision, SceneChanges, SceneSpec, Slug, object_path_key, editable_motion_ids, editable_pose_ids, editable_prop_ids, motion_edit_blockers, pose_edit_blockers, prop_edit_blockers, redirect_blockers, source_end
 from updates import UpdateChecker, startup_notice
-from projects import artifact as project_artifact, configure_project, list_folders, project_location, project_lock, project_root
+from projects import artifact as project_artifact, configure_project, list_folders, list_projects, project_location, project_lock, project_root
 from appearance import AppearanceDrafts, appearance_summary, change_appearance, pending_summary, prepare_insertions
 from camera_moves import (CardId, CardStore, CardText, Language, Library, Move, MoveId, Seconds, compile_prompt,
                           deck_state, suggest, write_prompt)
@@ -162,9 +162,17 @@ mcp = MCPServer(
         "folgas aproximadas, lente e velocidade. Uma caixa não comprova passagem de centímetros. Não alegue "
         "animação apenas por ter escrito o evento. Preserve o contrato em todas as revisões; redefina identidades "
         "somente quando o usuário tiver pedido alterar a referência aprovada. A exportação inclui o roteiro completo. "
-        "Antes da primeira cena ou referência de um projeto novo, permita escolher o nome e a pasta no painel. "
-        "Consulte get_low_poly_project_location para saber o local e use configure_low_poly_project "
-        "com a pasta escolhida pela pessoa, sem inventar outro local; projetos que já têm arquivos conservam sua pasta. "
+        "Rotina inicial em qualquer cliente: ao pedirem um projeto novo, chame open_low_poly_director com "
+        "new_project=true para oferecer Novo projeto ou Abrir projeto existente. Para um novo, o painel "
+        "abre o seletor de pasta e depois o campo de nome. Ao confirmar o nome, "
+        "o painel cria a pasta do projeto, abre o monitor vazio e informa o projeto ativo ao agente. "
+        "Para retomar, consulte list_low_poly_projects, permita escolher e use open_low_poly_director "
+        "com o nome existente, sem new_project nem parent_folder. Em clientes que confirmadamente "
+        "não exibem MCP Apps, ofereça essa escolha antes de listar as pastas com list_low_poly_folders, "
+        "peça primeiro a pasta e depois o nome. Assim que ambos forem informados, chame open_low_poly_director "
+        "com new_project=true, project e parent_folder na mesma chamada. Essa confirmação autoriza iniciar "
+        "o projeto. Use somente a pasta escolhida. Projetos existentes mantêm seus arquivos e sua pasta. "
+        "Começar um projeto vazio não pede aparência nem cria a primeira cena. "
         "Ao inserir um elemento, pergunte se fica em Clay ou Color ANTES de publicar, salvo se o usuário já "
         "respondeu explicitamente ou fixou Tudo Clay/Tudo Color para as próximas inserções. Não invente essa resposta. "
         "Consulte get_low_poly_appearance para ler a regra persistente. Appearance por objeto preserva exceções "
@@ -180,6 +188,17 @@ mcp = MCPServer(
         "para contar câmeras, localizar a câmera ativa e entender percursos já dirigidos. "
         "Use apply_low_poly_path para materializar o traçado quando autorizado. Passe direction junto com a cena ou a alteração. "
         "Inspecione o quadro e os momentos decisivos. Exporte quando o usuário pedir. "
+        "Para preparar geração de vídeo com maquete, consulte get_low_poly_help com topic=video-guide. "
+        "Por plano, fixe duração, aspecto, câmera, ações por tempo de tela e estado final. "
+        "Use vídeo limpo para ação, câmera, oclusão e contatos; use imagens de aparência só para os sujeitos "
+        "ou partes do cenário a que foram vinculadas. Declare se o proxy é grosseiro e será substituído "
+        "ou detalhado e preservará geometria, e se a iluminação vem da direção de arte ou da maquete. "
+        "Use ambiente, silhueta e cor como identificadores quando a maquete for grosseira. "
+        "Um primeiro quadro fixa a abertura. Uma imagem de layout orienta a composição. "
+        "Nesses dois modos a instrução escrita dirige o movimento. "
+        "Vincule apenas anexos disponíveis, marque a referência ausente como pendente e confira duração e aspecto "
+        "antes de gerar. Planeje e revise os quadros de abertura, evento e fechamento. "
+        "Fixe cortes, congelamentos e cadência exata na montagem local. "
         "Quando o diretor descrever um movimento de câmera para o prompt da IA de vídeo, use suggest_camera_movement "
         "com a descrição dele, o sujeito e o intervalo. Mostre a sugestão no chat como citação recuada (> “texto”) "
         "com o intervalo de tempo, e adicione o card com add_camera_card para ele aparecer no painel no tempo exato. "
@@ -315,15 +334,24 @@ def get_low_poly_project_location(project: Slug = "default") -> dict[str, object
 
 
 @mcp.tool(meta={"ui": {"visibility": ["model", "app"]}}, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+def list_low_poly_projects() -> dict[str, object]:
+    """Lista projetos que este servidor pode reabrir nas suas pastas originais."""
+    return {"projects": list_projects(workspace())}
+
+
+@mcp.tool(meta={"ui": {"visibility": ["model", "app"]}}, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def list_low_poly_folders(folder: str | None = None) -> dict[str, object]:
     """Navega somente por pastas disponíveis para escolher onde começar um projeto."""
     return list_folders(workspace(), folder)
 
 
 @mcp.tool()
-def configure_low_poly_project(project: Slug, parent_folder: str) -> dict[str, object]:
+def configure_low_poly_project(project: Slug, parent_folder: str, create_only: bool = False) -> dict[str, object]:
     """Escolhe onde criar a pasta do projeto antes da primeira cena. Não move projetos com arquivos."""
-    return configure_project(workspace(), project, parent_folder)
+    try:
+        return configure_project(workspace(), project, parent_folder, create_only=create_only)
+    except ValueError as error:
+        raise Refusal(str(error)) from error
 
 
 def read_json(path: Path) -> dict:
@@ -2080,8 +2108,26 @@ async def resolve_low_poly_appearance(
         },
     },
 )
-def open_low_poly_director(project: Slug = "default", scene_id: Slug | None = None) -> dict:
-    """Abre o painel visual e acompanha as revisões da cena ou a última cena atualizada no projeto."""
+def open_low_poly_director(
+    project: Slug | None = None, scene_id: Slug | None = None, new_project: bool = False,
+    parent_folder: str | None = None,
+) -> dict:
+    """Abre o monitor do projeto. Para começar do zero, new_project=true abre a escolha de pasta seguida do nome.
+    Em clientes sem MCP Apps, depois que a pessoa informar ambos, passe também project e parent_folder
+    para criar a pasta e devolver o monitor do projeto vazio na mesma chamada.
+    """
+    if new_project:
+        if scene_id is not None:
+            raise Refusal("Um projeto novo começa sem cena.")
+        if parent_folder is None:
+            return {"project_setup": True, "steps": ["parent_folder", "project"],
+                    "message": "Escolha a pasta de trabalho e, em seguida, informe o nome do projeto."}
+        if project is None:
+            raise Refusal("Informe o nome do projeto após escolher a pasta de trabalho.")
+        configure_low_poly_project(project, parent_folder, create_only=True)
+    elif parent_folder is not None:
+        raise Refusal("Use new_project=true para criar um projeto na pasta escolhida.")
+    project = project or "default"
     return panel_payload({**director_state(project, scene_id), "follow_scene_id": scene_id})
 
 

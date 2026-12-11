@@ -182,6 +182,46 @@ class ProjectStorageTests(unittest.TestCase):
 
 
 class ProjectProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_new_project_picker_and_chat_use_the_same_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace, destination = root / "registry", root / "films"
+            destination.mkdir()
+            params = StdioServerParameters(
+                command=sys.executable, args=["-B", str(Path(__file__).resolve().parents[1] / "server.py")],
+                env={"LOW_POLY_WORKSPACE_DIR": str(workspace), "LOW_POLY_UPDATE_CHECK": "0",
+                     "LOW_POLY_PROJECT_ROOTS": json.dumps([str(destination)])},
+            )
+            async with Client(params, read_timeout_seconds=15) as client:
+                async def open_panel(**args):
+                    result = await client.call_tool("open_low_poly_director", args)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content or json.loads(result.content[0].text)
+
+                setup = await open_panel(new_project=True)
+                self.assertTrue(setup["project_setup"])
+                self.assertEqual(setup["steps"], ["parent_folder", "project"])
+                self.assertFalse(workspace.exists())
+                chosen = {"new_project": True, "project": "curta", "parent_folder": str(destination)}
+                state = await open_panel(**chosen)
+                self.assertEqual(state["project_location"]["folder"], str(destination / "curta"))
+                self.assertTrue((destination / "curta").is_dir())
+                self.assertIsNone(state["scene_id"])
+                self.assertEqual(await open_panel(**chosen), state)
+                legacy = workspace / "legado" / "cena" / "revisions"
+                legacy.mkdir(parents=True)
+                (workspace / "pasta-avulsa").mkdir()
+                catalog = await client.call_tool("list_low_poly_projects", {})
+                self.assertFalse(catalog.is_error, catalog.content)
+                self.assertEqual([item["project"] for item in catalog.structured_content["projects"]], ["curta", "legado"])
+                self.assertEqual((await open_panel(project="curta"))["project_location"], state["project_location"])
+                existing = destination / "ocupado"
+                existing.mkdir()
+                (existing / "roteiro.txt").write_text("preservar")
+                conflict = await client.call_tool("open_low_poly_director", {**chosen, "project": "ocupado"})
+                self.assertTrue(conflict.is_error)
+                self.assertEqual((existing / "roteiro.txt").read_text(), "preservar")
+
     async def test_choice_survives_separate_mcp_processes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

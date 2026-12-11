@@ -4,9 +4,23 @@ from copy import deepcopy
 from typing import Literal
 
 
-HelpTopic = Literal["start", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "updates", "troubleshooting"]
+HelpTopic = Literal["start", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "video-guide", "updates", "troubleshooting"]
 
 _TOPICS = {
+    "video-guide": {
+        "title": "Preparar uma maquete para IA de vídeo",
+        "summary": "Use um MP4 para câmera e ação e referências de aparência para a direção de arte.",
+        "steps": [
+            "Faça uma ficha por plano com duração, aspecto, abertura, ação por tempo de tela, câmera, estado final e áudio. Identifique o que encobre o quê e diferencie direita da tela de direita do personagem.",
+            "Use formas foscas distintas para um proxy grosseiro. Para re-renderizar, modele a silhueta final, as aberturas e as partes articuladas que precisam ser preservadas. Defina se a luz final vem da arte ou se acompanha uma mudança de luz aprovada na maquete.",
+            "Exporte a câmera limpa. Inspecione os pixels do começo, do evento crítico e do fim. Para cortes, congelamentos ou cadência exata, aplique a montagem no editor local.",
+            "Use scripts/video-guide.py brief com --model happywan, seedance-2.5 ou magi-2. Escolha --mode video, layout, first-frame ou text. Associe os anexos pela função indicada e confira o modo e a duração no formulário. Leia as advertências antes de usar o prompt.",
+            "Revise primeiro câmera, ação e ritmo. Depois confira identidade, acabamento e pose final. Registre modelo e interface, ordem dos anexos, revisão, duração e seed quando a interface informar.",
+        ],
+        "examples": ["Prepare um guia de câmera e ação para HappyWan e separe a imagem de aparência.", "Faça a ficha de um plano com oclusão e revise o quadro de reaparecimento."],
+        "tools": ["export_low_poly_scene", "export_camera_prompt"],
+        "next": {"topic": "export", "action": "Exporte o MP4 limpo e compare os quadros críticos."},
+    },
     "chat": {
         "title": "Dirigir somente pela conversa",
         "summary": "Crie, confira e exporte usando mensagens, imagens e anexos MCP; o painel é opcional.",
@@ -122,8 +136,8 @@ _TOPICS = {
         "title": "Começar pelo chat",
         "summary": "Descreva o que deve aparecer e acompanhe a primeira composição no painel.",
         "steps": [
-            "Peça para abrir o LOW POLY DIRECTOR e informe o nome do projeto, se já tiver um.",
-            "Antes da primeira cena, informe pelo chat o nome do projeto e onde salvar; configure_low_poly_project registra a escolha. No painel, use Escolher pasta. Projetos existentes mantêm sua pasta.",
+            "No monitor, selecione Novo projeto ou Abrir projeto existente. Para um novo, escolha a pasta de trabalho e depois informe o nome. Ao confirmar, a pasta é criada e o monitor vazio abre imediatamente.",
+            "Ao retomar um projeto existente, o monitor usa a pasta original e carrega a revisão mais recente. Em um cliente sem painel MCP, escolha entre os projetos que o agente listar. Para um novo, escolha primeiro a pasta e depois informe o nome.",
             "Diga o assunto, a ação e a impressão que o plano deve causar. O MCP compõe rua urbana, Manhattanhenge, vila costeira ou terreiro da caatinga, mostra uma prévia e devolve uma revisão visual. Para outro assunto, informe os elementos centrais ou modele sua forma autoral.",
             "Continue dirigindo a mesma cena pelo chat. Identificadores dos objetos e revisões permitem corrigir apenas o ponto indicado.",
             "Quando quiser discutir primeiro, diga “só planeje”. A proposta fica no chat até você pedir a criação.",

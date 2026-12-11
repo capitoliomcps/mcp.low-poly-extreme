@@ -68,7 +68,13 @@ O agente consulta `get_low_poly_status` e `get_low_poly_help`. O diagnóstico ve
 
 ## Primeiro trabalho
 
-> Abra o LOW POLY DIRECTOR no projeto vitrine. Crie uma loja pequena de cerâmica com uma janela lateral e uma bancada curva. Quero acompanhar a composição enquanto oriento.
+> Comece um projeto novo no LOW POLY DIRECTOR.
+
+Em **Novo projeto**, escolha a pasta de trabalho e depois informe o nome. Clique em **Começar projeto** ou pressione Enter. O MCP cria uma subpasta com o nome escolhido e abre o monitor vazio. Se já existe um projeto em andamento, selecione-o em **Abrir projeto existente**. O monitor volta à pasta original e à revisão mais recente.
+
+Se o cliente só oferece ferramentas de chat, o agente lista os projetos existentes ou, para criação, lista as pastas e pede o nome após a escolha. O cliente precisa suportar MCP Apps para exibir o monitor integrado.
+
+> Crie uma loja pequena de cerâmica com uma janela lateral e uma bancada curva. Quero acompanhar a composição enquanto oriento.
 
 Envie uma imagem no chat ou em **Referências → Ambiente** e diga qual aspecto deve orientar o cenário. Continue corrigindo a cena com frases como “afaste a bancada da parede” ou “deixe a luz mais rasante”.
 

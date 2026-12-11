@@ -74,10 +74,13 @@ const projectPicker = attachProjectPicker({
   panel, currentProject: () => project,
   call: async (name, args) => structured(await callTool(name, args, 30000)),
   async onOpen(name, location) {
+    const state = structured(await callTool('get_low_poly_director_state', { project: name, panel_format: true }));
+    if (stopped) return;
+    if (state?.project !== name || !state.project_location) throw new Error('O projeto não pôde ser aberto.');
     manuallySwitched = true;
     setProject(name, undefined);
-    projectPicker.update(location);
-    await applyState(structured(await callTool('get_low_poly_director_state', { project: name, panel_format: true })));
+    if (location) projectPicker.update(location);
+    await applyState(state);
     notifyDirectionContext();
   },
   onChange: updateControls,
@@ -1338,11 +1341,16 @@ panel.dropzone.addEventListener('drop', (event) => {
 });
 
 app.ontoolinput = ({ arguments: args }) => {
-  if (manuallySwitched || !args) return;
+  if (manuallySwitched || !args || args.new_project && !args.parent_folder) return;
   setProject(typeof args.project === 'string' ? args.project : 'default', args.scene_id ?? undefined);
 };
 app.ontoolresult = (result) => {
   const state = structured(result);
+  if (state?.project_setup) {
+    if (!project) setProject('default', undefined);
+    void projectPicker.showProjects(true);
+    return;
+  }
   if (!manuallySwitched && state?.project) {
     const pinned = Object.hasOwn(state, 'follow_scene_id') ? state.follow_scene_id ?? undefined : followScene;
     setProject(state.project, pinned);

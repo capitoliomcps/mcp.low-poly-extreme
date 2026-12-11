@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -118,3 +119,156 @@ def test_clock_index_handles_earlier_events_missing_annotations_and_invariants()
 def test_clock_index_rejects_an_unknown_anchor():
     with pytest.raises(ValueError, match="âncoras"):
         guide.compare_clocks(example(), example(), {"event:typo": 1})
+
+
+@pytest.fixture
+def brief_data():
+    data = example()
+    data["direction"] = {
+        "camera": "Start oblique, cut high, end low.",
+        "subjects": [
+            {"id": "A", "proxy": "the first proxy", "identity": "a full-size blue car"},
+            {"id": "B", "proxy": "the second proxy", "identity": "a full-size coral car"},
+        ],
+        "final_state": "The cars remain separated.",
+        "checks": ["Are there two cuts?", "Does the impact occur within 0.25 s of the guide?",
+                   "Are both cars still recognizable at the end?"],
+    }
+    return data
+
+
+@pytest.mark.parametrize(("model", "video_tag", "image_tag"), [
+    ("happywan", "@Video1", "@Image1"),
+    ("seedance-2.5", "[Video 1]", "[Image 1]"),
+    ("magi-2", "Video 1", "@Image1"),
+])
+def test_brief_binds_only_present_files_and_maps_subject_appearance(brief_data, tmp_path, monkeypatch, model, video_tag, image_tag):
+    source, image = tmp_path / "guide.mp4", tmp_path / "animal.png"
+    source.write_bytes(b"guide")
+    image.write_bytes(b"art")
+    monkeypatch.setattr(guide, "video_stream", lambda path: ({"width": 405, "height": 720}, 7.5))
+    result = guide.generation_brief(brief_data, model, "video", source, subject_images=[("A", image)])
+    assert result["status"] == "ready_to_review"
+    assert [asset["label"] for asset in result["attachments"]] == [video_tag, image_tag]
+    assert result["attachments"][1]["subject"] == "A"
+    assert result["attachments"][0]["sha256"] == guide.sha256(source)
+    assert "occlusion, contact timing and reactions" in result["motion_prompt"]
+    assert "placeholder colors" in result["motion_prompt"]
+    assert "A (the first proxy)" in result["context_prompt"]
+    assert "directed pose, screen direction and movement" in result["context_prompt"]
+    assert brief_data["look"] not in result["motion_prompt"]
+    assert "Final visible state:" in result["prompt"]
+    assert result["review_checks"] == brief_data["direction"]["checks"]
+
+
+def test_brief_marks_missing_video_pending_and_keeps_the_plan(brief_data):
+    result = guide.generation_brief(brief_data, "happywan", "video")
+    assert result["status"] == "pending_reference"
+    assert result["prompt"] is None
+    assert result["attachments"] == []
+    assert "makes contact" in result["plan"]["events"][0]["action"]
+    assert "@Video1" not in result["motion_prompt"]
+    text = guide.generation_brief(brief_data, "happywan", "text")
+    assert text["status"] == "ready_to_review"
+    assert "the first proxy" not in text["prompt"]
+    assert "full-size blue car" in text["prompt"]
+
+
+@pytest.mark.parametrize(("mode", "role", "scope"), [
+    ("layout", "layout", "initial blocking and depth order"),
+    ("first-frame", "first_frame", "opening composition and appearance"),
+])
+def test_still_modes_do_not_claim_video_control(brief_data, tmp_path, mode, role, scope):
+    still = tmp_path / "still.png"
+    still.write_bytes(b"initial image")
+    result = guide.generation_brief(brief_data, "happywan", mode, still)
+    assert result["attachments"][0]["role"] == role
+    assert scope in result["prompt"]
+    assert "written timeline" in result["prompt"]
+    assert "@Video" not in result["prompt"]
+
+
+def test_still_modes_name_the_proxy_only_where_the_image_shows_it(brief_data, tmp_path):
+    still = tmp_path / "still.png"
+    still.write_bytes(b"initial image")
+    layout = guide.generation_brief(brief_data, "happywan", "layout", still)["prompt"]
+    assert "Treat the guide colors as identity markers only." in layout
+    assert "A (the first proxy) represents a full-size blue car" in layout
+    # A first frame already carries the finished look: no placeholder shape or colour to map.
+    first = guide.generation_brief(brief_data, "happywan", "first-frame", still)["prompt"]
+    for proxy in ("the first proxy", "the second proxy", "identity markers"):
+        assert proxy not in first
+    assert "a full-size blue car" in first
+    assert "a full-size coral car" in first
+
+
+def test_fine_rerender_keeps_geometry_and_surfaces_timing_conflicts(brief_data, tmp_path, monkeypatch):
+    video = tmp_path / "guide.mov"
+    video.write_bytes(b"guide")
+    monkeypatch.setattr(guide, "video_stream", lambda path: ({"width": 480, "height": 480}, 5))
+    brief_data["direction"]["lighting"] = "guide"
+    result = guide.generation_brief(brief_data, "seedance-2.5", "video", video, detail="fine", output_duration=6)
+    assert result["status"] == "review"
+    assert len(result["warnings"]) == 3
+    assert "articulated parts, openings" in result["prompt"]
+    assert "guide's lighting changes" in result["prompt"]
+    assert "placeholder colors" not in result["prompt"]
+
+
+def test_brief_refuses_false_reference_modes_and_unknown_binding(brief_data, tmp_path):
+    path = tmp_path / "fake.png"
+    with pytest.raises(ValueError, match="ausente"):
+        guide.generation_brief(brief_data, "happywan", "layout", path)
+    with pytest.raises(ValueError, match="zero anexos"):
+        guide.generation_brief(brief_data, "happywan", "text", path)
+    with pytest.raises(ValueError, match="ID declarado"):
+        guide.generation_brief(brief_data, "happywan", "video", subject_images=[("C", path)])
+
+
+def run_cli(*args):
+    return subprocess.run([sys.executable, str(ROOT / "scripts/video-guide.py"), *map(str, args)],
+                          capture_output=True, text=True, timeout=60, cwd=ROOT)
+
+
+def test_brief_cli_numbers_layout_look_and_subject_in_order_and_leaves_inputs_untouched(tmp_path, brief_data):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(brief_data))
+    layout, look, animal = (tmp_path / name for name in ("layout.png", "look.png", "animal.png"))
+    for index, path in enumerate((layout, look, animal)):
+        path.write_bytes(bytes([index]) * 8)
+    inputs = (manifest, layout, look, animal)
+    before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in inputs]
+    listing = sorted(tmp_path.iterdir())
+    result = run_cli("brief", manifest, "--model", "happywan", "--mode", "layout", "--source", layout,
+                     "--look", look, "--subject-image", "A", animal)
+    assert result.returncode == 0, result.stderr
+    brief = json.loads(result.stdout)
+    assert [(item["id"], item["label"], item["role"], item.get("subject")) for item in brief["attachments"]] == [
+        ("I1", "@Image1", "layout", None),
+        ("I2", "@Image2", "scene_appearance", None),
+        ("I3", "@Image3", "subject_appearance", "A"),
+    ]
+    assert [item["sha256"] for item in brief["attachments"]] == [guide.sha256(path) for path in (layout, look, animal)]
+    assert brief["manifest_sha256"] == guide.sha256(manifest)
+    text = brief["prompt"]
+    assert (text.index("Use @Image1 for initial blocking") < text.index("Use @Image2 for scene materials")
+            < text.index("Use @Image3 for this subject"))
+    assert "@Video" not in text
+    # The brief only reads: manifest, guide and images keep their bytes and timestamps, and nothing is written.
+    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in inputs] == before
+    assert sorted(tmp_path.iterdir()) == listing
+
+
+def test_brief_cli_keeps_a_missing_guide_pending_and_refuses_on_stderr(tmp_path):
+    pending = run_cli("brief", ROOT / "examples/dois-impactos-video-guide.json", "--model", "magi-2")
+    assert pending.returncode == 0, pending.stderr
+    brief = json.loads(pending.stdout)
+    assert (brief["status"], brief["prompt"], brief["attachments"]) == ("pending_reference", None, [])
+    look = tmp_path / "look.png"
+    look.write_bytes(b"art")
+    for extra, message in ((["--mode", "text", "--look", look], "zero anexos"),
+                           (["--subject-image", "C", look], "ID declarado")):
+        refused = run_cli("brief", ROOT / "examples/dois-impactos-video-guide.json", "--model", "magi-2", *extra)
+        assert (refused.returncode, refused.stdout) == (2, "")
+        assert refused.stderr.startswith("Erro: ") and message in refused.stderr
+        assert "Traceback" not in refused.stderr

@@ -7,6 +7,7 @@ from hashlib import file_digest
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 from tempfile import TemporaryDirectory
@@ -17,6 +18,16 @@ MAX_SECONDS = 30
 CUT_SEARCH_SECONDS = .4
 MAX_FRAMES = 3600
 HOLD_MIN_SECONDS = .16
+PROVIDERS = {
+    "happywan": ("@Video{n}", "@Image{n}", "Bind the numbered tags to the matching uploads in your interface."),
+    "seedance-2.5": ("[Video {n}]", "[Image {n}]", "Select the matching reference slots in ModelArk or Dreamina."),
+    "magi-2": ("Video {n}", "@Image{n}", "Use MAGI-2 with multimodal references. Match the uploads in order and set the duration in the form."),
+}
+INPUTS = {
+    "video": (".mp4", ".mov"),
+    "layout": (".png", ".jpg", ".jpeg", ".webp"),
+    "first-frame": (".png", ".jpg", ".jpeg", ".webp"),
+}
 
 
 def command(*args):
@@ -118,6 +129,168 @@ def prompt(data, guide_label, look_label, layer="combined", freeze_in_edit=False
         lines.extend(["", "SPEED AND HOLDS"])
         lines.extend(f"{start:.2f}–{end:.2f} s · {action}" for start, end, action in sorted(tempo))
     return "\n".join(lines) + "\n"
+
+
+def production_direction(data):
+    direction = data.get("direction", {})
+    if not isinstance(direction, dict):
+        raise ValueError("direction precisa ser um objeto.")
+    for field in ("camera", "final_state", "audio"):
+        if field in direction and (not isinstance(direction[field], str) or not direction[field].strip()):
+            raise ValueError(f"Preencha direction.{field} em inglês.")
+    if direction.get("lighting", "context") not in ("context", "guide"):
+        raise ValueError("direction.lighting precisa ser context ou guide.")
+    subjects = {}
+    for subject in direction.get("subjects", []):
+        identifier = subject["id"]
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", identifier) or identifier in subjects:
+            raise ValueError("Cada sujeito precisa de um ID único.")
+        for field in ("proxy", "identity"):
+            if not isinstance(subject[field], str) or not subject[field].strip():
+                raise ValueError(f"Preencha {field} em inglês para {identifier}.")
+        subjects[identifier] = subject
+    checks = direction.get("checks")
+    if checks is not None and (not isinstance(checks, list) or len(checks) != 3
+                               or any(not isinstance(check, str) or not check.strip() for check in checks)):
+        raise ValueError("Informe três perguntas observáveis em direction.checks.")
+    return direction, subjects
+
+
+def attachment(path, formats):
+    path = path.expanduser().resolve()
+    if path.suffix.lower() not in formats or not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"Referência ausente ou formato incompatível: {path.name}. Use {', '.join(formats)}.")
+    return {"file": str(path), "sha256": sha256(path)}
+
+
+def generation_brief(data, model, mode, source=None, look=None, subject_images=(), detail="coarse",
+                     output_duration=None, freeze_in_edit=False):
+    direction, subjects = production_direction(data)
+    video_tag, image_tag, binding_note = PROVIDERS[model]
+    if mode != "video" and (detail == "fine" or direction.get("lighting") == "guide"):
+        raise ValueError("Re-renderização fina e mudança de luz da maquete exigem referência de vídeo.")
+    if mode == "text" and (source or look or subject_images):
+        raise ValueError("O controle só-texto exige zero anexos.")
+    if mode == "first-frame" and (look or subject_images):
+        raise ValueError("Neste fluxo de primeiro quadro, consolide a aparência no quadro inicial.")
+    images = {}
+    for identifier, path in subject_images:
+        if identifier not in subjects or identifier in images:
+            raise ValueError(f"Use uma única imagem por ID declarado em direction.subjects: {identifier}.")
+        images[identifier] = Path(path)
+
+    sources = []
+    notes = []
+    bindings = []
+    warnings = []
+    video = mode == "video"
+    image_index = 1
+    source_label = video_tag.format(n=1) if video else image_tag.format(n=1)
+    if source:
+        item = attachment(source, INPUTS[mode])
+        item.update(id="V1" if video else "I1", label=source_label, role={
+            "video": "motion", "layout": "layout", "first-frame": "first_frame",
+        }[mode])
+        if video:
+            stream, duration = video_stream(Path(item["file"]))
+            item["video"] = {**stream, "duration": duration}
+            if abs(duration - data["duration"]) > .01:
+                warnings.append("Align the guide duration with the shot brief before generating.")
+            ratio = re.search(r"(\d+):(\d+)", data.get("format", "9:16"))
+            if ratio and not math.isclose(item["video"]["width"] * int(ratio[2]),
+                                          item["video"]["height"] * int(ratio[1]), rel_tol=.005):
+                warnings.append("The guide aspect ratio differs from the shot brief.")
+        else:
+            image_index += 1
+        sources.append(item)
+
+    if source and video:
+        light = (" Preserve the guide's lighting changes and match its light when the appearance references differ."
+                 if direction.get("lighting") == "guide"
+                 else " Take the final light from the visual direction.")
+        geometry = (" Preserve the resolved silhouette, articulated parts, openings and construction while applying the final materials."
+                    if detail == "fine" else
+                    " Replace the placeholder colors, background, floor and shading with the final visual direction.")
+        notes.append(f"Use {source_label} for camera movement, paths, occlusion, contact timing and reactions. "
+                     f"Follow the written cuts and speed.{geometry}{light}")
+    elif source and mode == "layout":
+        notes.append(f"Use {source_label} for initial blocking and depth order. "
+                     "Treat the guide colors as identity markers only. Drive all temporal action from the written timeline.")
+    elif source:
+        notes.append("Use the supplied first frame for opening composition and appearance. Follow the written timeline for motion.")
+
+    def add_image(path, role, subject=None):
+        nonlocal image_index
+        label = image_tag.format(n=image_index)
+        row = {**attachment(path, INPUTS["layout"]), "id": f"I{image_index}", "label": label, "role": role}
+        if subject:
+            row["subject"] = subject
+        sources.append(row)
+        image_index += 1
+        return label
+
+    if look:
+        label = add_image(look, "scene_appearance")
+        bindings.append(f"Use {label} for scene materials and style. Use text for missing visual details. "
+                        "Keep the written movement and framing.")
+    for identifier, subject in subjects.items():
+        if source and mode in ("video", "layout"):
+            mapping = f"{identifier} ({subject['proxy']}) represents {subject['identity']}."
+        else:
+            mapping = f"{identifier} is {subject['identity']}."
+        if identifier in images:
+            label = add_image(images[identifier], "subject_appearance", identifier)
+            mapping += f" Use {label} for this subject's appearance and proportions. Keep the directed pose, screen direction and movement."
+        bindings.append(mapping)
+
+    if output_duration is not None:
+        if not second(output_duration, "output_duration"):
+            raise ValueError("A duração de saída precisa ser maior que zero.")
+        if abs(output_duration - data["duration"]) > .01:
+            warnings.append("Selected output duration differs from the brief. Reconcile the durations before generation.")
+    pending = mode != "text" and not source
+    if pending:
+        warnings.append("Prepare and attach the missing guide before using this prompt.")
+
+    cut_count = len(data["shots"]) - 1
+    camera = direction.get("camera")
+    end_state = direction.get("final_state")
+    motion = [*notes, f"Camera and editing: {cut_count} cut{'s' if cut_count != 1 else ''}. Keep left and right relative to the screen."]
+    if camera:
+        motion.append(camera)
+    if end_state:
+        motion.append("Final visible state: " + end_state)
+    if direction.get("audio"):
+        motion.append("Audio: " + direction["audio"])
+    context = "\n".join([f"VISUAL DIRECTION: {data['look']}", *bindings])
+    timeline = prompt(data, None, None, "motion", freeze_in_edit).strip()
+    heading, body = timeline.split("\n\n", 1)
+    motion_prompt = "\n\n".join([heading, "\n".join(motion), body])
+    combined = "\n\n".join([heading, "\n".join(motion), context, body])
+    checks = direction.get("checks", [
+        f"Does the video have exactly {cut_count} cuts and preserve the planned framing?",
+        "Are the critical actions readable in screen order, including occlusions and contacts?",
+        "Do identity, finish and the final visible state match the brief?",
+    ])
+    return {
+        "status": "pending_reference" if pending else "review" if warnings else "ready_to_review",
+        "model": model, "mode": mode, "duration_s": data["duration"], "output_duration_s": output_duration,
+        "format": data.get("format", "vertical 9:16"), "cuts": cut_count, "attachments": sources,
+        "plan": {"camera": camera, "shots": data["shots"], "events": sorted(
+            data.get("events", []), key=lambda entry: entry["time"]), "final_state": end_state},
+        "binding_note": binding_note if sources else None, "warnings": warnings,
+        "prompt": None if pending else combined, "motion_prompt": motion_prompt, "context_prompt": context,
+        "review_checks": checks,
+        "attempt_record": {
+            "model_version": None, "interface": None, "date": None,
+            "proxy_revision": None, "seed": None, "output_file": None, "review_notes": None,
+        },
+        "guide_checks": [
+            "Inspect the opening, each critical event and the last frame from the final camera.",
+            "Verify screen direction, occlusion and contact in the exported pixels. Keep guides and labels out of the MP4.",
+            "Put frame-exact cuts, freezes or animation-on-twos in the edit.",
+        ],
+    }
 
 
 def sha256(path):
@@ -334,6 +507,16 @@ def main():
     prepare.add_argument("--look-label")
     prepare.add_argument("--layer", choices=("combined", "motion", "context"), default="combined")
     prepare.add_argument("--freeze-in-edit", action="store_true", help="Descreve a pausa exata como uma etapa de edição.")
+    brief = sub.add_parser("brief", help="Prepara ficha de execução, anexos, prompt e critérios de revisão.")
+    brief.add_argument("manifest", type=Path)
+    brief.add_argument("--model", choices=PROVIDERS, required=True)
+    brief.add_argument("--mode", choices=("video", "layout", "first-frame", "text"), default="video")
+    brief.add_argument("--source", type=Path, help="MP4/MOV para vídeo ou imagem para layout/primeiro quadro.")
+    brief.add_argument("--look", type=Path, help="Imagem opcional de acabamento do cenário.")
+    brief.add_argument("--subject-image", metavar=("ID", "IMAGEM"), nargs=2, action="append", default=[])
+    brief.add_argument("--detail", choices=("coarse", "fine"), default="coarse")
+    brief.add_argument("--output-duration", type=float, help="Duração selecionada no formulário de geração.")
+    brief.add_argument("--freeze-in-edit", action="store_true")
     compare = sub.add_parser("compare", help="Compara o guia e os vídeos gerados. Retorna JSON.")
     compare.add_argument("manifest", type=Path)
     compare.add_argument("reference", type=Path)
@@ -356,6 +539,11 @@ def main():
                 raise ValueError("Use --look-label somente quando o destino aceita rótulos no prompt.")
             guide_label = None if args.text_only or args.reference_slots else args.guide_label
             print(prompt(data, guide_label, args.look_label, args.layer, args.freeze_in_edit), end="")
+        elif args.action == "brief":
+            result = generation_brief(data, args.model, args.mode, args.source, args.look, args.subject_image,
+                                      args.detail, args.output_duration, args.freeze_in_edit)
+            result["manifest_sha256"] = sha256(args.manifest)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.action == "compare":
             print(json.dumps(report(data, args.reference, args.results, args.prompt), ensure_ascii=False, indent=2))
         elif args.action == "clock":

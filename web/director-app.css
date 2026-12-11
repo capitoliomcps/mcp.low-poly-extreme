@@ -60,7 +60,8 @@ main { padding-bottom: 32px; }
 .revision { color:var(--engraved); white-space:nowrap; padding-bottom:3px; font-size:10px; }
 .project-form { display:flex; align-items:flex-start; flex-wrap:wrap; padding:16px; margin:0 0 16px; gap:12px; border:1px solid var(--rail); border-radius:6px; background:var(--console); color:var(--soft); font-size:12px; }
 .project-fields { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:12px; align-items:center; flex:1 1 400px; min-width:0; }
-.project-form input { width:100%; min-width:0; padding:9px; border:1px solid var(--rail); background:var(--desk); border-radius:4px; }
+.project-form input, .project-form select { width:100%; min-width:0; padding:9px; border:1px solid var(--rail); background:var(--desk); color:var(--paper); border-radius:4px; }
+#project-start-status { flex-basis:100%; margin:0; }
 .project-folder-field { display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0; }
 #project-folder { flex:1 1 180px; overflow-wrap:anywhere; color:var(--paper); line-height:1.5; }
 .project-folder-note { grid-column:2; color:var(--engraved); font-size:11px; line-height:1.5; overflow-wrap:anywhere; }

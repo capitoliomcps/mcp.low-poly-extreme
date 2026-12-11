@@ -196,6 +196,22 @@ Troque `--guide-label` pelo rótulo atribuído ao MP4 no destino. A comparação
 
 Use `--layer motion` para exportar câmera, ação e ritmo separadamente de `--layer context`, que exporta a direção de arte. Em um ensaio com dois ritmos, `python3 scripts/video-guide.py clock manifesto-a.json manifesto-b.json anotacoes.json` compara tempos anotados em segundos. Por exemplo, `{"cut:1": 1.083, "event:car-impact": 2.428}` informa o primeiro corte e o contato entre carros. O índice das âncoras mais separadas vale 0 no tempo A e 1 no tempo B.
 
+### Ficha de geração por modelo
+
+`brief` entrega um JSON com a ficha do plano, o prompt em inglês, as camadas de movimento e contexto, os anexos em ordem e três perguntas de revisão. Os anexos incluem função, rótulo e SHA-256. Associe os rótulos às entradas reais da interface. A ferramenta prepara os arquivos localmente.
+
+```sh
+python3 scripts/video-guide.py brief manifesto.json \
+  --model happywan --mode video --source proxy.mp4 --output-duration 6 \
+  --subject-image A aparencia.png > ficha-happywan.json
+```
+
+Selecione `happywan`, `seedance-2.5` ou `magi-2`. Verifique o seletor de referências da interface e substitua os rótulos pelos que ela mostrar. `video` dirige câmera e ação. `layout` orienta a disposição inicial. `first-frame` informa o quadro inicial no campo dedicado. `text` prepara um controle sem anexos. A ficha marca a referência que falta como pendente e avisa quando a duração ou a proporção do guia divergem da ficha.
+
+Use `--detail fine` quando a forma, as aberturas e a articulação do objeto já estiverem resolvidas e a tarefa for aplicar acabamento. `direction.lighting: "guide"` preserva mudanças de luz animadas no vídeo. Por padrão, a luz vem da direção de arte. `--look` associa uma imagem apenas ao acabamento do cenário, e `--subject-image ID ARQUIVO` associa uma imagem a um sujeito. No manifesto, preencha `direction.camera`, `direction.subjects` (cada item com `id`, `proxy` e `identity`), `direction.final_state`, `direction.audio` e três perguntas em `direction.checks`. Inclua tolerâncias mensuráveis quando fizerem parte da aprovação, como o desvio máximo de uma referência fixa ou a diferença de tempo tolerada para um contato. O bloco `attempt_record` serve para registrar a interface, a versão do modelo, a revisão do proxy e a seed quando ela estiver disponível.
+
+Confira uma vez a abertura, a ação decisiva e o fechamento no MP4 limpo. Meça a aderência de câmera, ritmo e ação antes de avaliar os materiais e a identidade. Monte separadamente os cortes, congelamentos e a cadência que precisam ser exatos.
+
 `freeze` usa o primeiro quadro de cada janela do manifesto para preencher o intervalo no MP4 de saída. Opera na cadência de 24 fps por padrão e conserva o áudio e os tempos fora da pausa, com o arredondamento da grade de quadros. A saída é um arquivo novo.
 
 ## Reverso editorial no MP4

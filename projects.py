@@ -120,6 +120,33 @@ def project_location(workspace: Path, project: str) -> dict:
     }
 
 
+def list_projects(workspace: Path) -> list[dict]:
+    registered = _registry(workspace)
+    folders = dict(registered)
+    if workspace.is_dir():
+        for child in workspace.iterdir():
+            if child.name in folders or child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                name = _slug(child.name)
+            except ValueError:
+                continue
+            if ((child / ".history" / "history.sqlite3").is_file() or (child / "references").is_dir()
+                    or any(scene.is_dir() and not scene.is_symlink() and (scene / "revisions").is_dir()
+                           for scene in child.iterdir())):
+                folders[name] = str(child)
+    result = []
+    for name, folder in sorted(folders.items()):
+        try:
+            path = _allowed(workspace, Path(folder))
+            if path.is_dir():
+                result.append({"project": name, "display_folder": display_path(workspace, path),
+                               "configured": name in registered, "has_content": has_content(path)})
+        except (ValueError, OSError):
+            continue
+    return result
+
+
 def list_folders(workspace: Path, folder: str | None = None) -> dict:
     roots = folder_roots(workspace)
     if folder:
@@ -158,7 +185,7 @@ def project_lock(workspace: Path):
         os.close(lock)
 
 
-def configure_project(workspace: Path, project: str, parent_folder: str) -> dict:
+def configure_project(workspace: Path, project: str, parent_folder: str, *, create_only: bool = False) -> dict:
     project = _slug(project)
     parent = _allowed(workspace, Path(parent_folder).expanduser())
     try:
@@ -173,6 +200,10 @@ def configure_project(workspace: Path, project: str, parent_folder: str) -> dict
         with project_lock(workspace):
             data = _registry(workspace)
             current = project_root(workspace, project)
+            if create_only and (has_content(current) or (project in data and target != current)):
+                raise ValueError("Já existe um projeto com esse nome. Escolha outro nome.")
+            if create_only and project not in data and target.exists():
+                raise ValueError("Já existe uma pasta com esse nome nesse local. Escolha outro nome ou outra pasta.")
             if target != current and has_content(current):
                 raise ValueError("Este projeto já tem arquivos. Sua pasta será mantida; escolha outro nome para começar em outro local.")
             if target != current and has_content(target):

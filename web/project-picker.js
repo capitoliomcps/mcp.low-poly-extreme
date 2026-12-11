@@ -1,65 +1,77 @@
 export function attachProjectPicker({ panel, call, currentProject, onOpen, onChange }) {
   let location;
-  let formLocation;
   let selectedParent;
   let selectedDisplay;
-  let explicitParent;
-  let explicitDisplay;
   let directory;
-  let formRequest = 0;
   let folderRequest = 0;
-  let timer;
+  let projectRequest = 0;
   let shownSetup = false;
   let saving = false;
   let disposed = false;
   const dialog = panel['folder-picker'];
   const field = panel['project-id'];
+  const existing = panel['existing-project'];
 
   function error(text = '') {
     panel['project-error'].textContent = text;
     panel['project-error'].hidden = !text;
   }
 
-  function showDestination() {
-    const name = field.value;
-    const destination = selectedDisplay?.replace(/\/$/, '') + '/' + name;
-    panel['project-folder'].textContent = selectedDisplay || 'Escolha uma pasta';
-    panel['project-folder-note'].textContent = formLocation?.has_content
-      ? 'Projeto existente em ' + formLocation.display_folder + '. O local é mantido para preservar os arquivos.'
-      : selectedDisplay ? 'A pasta do projeto será ' + destination : 'Escolha o local antes de começar.';
-    panel['choose-project-folder'].disabled = saving || !formLocation || formLocation.has_content;
-    panel['open-project'].disabled = saving || !formLocation || !field.checkValidity() || !selectedParent;
-    panel['open-project'].textContent = saving ? 'Preparando…' : formLocation?.has_content ? 'Abrir projeto' : 'Começar projeto';
+  function startStatus(text = '') {
+    panel['project-start-status'].textContent = text;
+    panel['project-start-status'].hidden = !text;
   }
 
-  async function readLocation() {
-    const request = ++formRequest;
-    formLocation = undefined;
-    selectedParent = explicitParent;
-    selectedDisplay = explicitDisplay;
-    error();
-    showDestination();
-    if (!field.checkValidity()) return;
+  function showDestination() {
+    panel['project-folder'].textContent = selectedDisplay || 'Escolha uma pasta';
+    const destination = selectedDisplay && field.value ? selectedDisplay.replace(/\/$/, '') + '/' + field.value : undefined;
+    panel['project-folder-note'].textContent = destination ? 'A pasta do projeto será ' + destination
+      : selectedDisplay ? 'Informe o nome do projeto.' : 'Escolha o local antes de começar.';
+    field.disabled = saving || !selectedParent;
+    panel['choose-project-folder'].disabled = saving;
+    panel['back-to-projects'].disabled = saving;
+    panel['open-project'].disabled = saving || !selectedParent || !field.checkValidity();
+    panel['open-project'].textContent = saving ? 'Preparando…' : 'Começar projeto';
+  }
+
+  async function showProjects(openFolderWhenEmpty = false) {
+    if (disposed || saving) return;
+    shownSetup = true;
+    const request = ++projectRequest;
+    panel.project.setAttribute('aria-expanded', 'true');
+    panel['project-start'].hidden = false;
+    panel['project-form'].hidden = true;
+    existing.disabled = panel['resume-project'].disabled = true;
+    existing.replaceChildren();
+    startStatus('Carregando projetos…');
     try {
-      const result = await call('get_low_poly_project_location', { project: field.value });
-      if (disposed || request !== formRequest) return;
-      formLocation = result;
-      const existing = result.has_content || result.configured;
-      selectedParent = existing ? result.parent_folder : explicitParent || result.parent_folder;
-      selectedDisplay = existing ? result.display_parent_folder : explicitDisplay || result.display_parent_folder;
-      showDestination();
+      const { projects } = await call('list_low_poly_projects', {});
+      if (disposed || request !== projectRequest) return;
+      existing.replaceChildren(...projects.map(location => {
+        const option = document.createElement('option');
+        option.value = location.project;
+        option.textContent = location.project + ' · ' + location.display_folder;
+        return option;
+      }));
+      existing.disabled = panel['resume-project'].disabled = !projects.length;
+      startStatus(projects.length ? '' : 'Nenhum projeto salvo encontrado.');
+      if (openFolderWhenEmpty && !projects.length) beginNew();
     } catch (failure) {
-      if (request === formRequest && !disposed) error(failure.message);
+      if (!disposed && request === projectRequest) startStatus(failure.message);
     }
   }
 
-  function openForm() {
-    explicitParent = explicitDisplay = undefined;
+  function beginNew() {
+    if (saving || disposed) return;
+    projectRequest++;
+    selectedParent = selectedDisplay = undefined;
+    field.value = '';
+    panel['project-start'].hidden = true;
     panel['project-form'].hidden = false;
-    panel.project.setAttribute('aria-expanded', 'true');
-    field.value = currentProject() || 'meu-projeto';
-    void readLocation();
-    field.focus();
+    error();
+    showDestination();
+    if (!dialog.open) dialog.showModal();
+    void browse(location?.parent_folder, true);
   }
 
   function folderStatus(text = '', failure = false) {
@@ -123,21 +135,40 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     }
   }
 
+  function closeSetup() {
+    projectRequest++;
+    panel['project-start'].hidden = true;
+    panel['project-form'].hidden = true;
+    panel.project.setAttribute('aria-expanded', 'false');
+  }
+
   panel.project.addEventListener('click', () => {
-    if (panel['project-form'].hidden) openForm();
-    else {
-      panel['project-form'].hidden = true;
-      panel.project.setAttribute('aria-expanded', 'false');
-    }
+    if (saving) return;
+    if (panel['project-start'].hidden && panel['project-form'].hidden) void showProjects();
+    else closeSetup();
   });
+  panel['new-project'].addEventListener('click', beginNew);
+  panel['back-to-projects'].addEventListener('click', () => void showProjects());
   field.addEventListener('input', () => {
-    clearTimeout(timer);
-    formRequest += 1;
-    formLocation = undefined;
-    selectedParent = explicitParent;
-    selectedDisplay = explicitDisplay;
+    error();
     showDestination();
-    timer = setTimeout(readLocation, 250);
+  });
+  panel['resume-project'].addEventListener('click', async () => {
+    if (saving || !existing.value) return;
+    const name = existing.value;
+    saving = panel['resume-project'].disabled = panel['new-project'].disabled = true;
+    startStatus('');
+    try {
+      await onOpen(name);
+      if (!disposed) {
+        closeSetup();
+        panel.preview.focus();
+      }
+    } catch (failure) {
+      if (!disposed) startStatus(failure.message);
+    } finally {
+      saving = panel['resume-project'].disabled = panel['new-project'].disabled = false;
+    }
   });
   panel['choose-project-folder'].addEventListener('click', () => {
     dialog.showModal();
@@ -156,10 +187,9 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     if (!directory?.writable) return;
     selectedParent = directory.folder;
     selectedDisplay = directory.display_folder;
-    explicitParent = selectedParent;
-    explicitDisplay = selectedDisplay;
     showDestination();
     dialog.close();
+    field.focus();
   });
   panel['project-form'].addEventListener('submit', async event => {
     event.preventDefault();
@@ -171,12 +201,11 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     error();
     showDestination();
     try {
-      const result = formLocation.has_content ? formLocation : await call('configure_low_poly_project', { project: name, parent_folder: parent });
+      const result = await call('configure_low_poly_project', { project: name, parent_folder: parent, create_only: true });
       if (disposed) return;
       await onOpen(name, result);
-      panel['project-form'].hidden = true;
-      panel.project.setAttribute('aria-expanded', 'false');
-      panel.project.focus();
+      closeSetup();
+      panel.preview.focus();
     } catch (failure) {
       if (!disposed) error(failure.message);
     } finally {
@@ -187,6 +216,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
   });
 
   return {
+    showProjects,
     get ready() { return Boolean(location?.configured || location?.has_content); },
     get folder() { return location?.display_folder; },
     update(value) {
@@ -194,8 +224,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
       location = value;
       panel.project.title = value.display_folder;
       if (!shownSetup && !this.ready) {
-        shownSetup = true;
-        openForm();
+        void showProjects(true);
       }
       onChange();
     },
@@ -205,9 +234,8 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     },
     dispose() {
       disposed = true;
-      formRequest += 1;
+      projectRequest += 1;
       folderRequest += 1;
-      clearTimeout(timer);
       if (dialog.open) dialog.close();
     },
   };

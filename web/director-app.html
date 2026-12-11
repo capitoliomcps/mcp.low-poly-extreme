@@ -17,25 +17,35 @@
   <main>
     <div class="scene-heading">
       <div class="scene-ident">
-        <button id="project" class="project" type="button" aria-label="Alterar projeto" aria-expanded="false" aria-controls="project-form" hidden>
+        <button id="project" class="project" type="button" aria-label="Alterar projeto" aria-expanded="false" aria-controls="project-start project-form" hidden>
           <span class="icon folder" aria-hidden="true"></span><span id="project-name">Projeto</span><span class="chevron" aria-hidden="true"></span>
         </button>
         <h2 id="scene-label">Prévia da cena</h2>
       </div>
       <output id="revision" class="revision" hidden></output>
     </div>
+    <section id="project-start" class="project-form" aria-label="Projetos" hidden>
+      <button id="new-project" type="button">Novo projeto</button>
+      <div class="project-fields">
+        <label for="existing-project">Projeto existente</label>
+        <select id="existing-project" disabled></select>
+      </div>
+      <button id="resume-project" class="secondary-button" type="button" disabled>Abrir projeto existente</button>
+      <p id="project-start-status" role="status" hidden></p>
+    </section>
     <form id="project-form" class="project-form" hidden>
       <div class="project-fields">
-        <label for="project-id">Nome do projeto</label>
-        <input id="project-id" required maxlength="48" pattern="[a-z0-9][a-z0-9_\-]{0,47}" autocapitalize="off" spellcheck="false" title="Letras minúsculas, números, hífen e sublinhado.">
         <span id="project-folder-label">Salvar em</span>
         <div class="project-folder-field" aria-labelledby="project-folder-label">
           <span id="project-folder">Carregando pasta…</span>
           <button id="choose-project-folder" class="secondary-button" type="button" disabled>Escolher pasta</button>
         </div>
+        <label for="project-id">Nome do projeto</label>
+        <input id="project-id" required maxlength="48" pattern="[a-z0-9][a-z0-9_\-]{0,47}" autocapitalize="off" spellcheck="false" title="Letras minúsculas, números, hífen e sublinhado.">
         <p id="project-folder-note" class="project-folder-note"></p>
       </div>
       <button id="open-project" type="submit" disabled>Abrir projeto</button>
+      <button id="back-to-projects" class="secondary-button" type="button">Voltar aos projetos</button>
       <p id="project-error" class="error" role="alert" hidden></p>
     </form>
     <dialog id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title">
