@@ -26,6 +26,13 @@ const panel = Object.fromEntries(
 );
 const mimeTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const maxBytes = 5 * 1024 * 1024;
+// Panel polling: fast after a change or user activity, slower while idle or off screen, paused while hidden.
+const POLL_FAST = 1000;
+const POLL_IDLE = 5000;
+const POLL_OFFSCREEN = 30000;
+const POLL_ERROR = 30000;
+// The host lost this widget's conversation: polling cannot recover it, only reopening the monitor can.
+const LOST_HOST_STATE = /widget state not found|conversation state not found|could not persist the model context/i;
 const contextReferences = new Map();
 const thumbnails = new Map();
 
@@ -48,6 +55,11 @@ let editorialBusy = false;
 let connected = false;
 let stopped = false;
 let pollTimer;
+let pollDelay = POLL_FAST;
+let pollFingerprint;
+let polling = false;
+let onscreen = true;
+let hostLost = false;
 let readingFiles = false;
 let manuallySwitched = false;
 let references = [];
@@ -969,6 +981,8 @@ function setProject(name, pinnedScene) {
   message(panel['upload-status']);
   message(panel['scene-error']);
   updateControls();
+  pollFingerprint = undefined;
+  wakePoll();
 }
 
 function structured(result) {
@@ -1082,8 +1096,36 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
   }
 }
 
+function pollPaused() {
+  return stopped || hostLost || !connected || !project || document.visibilityState === 'hidden';
+}
+
+function schedulePoll(delay = pollDelay) {
+  clearTimeout(pollTimer);
+  pollTimer = undefined;
+  if (pollPaused()) return;
+  pollTimer = setTimeout(poll, onscreen ? delay : Math.max(delay, POLL_OFFSCREEN));
+}
+
+// Back to the fast cadence; an in-flight poll schedules the next one itself.
+function wakePoll(delay = POLL_FAST) {
+  pollDelay = POLL_FAST;
+  if (!polling) schedulePoll(delay);
+}
+
+function loseHost(error) {
+  if (!LOST_HOST_STATE.test(error?.message ?? String(error))) return false;
+  hostLost = true;
+  clearTimeout(pollTimer);
+  pollTimer = undefined;
+  status('Painel desatualizado · reabra o monitor');
+  return true;
+}
+
 async function poll() {
-  if (stopped || !connected || !project) return;
+  pollTimer = undefined;
+  if (polling || pollPaused()) return;
+  polling = true;
   const currentScope = scope;
   const seenRevision = failedRevision ?? revision;
   const args = { project, panel_format: true };
@@ -1092,13 +1134,22 @@ async function poll() {
   try {
     const state = structured(await callTool('get_low_poly_director_state', args));
     if (scope === currentScope && !stopped) {
+      const fingerprint = JSON.stringify(state);
+      pollDelay = fingerprint === pollFingerprint ? Math.min(Math.round(pollDelay * 1.6), POLL_IDLE) : POLL_FAST;
+      pollFingerprint = fingerprint;
       if ((failedRevision ?? revision) === seenRevision) await applyState(state);
-      status('Ao vivo', true);
+      // A context rejection can arrive while the state is applied; it outranks this poll's success.
+      if (!hostLost) status('Ao vivo', true);
     }
-  } catch {
-    if (scope === currentScope && !stopped) status('Reconectando');
+  } catch (error) {
+    if (scope === currentScope && !stopped && !hostLost && !loseHost(error)) {
+      pollDelay = Math.min(Math.max(pollDelay * 2, 2 * POLL_FAST), POLL_ERROR);
+      status('Reconectando');
+    }
+  } finally {
+    polling = false;
   }
-  if (!stopped) pollTimer = setTimeout(poll, 1000);
+  schedulePoll();
 }
 
 function showReferences() {
@@ -1215,12 +1266,13 @@ async function attachFiles(files) {
 }
 
 function notifyDirectionContext(trajectory) {
-  void app.updateModelContext({
+  if (hostLost || stopped) return;
+  app.updateModelContext({
     content: [{ type:'text', text:'Direção do painel. Leia referências com get_low_poly_reference, aparências Clay/Color com get_low_poly_appearance, câmeras e percursos com get_low_poly_trajectory e cards de movimento de câmera com get_camera_cards.' }],
     structuredContent: {project, project_folder:projectPicker.folder, appearance:appearanceControls.summary, scene_id:sceneId, revision, trajectory,
       camera_cards:cameraCards.deck.cards.map(({ id, text, start, end, enabled }) => ({ id, text, start, end, enabled })),
       references:[...contextReferences.values()].filter(ref => ref.project === project && (!ref.scene_id || ref.scene_id === sceneId))},
-  }, {timeout:4000}).catch(() => {});
+  }, {timeout:4000}).catch(loseHost);
 }
 
 function togglePlay() {
@@ -1356,10 +1408,27 @@ app.ontoolresult = (result) => {
     setProject(state.project, pinned);
   }
   void applyState(state);
+  wakePoll();
 };
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') wakePoll(0);
+  else schedulePoll();
+});
+// Activity inside the panel proves it is on screen, whatever the visibility observer last reported.
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, () => { onscreen = true; wakePoll(); }, { capture: true, passive: true });
+}
+// An older monitor scrolled out of the conversation keeps a slow heartbeat instead of a fast one.
+const presence = 'IntersectionObserver' in window ? new IntersectionObserver(([entry]) => {
+  const returning = entry.isIntersecting && !onscreen;
+  onscreen = entry.isIntersecting;
+  if (returning) wakePoll(0);
+}) : undefined;
+presence?.observe(document.documentElement);
 app.onteardown = () => {
   stopped = true;
   clearTimeout(pollTimer);
+  presence?.disconnect();
   pathEditor.dispose();
   projectPicker.dispose();
   appearanceControls.dispose();
@@ -1378,6 +1447,6 @@ if (window.parent === window) {
     connected = true;
     if (!project) setProject('default', undefined);
     updateControls();
-    void poll();
+    wakePoll(0);
   }).catch(() => status('Sem conexão'));
 }
