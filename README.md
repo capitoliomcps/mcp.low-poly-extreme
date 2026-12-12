@@ -1,6 +1,6 @@
 # LOW POLY DIRECTOR
 
-**v0.11.1** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.11.2** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 

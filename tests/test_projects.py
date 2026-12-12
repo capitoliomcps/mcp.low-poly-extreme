@@ -193,8 +193,8 @@ class ProjectProtocolTests(unittest.IsolatedAsyncioTestCase):
                      "LOW_POLY_PROJECT_ROOTS": json.dumps([str(destination)])},
             )
             async with Client(params, read_timeout_seconds=15) as client:
-                async def open_panel(**args):
-                    result = await client.call_tool("open_low_poly_director", args)
+                async def open_panel(tool="open_low_poly_director", **args):
+                    result = await client.call_tool(tool, args)
                     self.assertFalse(result.is_error, result.content)
                     return result.structured_content or json.loads(result.content[0].text)
 
@@ -202,12 +202,23 @@ class ProjectProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(setup["project_setup"])
                 self.assertEqual(setup["steps"], ["parent_folder", "project"])
                 self.assertFalse(workspace.exists())
-                chosen = {"new_project": True, "project": "curta", "parent_folder": str(destination)}
-                state = await open_panel(**chosen)
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                for name in ("list_low_poly_folders", "get_low_poly_capabilities", "get_low_poly_example",
+                             "get_low_poly_reference", "get_low_poly_downloads", "read_low_poly_artifact"):
+                    self.assertTrue(tools[name].annotations.read_only_hint, name)
+                unavailable = await client.call_tool("list_low_poly_folders", {"folder": str(root)})
+                self.assertTrue(unavailable.is_error)
+                self.assertIn("Esta pasta não está disponível", unavailable.content[0].text)
+                self.assertFalse(workspace.exists())
+                chosen = {"project": "curta", "parent_folder": str(destination)}
+                refused = await client.call_tool("open_low_poly_director", {**chosen, "new_project": True})
+                self.assertTrue(refused.is_error)
+                self.assertFalse(workspace.exists())
+                state = await open_panel("start_low_poly_project", **chosen)
                 self.assertEqual(state["project_location"]["folder"], str(destination / "curta"))
                 self.assertTrue((destination / "curta").is_dir())
                 self.assertIsNone(state["scene_id"])
-                self.assertEqual(await open_panel(**chosen), state)
+                self.assertEqual(await open_panel("start_low_poly_project", **chosen), state)
                 legacy = workspace / "legado" / "cena" / "revisions"
                 legacy.mkdir(parents=True)
                 (workspace / "pasta-avulsa").mkdir()
@@ -218,7 +229,7 @@ class ProjectProtocolTests(unittest.IsolatedAsyncioTestCase):
                 existing = destination / "ocupado"
                 existing.mkdir()
                 (existing / "roteiro.txt").write_text("preservar")
-                conflict = await client.call_tool("open_low_poly_director", {**chosen, "project": "ocupado"})
+                conflict = await client.call_tool("start_low_poly_project", {**chosen, "project": "ocupado"})
                 self.assertTrue(conflict.is_error)
                 self.assertEqual((existing / "roteiro.txt").read_text(), "preservar")
 

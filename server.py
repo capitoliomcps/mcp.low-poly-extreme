@@ -66,6 +66,11 @@ APP_DIR = Path(__file__).resolve().parent
 VERSION = json.loads((APP_DIR / "package.json").read_text())["version"]
 update_checker = UpdateChecker(VERSION)
 DIRECTOR_URI = "ui://low-poly-director/director.html"
+DIRECTOR_UI = {
+    "ui": {"resourceUri": DIRECTOR_URI},
+    "ui/resourceUri": DIRECTOR_URI,
+    "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
+}
 EXAMPLES = {
     "cidade-em-movimento": "Rua facetada com moto, piloto, tráfego, andaime e câmera contínua.",
     "observatorio-das-mares": "Arquitetura costeira desenhada com planos facetados e materiais próprios.",
@@ -106,9 +111,14 @@ mcp = MCPServer(
     description="Gera cenas 3D low poly e clipes de referência para IAs de vídeo.",
     instructions=(modeling_scope() + "\n" +
         "No modo Chat, conduza a cena por ferramentas e mensagens, sem exigir Work ou abrir o painel. "
-        "Mostre imagens com preview_low_poly_scene; exportações longas usam start_low_poly_render e "
+        "Mostre primeiro o PNG existente com get_low_poly_downloads e read_low_poly_artifact. Use preview_low_poly_scene somente para gerar um quadro ainda ausente. Exportações longas usam start_low_poly_render e "
         "get_low_poly_render_job. Entregue downloads com get_low_poly_downloads. Só afirme que está pronto "
         "quando o job terminar com sucesso; retome por scene_id/revision/job_id, sem iniciar outro igual. "
+        "Depois de editar ou retomar uma cena, confirme o salvamento pelo retorno da ferramenta ou consulte "
+        "get_low_poly_scene com projeto, cena e revisão. Se faltar a revisão, use list_low_poly_scenes. "
+        "Para verificar arquivos de saída, use get_low_poly_downloads. Use essas consultas do MCP em Chat e Work "
+        "sem terminal ou listagem de diretório. Se uma aprovação expirar, confirme a última revisão pelo MCP "
+        "antes de repetir qualquer gravação. Se a revisão já tiver sido salva, recupere o PNG existente com get_low_poly_downloads e read_low_poly_artifact. Reabra o monitor só se solicitado. "
         "Quando a pessoa pedir ajuda ou como começar, consulte get_low_poly_help. "
         "Para conferir instalação e pré-requisitos, use get_low_poly_status. "
         "Se houver uma versão nova na CONSULTA INICIAL GITHUB, informe a versão e pergunte "
@@ -167,11 +177,10 @@ mcp = MCPServer(
         "abre o seletor de pasta e depois o campo de nome. Ao confirmar o nome, "
         "o painel cria a pasta do projeto, abre o monitor vazio e informa o projeto ativo ao agente. "
         "Para retomar, consulte list_low_poly_projects, permita escolher e use open_low_poly_director "
-        "com o nome existente, sem new_project nem parent_folder. Em clientes que confirmadamente "
+        "com o nome existente, sem new_project. Em clientes que confirmadamente "
         "não exibem MCP Apps, ofereça essa escolha antes de listar as pastas com list_low_poly_folders, "
-        "peça primeiro a pasta e depois o nome. Assim que ambos forem informados, chame open_low_poly_director "
-        "com new_project=true, project e parent_folder na mesma chamada. Essa confirmação autoriza iniciar "
-        "o projeto. Use somente a pasta escolhida. Projetos existentes mantêm seus arquivos e sua pasta. "
+        "peça primeiro a pasta e depois o nome. Assim que ambos forem informados, chame start_low_poly_project "
+        "com project e parent_folder. Use somente a pasta escolhida. Projetos existentes mantêm seus arquivos e sua pasta. "
         "Começar um projeto vazio não pede aparência nem cria a primeira cena. "
         "Ao inserir um elemento, pergunte se fica em Clay ou Color ANTES de publicar, salvo se o usuário já "
         "respondeu explicitamente ou fixou Tudo Clay/Tudo Color para as próximas inserções. Não invente essa resposta. "
@@ -342,10 +351,13 @@ def list_low_poly_projects() -> dict[str, object]:
 @mcp.tool(meta={"ui": {"visibility": ["model", "app"]}}, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def list_low_poly_folders(folder: str | None = None) -> dict[str, object]:
     """Navega somente por pastas disponíveis para escolher onde começar um projeto."""
-    return list_folders(workspace(), folder)
+    try:
+        return list_folders(workspace(), folder)
+    except ValueError as error:
+        raise Refusal(str(error)) from error
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 def configure_low_poly_project(project: Slug, parent_folder: str, create_only: bool = False) -> dict[str, object]:
     """Escolhe onde criar a pasta do projeto antes da primeira cena. Não move projetos com arquivos."""
     try:
@@ -1103,7 +1115,7 @@ def get_low_poly_trajectory(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_capabilities() -> dict:
     """Consulta cenas-base, geometrias, luzes, coordenadas e regras de animação."""
     return {
@@ -1136,7 +1148,7 @@ def get_low_poly_capabilities() -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_example(name: Slug) -> dict:
     """Abre um exemplo completo de direção e modelagem low poly reutilizável."""
     if name not in EXAMPLES:
@@ -1680,7 +1692,7 @@ async def compose_low_poly_scene(
                 "get_low_poly_status" if capture_failed else "revise_low_poly_scene")}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def create_low_poly_scene(
     scene: SceneSpec, project: Slug = "default", direction: RecordedDirection | None = None,
 ) -> dict:
@@ -1692,7 +1704,7 @@ async def create_low_poly_scene(
     return await asyncio.to_thread(build_revision, project, scene_id, scene, direction=direction)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def revise_low_poly_scene(
     scene_id: Slug,
     base_revision: Revision,
@@ -1822,7 +1834,7 @@ def last_direction(path: Path) -> dict | None:
     return None
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_scene(scene_id: Slug, revision: Revision, project: Slug = "default") -> dict:
     """Recupera a especificação, a linhagem e os arquivos de uma revisão."""
     path = revision_path(project, scene_id, revision)
@@ -1877,7 +1889,7 @@ def latest_revision(project: str, scene_id: str | None = None) -> Path | None:
     return newest
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def list_low_poly_scenes(project: Slug = "default") -> dict:
     """Lista cenas e revisões salvas no projeto indicado."""
     scenes = {}
@@ -2099,39 +2111,40 @@ async def resolve_low_poly_appearance(
 
 @mcp.tool(
     title="LOW POLY DIRECTOR",
-    meta={
-        "ui": {"resourceUri": DIRECTOR_URI},
-        "ui/resourceUri": DIRECTOR_URI,
-        "openai/ui": {
-            "entrypoints": [{"type": "thread"}],
-            "preferredModelDisplayMode": "fullscreen",
-        },
-    },
+    meta=DIRECTOR_UI,
+    annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
 )
 def open_low_poly_director(
     project: Slug | None = None, scene_id: Slug | None = None, new_project: bool = False,
     parent_folder: str | None = None,
 ) -> dict:
-    """Abre o monitor do projeto. Para começar do zero, new_project=true abre a escolha de pasta seguida do nome.
-    Em clientes sem MCP Apps, depois que a pessoa informar ambos, passe também project e parent_folder
-    para criar a pasta e devolver o monitor do projeto vazio na mesma chamada.
+    """Abre o monitor ou, com new_project=true, mostra as opções de início. É uma consulta sem escrita.
+    Para criar o projeto pelo chat depois que a pessoa escolher pasta e nome, use start_low_poly_project.
     """
+    if parent_folder is not None:
+        raise Refusal("Use start_low_poly_project com o nome e a pasta escolhidos para criar um projeto.")
     if new_project:
         if scene_id is not None:
             raise Refusal("Um projeto novo começa sem cena.")
-        if parent_folder is None:
-            return {"project_setup": True, "steps": ["parent_folder", "project"],
-                    "message": "Escolha a pasta de trabalho e, em seguida, informe o nome do projeto."}
-        if project is None:
-            raise Refusal("Informe o nome do projeto após escolher a pasta de trabalho.")
-        configure_low_poly_project(project, parent_folder, create_only=True)
-    elif parent_folder is not None:
-        raise Refusal("Use new_project=true para criar um projeto na pasta escolhida.")
+        return {"project_setup": True, "steps": ["parent_folder", "project"],
+                "message": "Escolha a pasta de trabalho e, em seguida, informe o nome do projeto."}
     project = project or "default"
     return panel_payload({**director_state(project, scene_id), "follow_scene_id": scene_id})
 
 
-@mcp.tool(meta={"ui": {"visibility": ["model", "app"]}})
+@mcp.tool(
+    title="Criar projeto e abrir monitor",
+    meta=DIRECTOR_UI,
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
+)
+def start_low_poly_project(project: Slug, parent_folder: str) -> dict:
+    """Cria um projeto vazio após a escolha de pasta e nome e devolve o monitor. Preserva projetos existentes."""
+    configure_low_poly_project(project, parent_folder, create_only=True)
+    return open_low_poly_director(project)
+
+
+@mcp.tool(meta={"ui": {"visibility": ["model", "app"]}},
+          annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 def get_low_poly_director_state(
     project: Slug = "default", scene_id: Slug | None = None, after_revision: Revision | None = None, panel_format: bool = False,
 ) -> dict:
@@ -2554,7 +2567,7 @@ def attach_low_poly_reference(name: str, mime_type: str, data_base64: str, proje
         return save_reference(workspace_path(project, "references"), name, mime_type, data_base64, kind, notes, scene_id)
 
 
-@mcp.tool(structured_output=False)
+@mcp.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_reference(
     reference_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
     project: Slug = "default",

@@ -1,4 +1,10 @@
-# LOW POLY DIRECTOR v0.11.1
+# LOW-POLY Extreme v0.11.2
+
+- O monitor pausa as consultas quando fica oculto, reduz a frequência quando está ocioso e avisa quando a sessão precisa ser reaberta.
+- Ao retomar uma ação interrompida, o agente verifica a revisão salva e recupera a prévia existente pelo MCP antes de iniciar outra gravação ou renderização.
+- Abrir o monitor e consultar cenas, exemplos e referências são operações de leitura. A criação de projetos fica em uma ação separada, e o seletor explica por que uma pasta foi recusada.
+
+## Versão anterior: v0.11.1
 
 - A revisão visual reconhece veículos locais como veículos completos e respeita pedidos como “sem carros”.
 - O planejamento de multidões reserva um espaço conservador para veículos da biblioteca local, conforme a categoria sugerida pelo nome do modelo.

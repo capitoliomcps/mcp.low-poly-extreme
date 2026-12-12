@@ -121,6 +121,29 @@ class HTTPTransportTests(unittest.IsolatedAsyncioTestCase):
                 contents=base64.b64decode(value.blob) if getattr(value,"blob",None) is not None else value.text.encode()
                 self.assertEqual(contents,(self.revision/"scene.html").read_bytes())
 
+    async def test_project_picker_is_read_only_and_creation_is_a_separate_write(self):
+        self.http.headers["Authorization"] = "Bearer " + TOKEN
+        async with streamable_http_client("http://localhost:8000/mcp", http_client=self.http, terminate_on_close=False) as streams:
+            async with ClientSession(*streams, read_timeout_seconds=10) as client:
+                await client.initialize()
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertTrue(tools["open_low_poly_director"].annotations.read_only_hint)
+                self.assertTrue(tools["get_low_poly_director_state"].annotations.read_only_hint)
+                self.assertFalse(tools["start_low_poly_project"].annotations.read_only_hint)
+                self.assertFalse(tools["configure_low_poly_project"].annotations.read_only_hint)
+                setup = await client.call_tool("open_low_poly_director", {"new_project": True})
+                self.assertFalse(setup.is_error)
+                setup_state = setup.structured_content or json.loads(next(item.text for item in setup.content if item.type == "text"))
+                self.assertTrue(setup_state["project_setup"])
+                self.assertFalse((self.folder / ".projects.json").exists())
+                created = await client.call_tool("start_low_poly_project", {
+                    "project": "prova", "parent_folder": str(self.folder),
+                })
+                self.assertFalse(created.is_error, created.content)
+                state = created.structured_content or json.loads(next(item.text for item in created.content if item.type == "text"))
+                self.assertTrue(state["project_location"]["configured"])
+                self.assertTrue((self.folder / "prova").is_dir())
+
     async def test_signed_download_is_file_scoped_expiring_and_keeps_token_out_of_url(self):
         url=sign_download("http://localhost:8000",TOKEN,"test","scene",self.revision.name,"viewer-html")
         self.assertNotIn(TOKEN,url)
