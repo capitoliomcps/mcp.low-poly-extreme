@@ -12,7 +12,7 @@ from projects import project_lock
 from scene_spec import Position, Revision, SceneObject, Slug
 
 Version = Annotated[int, Field(strict=True, ge=1)]
-LOCAL = {'id', 'project_asset', 'location', 'rotation_z', 'pitch', 'roll', 'keyframes', 'interpolation'}
+LOCAL = {'id', 'project_asset', 'location', 'rotation_z', 'pitch', 'roll', 'keyframes', 'interpolation', 'captured_walk'}
 
 
 def definition(obj):

@@ -593,3 +593,8 @@ main { padding-bottom: 32px; }
 #assets-insert { color:var(--amber); }
 #assets-dialog .asset-hint { font-size:12px; color:var(--soft); }
 #assets-dialog button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#continue-form { font:14px/1.45 var(--sans); overflow-wrap:anywhere; }
+#continue-form h2 { margin:0; font-size:17px; }
+#continue-form label { display:grid; gap:4px; margin:10px 0; color:var(--soft); }
+#continue-form :is(input,select) { min-width:0; width:100%; color:var(--paper); background:var(--desk); padding:7px; border:1px solid var(--rail); border-radius:4px; }
+#scene-origin { flex-basis:100%; color:var(--soft); overflow-wrap:anywhere; }

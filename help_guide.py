@@ -145,10 +145,11 @@ _TOPICS = {
             "Quando quiser discutir primeiro, diga “só planeje”. A proposta fica no chat até você pedir a criação.",
         ],
         "examples": [
+            "Continue do quadro 24 do vídeo em outra cena do mesmo projeto, preservando até 240 quadros de movimento.",
             "Abra o LOW POLY DIRECTOR no projeto vitrine. Crie uma pequena loja de cerâmica, com uma mesa junto à janela e luz lateral suave.",
             "Só planeje como mostrar uma folha seca atravessando um corredor vazio.",
         ],
-        "tools": ["open_low_poly_director", "list_low_poly_scene_catalog", "duplicate_low_poly_scene",
+        "tools": ["open_low_poly_director", "list_low_poly_scene_catalog", "duplicate_low_poly_scene", "continue_low_poly_scene", "audit_low_poly_continuity", "approve_low_poly_scene",
                   "list_low_poly_project_assets", "get_low_poly_project_asset", "publish_low_poly_project_asset",
                   "insert_low_poly_project_asset", "update_low_poly_project_instance", "plan_low_poly_direction", "compose_low_poly_scene", "create_low_poly_scene", "revise_low_poly_scene"],
         "next": {"topic": "environment", "action": "Descreva o ambiente ou anexe uma referência."},

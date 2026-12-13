@@ -18,7 +18,7 @@ import { buildVegetation } from './vegetation.js';
 import { createChoreography, installArticulations } from './choreography.js';
 import { createDepthPass, createClayPreview } from './depth.js';
 import { simulateFlight, flightStateAt } from './flight.js';
-import { createSoftContact } from './soft-contact.js';
+import { contactTime, createSoftContact } from './soft-contact.js';
 
 const TO_RADIANS = Math.PI / 180;
 const DEFAULT_PALETTE = {
@@ -691,6 +691,8 @@ export function buildScene(spec) {
     if (placed.has(id)) rebuildMotion(id);
   }
 
+  const walkStates = new Map();
+  const capturedWalks = [...placed.values()].filter(({entry}) => entry.captured_walk?.length);
   function draw(frame) {
     const sourceFrame = sourceFrameAt(frame, fps, speedWindows);
     choreography.resetObjects();
@@ -717,10 +719,11 @@ export function buildScene(spec) {
         object.rotation.y = redirect.yaw;
       }
       for (const axle of axles) axle.group.rotation[axle.axis ?? 'z'] = -(redirect?.distance ?? ground?.travelled ?? pose.travelled) / (axle.radius * object.scale.x);
-      if (walker) {
+      if (walker && !entry.captured_walk?.length) {
         const walkAt = frame => groundCurve ? sampleGroundPath(groundCurve, frame) : frameAt(walkTrack, frame, smooth);
         const walk = groundCurve ? ground : walkAt(objectFrame);
         const moving = walkAt(objectFrame + .01).travelled - walkAt(objectFrame - .01).travelled > 1e-8;
+        walkStates.set(entry.id, [walk.travelled / object.scale.x, moving]);
         walker.userData.updateWalk(walk.travelled / object.scale.x, phase, moving, entry.actor?.gait ?? 'walk', (objectFrame - 1) / fps);
       }
     }
@@ -741,6 +744,15 @@ export function buildScene(spec) {
       const actor = object.children.find(child => child.userData.updateUniversal);
       actor?.userData.updateUniversal(0, 0, false, entry.actor?.gait ?? 'walk', (sourceFrame - 1) / fps);
     }
+    for (const {entry,object} of capturedWalks) {
+      const samples = entry.captured_walk;
+      const i = THREE.MathUtils.clamp(objectFrameAt(entry.id,sourceFrame)-1,0,samples.length-1);
+      const distance = THREE.MathUtils.lerp(samples[Math.floor(i)][0],samples[Math.ceil(i)][0],i-Math.floor(i));
+      const moving = samples[Math.round(i)][1];
+      walkStates.set(entry.id,[distance,moving]);
+      const walker = object.children.find(child => child.userData.updateWalk);
+      walker?.userData.updateWalk(distance,walkingPhase(entry.id),moving,entry.actor?.gait ?? 'walk');
+    }
     drawVehicleImpacts(at);
     drawDrop(sourceFrame);
     if (flight) {
@@ -755,7 +767,7 @@ export function buildScene(spec) {
         rotateObject(flying.object, { rotation_z, pitch: pitch * clearance, roll: roll * clearance });
       }
     }
-    if (applySoftContact) softContactState = applySoftContact((sourceFrame - 1) / fps);
+    if (applySoftContact) softContactState = applySoftContact(contactTime(spec.soft_contact, sourceFrame, fps));
     choreography.applyObjects(sourceFrame);
     for (const { entry, object } of placed.values()) {
       const action = entry.actor?.seated_action;
@@ -871,6 +883,7 @@ export function buildScene(spec) {
   return { scene, camera, draw, setGroundPath, cameraKey, width, height, fps, frames,
     getSceneObject: id => placed.get(id)?.object,
     getRouteHandover: id => routeTrack(id)?.at,
+    getWalkState: id => walkStates.get(id)?.slice(),
     getRouteTrack: routeTrack,
     getRedirectNodeFrames(id) {
       const redirect = animated.get(id)?.redirects.at(-1);

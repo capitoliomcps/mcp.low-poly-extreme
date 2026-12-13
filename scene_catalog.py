@@ -1,11 +1,14 @@
-"""Scene catalog of a project: display titles, order and archive flags over the saved scenes.
+"""Scene catalog of a project: display titles, order, archive flags and approvals over the saved scenes.
 
 Metadata only, in ``<project>/.scene-catalog.json``. Revisions are never deleted or rewritten: archiving
 only hides a scene from the default listing, and a duplicate is published through the normal revision
-pipeline as a new scene. Every function takes the server module as ``api``; ``register`` adds the tools.
+pipeline as a new scene. An approved scene is pinned to its revision: ``guard`` (called by build_revision)
+refuses new revisions until it is explicitly unlocked; copies publish under a new scene_id and stay free.
+Every function takes the server module as ``api``; ``register`` adds the tools.
 """
 import asyncio
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -28,6 +31,7 @@ LIGHT_LIMIT = 200
 SCENE_FILES = ("camera-cards.json", "trajectories.json")
 CHANGED = "O catálogo de cenas mudou. Recarregue a lista e tente de novo."
 UNKNOWN = "Cena não encontrada neste projeto."
+STALE = "A cena recebeu outra revisão. Atualize o painel e confira a revisão antes de aprová-la."
 
 Title = Annotated[str, Field(max_length=TITLE_MAX)]
 Version = Annotated[int, Field(strict=True, ge=0)]
@@ -137,11 +141,28 @@ def _etag(data: dict, heads: dict) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+def _approval(data: dict, scene: str) -> dict | None:
+    """{revision, approved_at} when the scene is approved and pinned to that revision."""
+    approved = data.get("approved")
+    entry = approved.get(scene) if isinstance(approved, dict) else None
+    return entry if isinstance(entry, dict) and isinstance(entry.get("revision"), str) else None
+
+
 def _light(data: dict, heads: dict, scene: str, position: int | None) -> dict:
     facts = heads[scene]
+    approval = _approval(data, scene)
     requests = data.get("copy_requests", {})
     token = requests.get(scene) if isinstance(requests, dict) else None
-    return {**({"copy_request": token} if isinstance(token, str) else {}),
+    origins = data.get("origins", {})
+    origin = origins.get(scene) if isinstance(origins, dict) else None
+    provenance = {}
+    if isinstance(origin, dict) and isinstance(origin.get("scene_id"), str):
+        source = heads.get(origin["scene_id"])
+        provenance = {"origin": origin, "origin_status": "missing" if not source else
+                      "current" if source["head_revision"] == origin.get("revision") else "changed"}
+    return {**provenance, **({"copy_request": token} if isinstance(token, str) else {}),
+            **({"approved_revision": approval["revision"], "approved_at": approval.get("approved_at")}
+               if approval else {}),
             "scene_id": scene, "title": data["titles"].get(scene) or facts["name"], "name": facts["name"],
             "position": position, "head_revision": facts["head_revision"], "updated_at": facts["updated_at"]}
 
@@ -254,6 +275,46 @@ def archive(api, project: str, scene_id: str, archived: bool = True, expected_ve
     return _mutate(api, project, expected_version, change, scene_id)
 
 
+def guard(api, project: str, scene_id: str) -> None:
+    """The central check of build_revision: an approved scene takes no new revision until it is explicitly unlocked.
+    Copies and continuations publish under a new scene_id and pass. An unreadable catalog refuses too, since the
+    approvals it holds cannot be checked."""
+    if approval := _approval(_read(api, project, strict=True), scene_id):
+        raise api.Refusal(f"Esta cena foi aprovada na revisão {approval['revision']} e está protegida contra novas "
+                          "revisões. Duplique ou continue a cena para seguir editando, ou destrave-a explicitamente "
+                          "com approve_low_poly_scene(approved=false).")
+
+
+def approve(api, project: str, scene_id: str, base_revision: str | None = None, approved: bool = True,
+            expected_version: int | None = None) -> dict:
+    """Pins the scene to base_revision, which must still be its head (CAS), or explicitly unlocks it."""
+    if approved and not base_revision:
+        raise api.Refusal("Informe em base_revision a revisão exibida para aprovar a cena.")
+    if scene_id not in _heads(api, project):
+        raise api.Refusal(UNKNOWN)
+
+    def change(data, heads):
+        if scene_id not in heads:
+            raise api.Refusal(UNKNOWN)
+        current = _approval(data, scene_id)
+        if not approved:
+            if current:
+                data["approved"] = {scene: entry for scene, entry in data["approved"].items() if scene != scene_id}
+            return data
+        if heads[scene_id]["head_revision"] != base_revision:
+            raise api.Refusal(STALE)
+        if not current or current["revision"] != base_revision:
+            others = data["approved"] if isinstance(data.get("approved"), dict) else {}
+            data["approved"] = {**others, scene_id: {
+                "revision": base_revision, "approved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}}
+        return data
+    # build_revision publishes under this same lock, so its guard and this head check never interleave.
+    revisions = api.workspace_path(project, scene_id, "revisions")
+    revisions.mkdir(parents=True, exist_ok=True)
+    with _locked(revisions):
+        return _mutate(api, project, expected_version, change, scene_id)
+
+
 def duplicate(api, project: str, scene_id: str, base_revision: str | None = None, title: str | None = None,
               copy_request: str | None = None) -> dict:
     title = _title(api, title) if title is not None else None
@@ -347,6 +408,13 @@ def register(mcp, api):
         """Arquiva ou desarquiva a cena sem apagar revisões. A cena arquivada continua editável pelo scene_id."""
         return archive(api, project, scene_id, archived, expected_version)
 
+    @mcp.tool(meta=meta, annotations=edit)
+    def approve_low_poly_scene(scene_id: Slug, base_revision: Revision | None = None, approved: bool = True,
+                               project: Slug = "default", expected_version: Version | None = None) -> dict:
+        """Aprova a cena na revisão exibida, que precisa ser a atual, e a protege: nenhuma nova revisão até destravar
+        com approved=false. Duplicar e continuar seguem permitidos. Não cria revisão."""
+        return approve(api, project, scene_id, base_revision, approved, expected_version)
+
     @mcp.tool(meta=meta, annotations=write)
     async def duplicate_low_poly_scene(scene_id: Slug, project: Slug = "default", base_revision: Revision | None = None,
                                        title: Title | None = None,
@@ -356,4 +424,4 @@ def register(mcp, api):
         return await asyncio.to_thread(duplicate, api, project, scene_id, base_revision, title, copy_request)
 
     return list_low_poly_scene_catalog, rename_low_poly_scene, reorder_low_poly_scenes, archive_low_poly_scene, \
-        duplicate_low_poly_scene
+        approve_low_poly_scene, duplicate_low_poly_scene

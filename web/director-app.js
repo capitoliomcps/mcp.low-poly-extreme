@@ -1133,7 +1133,54 @@ function isRpcTimeout(error) {
   return /timeout|timed out|exceeded|aborted|-32001/i.test(error?.message || String(error || ''));
 }
 
+let continuationSource;
+const continuationDialog = panel['continue-dialog'];
+function describeContinuation() {
+  const remaining = continuationSource.frames - panel['continue-frame'].valueAsNumber + 1;
+  const motion = panel['continue-mode'].value === 'motion';
+  const picking = panel['continue-selection'].value === 'some';
+  panel['continue-objects'].hidden = !picking;
+  panel['continue-objects'].required = picking;
+  panel['continue-submit'].disabled = motion && remaining < 2;
+  panel['continue-note'].textContent = motion
+    ? remaining < 2 ? 'Escolha um quadro anterior para manter o movimento.'
+    : 'Serão copiados até ' + Math.min(240, remaining) + ' quadros em keyframes. A reação dos carros ficará desligada para evitar uma segunda colisão simulada.'
+    : 'A câmera ativa e os objetos ficarão parados. A cena original será preservada.';
+}
+panel['continue-scene'].onclick = () => {
+  const blocked = activeDraftReason();
+  if (blocked) return sceneManager.setStatus(blocked);
+  pause();
+  continuationSource = {project, sceneId, revision, frames, scope};
+  panel['continue-form'].reset();
+  panel['continue-source'].textContent = sceneManager.titleFor(sceneId, sceneSpec?.name) + ' · ' + frames + ' quadros';
+  panel['continue-objects'].replaceChildren(...sceneSpec.objects.map(obj => new Option(obj.id, obj.id)));
+  panel['continue-frame'].max = frames;
+  panel['continue-frame'].value = Math.round(currentFrame);
+  panel['continue-timeline'].value = editorialPreview ? 'video' : 'scene';
+  describeContinuation();
+  continuationDialog.showModal();
+};
+panel['continue-form'].oninput = describeContinuation;
+panel['continue-cancel'].onclick = () => continuationDialog.close();
+panel['continue-form'].onsubmit = event => {
+  event.preventDefault();
+  const source = continuationSource;
+  continuationDialog.close();
+  if (source.scope !== scope || source.project !== project || source.sceneId !== sceneId ||
+      source.revision !== revision || activeDraftReason() || !connected || hostLost || stopped || duplicating)
+    return sceneManager.setStatus('A cena mudou. Confira o quadro e reabra a continuação.');
+  const title = panel['continue-title'].value.trim();
+  void duplicateScene({scene_id:sceneId, base_revision:revision, continuation:{
+    ...(panel['continue-selection'].value === 'all' ? {} : {object_ids:panel['continue-selection'].value === 'empty'
+      ? [] : Array.from(panel['continue-objects'].selectedOptions, item => item.value)}),
+    frame:panel['continue-frame'].valueAsNumber, timeline:panel['continue-timeline'].value,
+    mode:panel['continue-mode'].value, ...(title ? {title} : {}),
+  }}).catch(error => sceneManager.setStatus(error.message));
+};
+
 async function duplicateScene({
+  continuation,
   scene_id: sourceSceneId,
   base_revision: sourceRevision,
   result: precomputed,
@@ -1146,11 +1193,12 @@ async function duplicateScene({
   const etagBefore = passedEtag ?? sceneManager.etag;
   duplicating = true;
   pendingDuplicate = null;
-  sceneManager.setStatus('Duplicando cena (aguardando aprovação e prévia)…');
+  sceneManager.setStatus(continuation ? 'Criando continuação…' : 'Duplicando cena (aguardando aprovação e prévia)…');
   updateControls();
   try {
     if (timedOut) throw new Error('Request timed out');
-    const dup = precomputed ?? structured(await callTool('duplicate_low_poly_scene', {
+    const dup = precomputed ?? structured(await callTool(continuation ? 'continue_low_poly_scene' : 'duplicate_low_poly_scene', {
+      ...continuation,
       project: currentProject, scene_id: sourceSceneId, base_revision: sourceRevision, copy_request: copyRequest,
     }, 60000));
     if (stopped || project !== currentProject || req !== sceneRequest) return;
@@ -1176,15 +1224,15 @@ async function duplicateScene({
     if (stopped || project !== currentProject || req !== sceneRequest || followScene !== newSceneId) return;
     await applyState(state);
     if (stopped || project !== currentProject || req !== sceneRequest) return;
-    sceneManager.setStatus('Cena duplicada: ' + sceneManager.titleFor(newSceneId, state?.scene?.name) + '.');
+    sceneManager.setStatus((continuation ? 'Continuação criada · ' : 'Cena duplicada: ') + sceneManager.titleFor(newSceneId, state?.scene?.name) + '.');
     notifyDirectionContext();
     wakePoll();
   } catch (error) {
     if (stopped || project !== currentProject || req !== sceneRequest) return;
     if (isRpcTimeout(error)) {
-      pendingDuplicate = { copyRequest, etagBefore, req };
+      pendingDuplicate = { copyRequest, etagBefore, req, continuation };
       duplicating = false;
-      sceneManager.setStatus('A duplicação pode estar em andamento no servidor (aguardando aprovação/prévia); monitorando o catálogo…');
+      sceneManager.setStatus(continuation ? 'Conferindo se a continuação foi criada…' : 'A duplicação pode estar em andamento no servidor (aguardando aprovação/prévia); monitorando o catálogo…');
       updateControls();
       wakePoll(0);
       return;
@@ -1280,7 +1328,7 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
       sceneManager.clearNotice();
       void switchToScene(createdId).then(() => {
         if (!stopped && sceneId === createdId) {
-          sceneManager.setStatus('Cena duplicada: ' + sceneManager.titleFor(createdId, sceneSpec?.name) + '.');
+          sceneManager.setStatus((tracker.continuation ? 'Continuação criada · ' : 'Cena duplicada: ') + sceneManager.titleFor(createdId, sceneSpec?.name) + '.');
         }
       });
       return;

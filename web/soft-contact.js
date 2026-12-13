@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 
+export function contactTime(config, frame, fps) {
+  const times = config.captured_seconds;
+  if (!times) return (frame - 1) / fps;
+  const index = Math.max(0, Math.min(frame - 1, times.length - 1));
+  const a = Math.floor(index);
+  return THREE.MathUtils.lerp(times[a], times[Math.ceil(index)], index-a);
+}
+
 export function createSoftContact(config, placed) {
   if (!config) return null;
   const actors = config.actors.map(id => {

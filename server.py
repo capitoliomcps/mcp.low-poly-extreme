@@ -130,7 +130,7 @@ mcp = MCPServer(
         "material de observação. Use get_low_poly_reference para ler um rascunho. Se a fala corrige "
         "uma cena, informe a cena e a revisão em uso. O plano aceita um brief inteiro ou guia por etapas. "
         "Preencha você os campos que a conversa permite inferir. Responda a discussões e propostas no chat. "
-        "Crie outra cena apenas quando solicitado. Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
+        "Crie outra cena apenas quando solicitado. Para continuar de um quadro em outra cena, use continue_low_poly_scene com a revisão de origem, timeline video ou scene, mode pose ou motion (até 240 quadros, sem nova simulação). Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
         "Para criar uma cena a partir de uma descrição, use compose_low_poly_scene: o motor escolhe o ambiente, "
         "gera detalhes recorrentes, câmera e prévia, e devolve uma revisão visual. Para um assunto fora dos "
         "modelos internos, envie subjects com o mínimo de identidade e posição; use create_low_poly_scene "
@@ -841,6 +841,8 @@ def build_revision(
     capture_preview: bool = False, allow_choreography_change: bool = False, rebaseline_choreography: bool = False,
     baked_from: Path | None = None,
 ) -> dict:
+    # An approved scene takes no new revision; checked again below, under the publication lock.
+    scene_catalog.guard(sys.modules[__name__], project, scene_id)
     if spec.flight:
         spec = validated_scene(spec.model_dump(mode="json"))
     if spec.animation.editorial_reverse and spec.choreography:
@@ -978,6 +980,7 @@ def build_revision(
         lock = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            scene_catalog.guard(sys.modules[__name__], project, scene_id)
             newest = latest_revision(project, scene_id)
             protected_head = newest and read_json(newest / "scene.json").get("choreography")
             if require_current or protected_head:
@@ -1759,6 +1762,8 @@ async def revise_low_poly_scene(
                 raise ValueError(f"Objeto inexistente: {object_id}.")
             del objects[object_id]
         for edit in edits:
+            if {"keyframes", "kind"} & edit.model_fields_set:
+                objects.get(edit.id, {}).pop("captured_walk", None)
             objects[edit.id] = {
                 **objects.get(edit.id, {}),
                 **edit.model_dump(mode="json", exclude_unset=True),
@@ -1818,6 +1823,9 @@ async def apply_low_poly_path(
         result = describe_revision(base)
     else:
         scene.ground_paths[key] = route
+        for obj in scene.objects:
+            if object_path_key(obj.id) == key:
+                obj.captured_walk = None
         result = await asyncio.to_thread(build_revision, project, scene_id, scene, base_revision, require_current=True)
     published = revision_path(project, scene_id, result["revision"])
     return {**result, "scene": scene_with_saved_impacts(published, scene.model_dump(mode="json"))}
@@ -2977,7 +2985,7 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
             f"apoio {anchors['support_error_m'] * 1000:.1f} mm de desvio máximo."
         )
     palms = report.get("soft_contact")
-    palms_ok = not palms or (palms["contact_frames"] > 0 and palms["max_palm_gap_m"] <= .005
+    palms_ok = not palms or ((palms["contact_frames"] > 0 or palms.get("contact_expected") is False) and palms["max_palm_gap_m"] <= .005
                              and palms["max_palm_lateral_offset_m"] <= .005 and palms["max_axial_overlap_m"] <= .002)
     if palms:
         report["summary"].append(
@@ -3811,9 +3819,11 @@ def perform_render_job(arguments: dict, progress) -> dict:
 
 import project_library
 import scene_catalog
+import scene_continuity
 
 project_library.register(mcp, sys.modules[__name__])
 scene_catalog.register(mcp, sys.modules[__name__])
+scene_continuity.register(mcp, sys.modules[__name__])
 
 
 def main():

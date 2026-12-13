@@ -1,4 +1,12 @@
-# LOW-POLY Extreme v0.12.0
+# LOW-POLY Extreme v0.13.0
+
+- Crie uma continuação independente em qualquer quadro, com pose fixa ou até 240 quadros de movimento da câmera ativa e dos objetos.
+- Confira no catálogo a revisão usada e se a origem mudou. A continuação mantém os vínculos da biblioteca e a compressão dirigida das mãos.
+- Escolha os objetos a levar ou conserve apenas ambiente e câmera. A auditoria compara a continuação com a captura inicial e verifica mudanças na origem.
+- Aprove e proteja revisões em Gerir cenas. Crie variações por duplicação ou continuação sem desbloquear a original.
+- A cópia de movimento preserva trajetórias amostradas e desativa a reação física dos carros. Consulte os limites da captura no README.
+
+## Versão anterior · v0.12.0
 
 - O monitor permite criar, alternar, duplicar, renomear, ordenar, arquivar e restaurar cenas de um projeto. Cada monitor acompanha a cena escolhida.
 - Use **Biblioteca** em uma cena aberta para publicar um objeto, conferir a prévia 3D de uma versão e inserir uma cópia em outra cena. Cada instância mantém sua versão até uma atualização explícita.

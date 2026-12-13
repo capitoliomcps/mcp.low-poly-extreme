@@ -1,8 +1,25 @@
 # LOW POLY DIRECTOR
 
-**v0.12.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.13.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Continuar uma cena
+
+No monitor, selecione **Continuar do quadro…** e escolha um quadro da cena ou do vídeo montado. A segunda opção inclui o reverso editorial. Ambas respeitam as janelas de velocidade. A continuação entra no mesmo projeto, depois da origem, com histórico independente. O catálogo informa a revisão de origem e sinaliza quando ela muda.
+
+- **Pose fixa** mantém a duração, os objetos e a câmera ativa no instante escolhido.
+- **Movimento** transfere do quadro escolhido até o fim, limitado a 240 quadros incluindo o inicial. Para emendar sem repetir o corte na montagem, descarte um dos dois quadros coincidentes. A velocidade inicial informada em metros por segundo é a diferença entre as primeiras posições multiplicada pelo FPS.
+- A câmera ativa e as transformações dos objetos são convertidas em keyframes. O contato dirigido entre palmas preserva a compressão. A reação de carros em movimento fica desativada na cópia para evitar recalcular impactos. Não são transferidos forças futuras, giro acumulado de rodas, câmeras alternativas ou cartões de direção. O piso especial de voo ou queda volta ao piso de estúdio.
+- A passada de caminhada ou corrida dos atores originais é preservada. Para movimentos Pro, personagens universais, transporte, coreografia protegida, multidão, arquitetura procedural e articulações, use **Duplicar**. Revise o enquadramento antes de exportar.
+
+No MCP, use `continue_low_poly_scene` com `project`, `scene_id`, `base_revision`, `frame` (a partir de 1), `timeline` (`scene` ou `video`) e `mode` (`pose` ou `motion`). Para retomar após uma interrupção, confira a origem no catálogo antes de criar outra cena.
+
+Em **Levar para a continuação**, escolha todos, somente ambiente e câmera ou uma seleção de objetos. Pelo MCP, omita `object_ids` para todos, envie uma lista de IDs para selecionar ou uma lista vazia para conservar só o ambiente e a câmera. Os dois atores do contato entre palmas precisam ficar juntos.
+
+Use `audit_low_poly_continuity` para comparar a continuação à sua primeira revisão. O relatório identifica mudanças na origem, objetos adicionados ou removidos e campos alterados. É uma comparação dos dados salvos. A avaliação artística de raccord continua com o diretor.
+
+Em **Gerir cenas**, use **Aprovar e proteger** para bloquear novas revisões da cena. Para criar uma variação sem mexer na aprovação, duplique ou continue a cena. Use **Desproteger** para retomar a edição da original. Pelo MCP, chame `approve_low_poly_scene` com a revisão atual e `approved` ligado ou desligado.
 
 ## Direção no chat e painel lateral
 
@@ -363,3 +380,9 @@ Use `LOW_POLY_UPDATE_CHECK=0` no `.env` para desativar as consultas. A instalaç
 | `check_low_poly_contacts` | Aponta quadro a quadro possíveis contatos entre objetos (caixas aproximadas) e passagens rentes, com tempos e quadros. |
 
 O projeto é um identificador informado na conversa e visto no painel. Cada revisão vive em `<pasta-do-projeto>/<cena>/revisions/<revisão>/`. O local padrão continua sendo `output/<projeto>`. O exportador reaproveita saídas concluídas da mesma revisão. O registro `.projects.json` na pasta de trabalho mantém a localização dos projetos entre conexões.
+
+## Próxima versão · 0.14.0 em planejamento
+
+A próxima etapa proposta é uma timeline cinematográfica com montagem de várias cenas e edição multicâmera. Cada trecho deverá apontar para uma revisão específica, com entrada, saída e câmera próprias. A montagem deverá preservar as cenas aprovadas e sinalizar revisões novas sem adotá-las automaticamente.
+
+Também ficam em aberto a retomada de forças físicas após o último quadro capturado, a transferência de danos permanentes e a continuidade de atuações complexas. A 0.13.0 trabalha com as poses e os movimentos já registrados.

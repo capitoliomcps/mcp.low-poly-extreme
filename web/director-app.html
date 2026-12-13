@@ -28,6 +28,8 @@
           <select id="scene-select" aria-label="Cena do projeto" disabled></select>
           <button id="new-scene" class="secondary-button" type="button" disabled>Nova cena</button>
           <button id="duplicate-scene" class="secondary-button" type="button" disabled>Duplicar</button>
+          <button id="continue-scene" class="secondary-button" type="button" aria-haspopup="dialog" disabled>Continuar do quadro…</button>
+          <small id="scene-origin" hidden></small>
           <button id="assets-open" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="assets-dialog" disabled>Biblioteca</button>
           <button id="manage-scenes" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="scene-catalog-dialog" disabled>Gerir cenas</button>
         </div>
@@ -79,6 +81,31 @@
       <p id="folder-status" class="folder-status" role="status" hidden></p>
       <ul id="folder-list" class="folder-list" aria-label="Pastas"></ul>
       <footer class="folder-actions"><button id="folder-cancel" class="secondary-button" type="button">Cancelar</button><button id="folder-use" type="button" disabled>Usar esta pasta</button></footer>
+    </dialog>
+    <dialog id="continue-dialog" class="folder-picker" aria-labelledby="continue-heading">
+      <form id="continue-form">
+        <h2 id="continue-heading">Continuar em outra cena</h2>
+        <p id="continue-source"></p>
+        <label>Título opcional<input id="continue-title" maxlength="80"></label>
+        <label>Ordem dos quadros<select id="continue-timeline">
+          <option value="scene">Cena antes da montagem</option>
+          <option value="video">Vídeo com a montagem</option>
+        </select></label>
+        <label>Quadro inicial<input type="number" required min="1" step="1" id="continue-frame"></label>
+        <label>Conteúdo<select id="continue-mode">
+          <option value="pose">Pose fixa e câmera</option>
+          <option value="motion">Movimento e câmera · até 240 quadros</option>
+        </select></label>
+        <label>Levar para a continuação<select id="continue-selection">
+          <option value="all">Todos os objetos</option>
+          <option value="empty">Só ambiente e câmera</option>
+          <option value="some">Escolher objetos…</option>
+        </select></label>
+        <select id="continue-objects" aria-label="Objetos da continuação" multiple size="5" hidden></select>
+        <p id="continue-note" role="status"></p>
+        <button type="button" id="continue-cancel" class="secondary-button">Cancelar</button>
+        <button type="submit" id="continue-submit" class="secondary-button">Criar continuação</button>
+      </form>
     </dialog>
     <dialog id="assets-dialog" class="folder-picker" aria-labelledby="assets-title">
       <div class="scene-catalog-dialog-head"><h2 id="assets-title">Biblioteca do projeto</h2>

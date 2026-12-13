@@ -114,7 +114,7 @@ export function attachSceneManager({
       for (const item of activeScenes) {
         const option = document.createElement('option');
         option.value = item.scene_id;
-        option.textContent = `${item.position}. ${item.title}`;
+        option.textContent = `${item.position}. ${item.title}${item.approved_revision ? " · aprovada" : ""}`;
         options.push(option);
       }
       if (ctx.sceneId && !activeScenes.some(item => item.scene_id === ctx.sceneId)) {
@@ -133,6 +133,17 @@ export function attachSceneManager({
     select.disabled = disconnected || (!ctx.pendingNewScene && activeScenes.length === 0 && !ctx.sceneId);
     newButton.disabled = disconnected || !visible || ctx.pendingNewScene;
     duplicateButton.disabled = disconnected || Boolean(ctx.duplicating) || !ctx.sceneId || !ctx.revision || ctx.pendingNewScene;
+    panel['continue-scene'].disabled = duplicateButton.disabled;
+    const item = activeScenes.find(s => s.scene_id === ctx.sceneId);
+    const origin = item?.origin;
+    panel['scene-origin'].hidden = !origin;
+    if (origin) {
+      const source = titleForScene(origin.scene_id, origin.scene_id);
+      const change = item.origin_status === 'changed' ? ' · origem revisada, cópia preservada' :
+        item.origin_status === 'missing' ? ' · origem indisponível' : '';
+      panel['scene-origin'].textContent = 'De ' + source + ' · q' + origin.frame +
+        (origin.timeline === 'video' ? ' do vídeo' : ' da cena') + change;
+    }
     manageButton.disabled = disconnected || !visible;
 
     if (statusIsDraftGuard && !ctx.draftReason()) {
@@ -329,7 +340,21 @@ export function attachSceneManager({
         void duplicateFromDialog(item);
       });
 
-      actions.append(openBtn, renameBtn, duplicateBtn);
+      const approval = document.createElement('button');
+      approval.type = 'button';
+      approval.className = 'secondary-button';
+      approval.disabled = dialogBusy || !item.head_revision;
+      approval.textContent = item.approved_revision ? 'Desproteger' : 'Aprovar e proteger';
+      approval.addEventListener('click', async () => {
+        const reason = getContext().draftReason();
+        if (reason) return setCatalogStatus(reason, true);
+        const approved = !item.approved_revision;
+        const result = await mutateCatalog('approve_low_poly_scene', {
+          scene_id:item.scene_id, base_revision:item.head_revision, approved,
+        }, approved ? 'Revisão protegida. Duplique para editar uma cópia.' : 'Cena liberada para edição.');
+        if (result && !disposed) await loadCatalog({ offset:0, append:false, keepStatus:true });
+      });
+      actions.append(openBtn, renameBtn, duplicateBtn, approval);
 
       if (!item.archived) {
         const activeIndex = activeIds.indexOf(item.scene_id);

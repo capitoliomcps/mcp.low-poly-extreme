@@ -1,42 +1,15 @@
 // Contact check: which scene objects pass through each other, and when.
 // Authored paths can overlap. The studio pilot also reads the revision’s simulated poses.
 // Compare oriented boxes using the same scene evaluator as the panel and exporter.
-import { build } from 'esbuild';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { engine } from './node-scene.mjs';
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { sourceFrameAt } from '../web/motion-offsets.js';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
 const SKIP = new Set(['ground', 'water']);
 const SOURCE_HZ = 240;
 const EPSILON = 1e-8;
 
-async function engine() {
-  const result = await build({
-    stdin: {
-      contents: [
-        "export * as THREE from 'three';",
-        "export { OBB } from 'three/addons/math/OBB.js';",
-        "export { buildScene } from './web/scene.js';",
-        "export { preloadRiders } from './web/rider.js';",
-      ].join('\n'),
-      resolveDir: root, sourcefile: 'contacts-entry.js', loader: 'js',
-    },
-    bundle: true, write: false, platform: 'node', format: 'esm', target: 'node22',
-    loader: { '.glb': 'binary' }, logLevel: 'silent',
-  });
-  const folder = await mkdtemp(join(tmpdir(), 'low-poly-contacts-'));
-  const file = join(folder, 'engine.mjs');
-  await writeFile(file, result.outputFiles[0].text);
-  try {
-    return await import(pathToFileURL(file).href);
-  } finally {
-    await rm(folder, { recursive: true, force: true });
-  }
-}
 
 function localBox(THREE, node) {
   node.updateMatrixWorld(true);
@@ -465,7 +438,11 @@ async function main() {
     for (const run of intervals(near, fps)) report.near_misses.push({ a: a.id, b: b.id, ...run });
   }
   if (anchors) report.carry_anchors = anchors;
-  if (spec.soft_contact) report.soft_contact = palms;
+  if (spec.soft_contact) {
+    const {captured_seconds, touch, release} = spec.soft_contact;
+    if (captured_seconds) palms.contact_expected = captured_seconds.some(t => t >= touch && t <= release);
+    report.soft_contact = palms;
+  }
   report.contacts.sort((x, y) => x.start_frame - y.start_frame);
   report.near_misses.sort((x, y) => x.start_frame - y.start_frame);
   process.stdout.write(JSON.stringify(report));

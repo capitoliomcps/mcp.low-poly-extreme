@@ -137,6 +137,9 @@ class ProjectAssetVersion(SceneData):
 
 
 class SceneObject(SceneData):
+    captured_walk: list[tuple[Annotated[float, Field(ge=0)], bool]] | None = Field(
+        None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+        description="Passada capturada por quadro local (distância e estado de movimento). Limpe ao substituir a caminhada.")
     project_asset: ProjectAssetVersion | None = Field(None, exclude_if=lambda value: value is None)
 
     id: Slug
@@ -161,6 +164,9 @@ class SceneObject(SceneData):
     @model_validator(mode="after")
     def ordered_keyframes(self):
         validate_keyframes(self.keyframes)
+        if self.captured_walk and (self.kind != "actor" or (self.actor and (
+                self.actor.model.startswith("universal") or self.actor.pose != "standing" or self.actor.motion))):
+            raise ValueError("A passada capturada requer um ator original em pé.")
         if self.rider and self.kind != "motorcycle":
             raise ValueError("O piloto Body-kun deve estar em um objeto motorcycle.")
         if self.rider and self.rider.model.startswith("universal_"):
@@ -296,6 +302,9 @@ class SoftContact(SceneData):
     """Palmas opostas com compressão dirigida no relógio-fonte."""
 
     actors: tuple[Slug, Slug] = Field(description="IDs dos atores à esquerda e à direita, nessa ordem.")
+    captured_seconds: list[Annotated[float, Field(ge=0, le=7200)]] | None = Field(
+        None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+        description="Instantes originais das mãos por quadro-fonte da continuação. Uma amostra congela a pose.")
     point: Position = Field(description="Ponto de contato em metros nas coordenadas XYZ da cena.")
     start: Annotated[float, Field(ge=0)]
     touch: Annotated[float, Field(ge=0)]
@@ -775,7 +784,7 @@ class SceneSpec(SceneData):
         if (self.preset != "studio" or self.choreography or self.physics_drop or self.physics_carry
                 or self.flight or impact_pair(self)):
             raise ValueError("Use o contato entre palmas no Estúdio, sem outra simulação ou coreografia protegida.")
-        if 1 + contact.end * self.animation.fps > source_end(self.animation) + 1e-9:
+        if not contact.captured_seconds and 1 + contact.end * self.animation.fps > source_end(self.animation) + 1e-9:
             raise ValueError("O fim do contato deve caber no tempo-fonte visível da cena.")
         actors = []
         for object_id, yaw in zip(contact.actors, (0, 180)):
@@ -835,6 +844,7 @@ class SceneChanges(SceneData):
 
 class ObjectChanges(SceneData):
     id: Slug
+    captured_walk: None = Field(None, description="Envie null para liberar a passada capturada.")
     kind: Kind | None = None
     location: Position | None = None
     scale: tuple[ScaleAxis, ScaleAxis, ScaleAxis] | None = None

@@ -292,7 +292,14 @@ def scene_story_prompt(scene,physical=None):
         else:
             lines.append("A atitude é fixa. Se tocar o piso, a base para no ponto de contato.")
         lines.append("Siga a trajetória do MP4. Preserve a deriva causada pelo vento e o ritmo do relógio global.")
-    if contact := scene.soft_contact:
+    if (contact := scene.soft_contact) and contact.captured_seconds:
+        times = contact.captured_seconds
+        lines.append("CONTATO ENTRE PALMAS · CONTINUAÇÃO")
+        lines.append(f"- {contact.actors[0]} e {contact.actors[1]} preservam a pose das mãos direitas "
+                     + ("no quadro capturado." if len(times) == 1 else "conforme o movimento capturado quadro a quadro."))
+        if any(contact.touch <= t <= contact.release for t in times):
+            lines.append("Preserve a compressão visível das palmas sem acrescentar outro toque.")
+    elif contact:
         left, right = contact.actors
         fps = scene.animation.fps
         peak = (contact.touch + contact.release) / 2
