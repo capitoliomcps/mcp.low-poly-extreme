@@ -2,7 +2,7 @@ name: low-poly-director
 services:
   low-poly:
     build: .
-    image: low-poly-director:0.11.2
+    image: low-poly-director:0.12.0
     init: true
     stdin_open: true
     tmpfs:
@@ -32,7 +32,7 @@ services:
   chat-http:
     profiles: [chat]
     build: .
-    image: low-poly-director:0.11.2
+    image: low-poly-director:0.12.0
     init: true
     restart: unless-stopped
     entrypoint: ["python3", "/app/chat_http.py"]

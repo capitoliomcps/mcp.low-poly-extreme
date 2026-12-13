@@ -1,12 +1,12 @@
 # LOW POLY DIRECTOR
 
-**v0.11.2** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.12.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
 ## Direção no chat e painel lateral
 
-Com o MCP cadastrado, peça **“Abra o LOW POLY DIRECTOR”** para ver o projeto na lateral. Você pode discutir uma ideia, pedir um plano ou mandar compor a cena. Ao autorizar a criação, o modelo publica a primeira composição assim que a intenção e a disposição dos elementos estiverem claras. Continue orientando pelo chat para ajustar ambiente, formas, câmera e ação na mesma cena. Cada revisão aparece no painel, que consulta o projeto a cada segundo. Use a barra de tempo para conferir o movimento enquanto trabalha.
+Com o MCP cadastrado, peça **“Abra o LOW POLY DIRECTOR”** para ver o projeto na lateral. Você pode discutir uma ideia, pedir um plano ou mandar compor a cena. Ao autorizar a criação, o modelo publica a primeira composição assim que a intenção e a disposição dos elementos estiverem claras. Continue orientando pelo chat para ajustar ambiente, formas, câmera e ação na mesma cena. Cada revisão aparece no painel, que adapta a frequência das consultas à atividade no monitor. Use a barra de tempo para conferir o movimento enquanto trabalha.
 
 Clique no nome do projeto para escolher o nome e **onde salvar** antes da primeira cena. Use **Escolher pasta**, navegue até o local desejado e confirme **Usar esta pasta**. O painel mostra o caminho completo da pasta que será criada. Cenas, referências e exportações ficam juntas nesse local. Projetos existentes conservam sua pasta.
 
@@ -44,6 +44,21 @@ Cada cena guarda até **10 trajetos com nome**. Salve o percurso atual ou o rasc
 A ficha mostra quantas câmeras existem e qual está ativa. Peça pelo chat para adicionar câmeras com nome ou escolher qual delas filma o plano. A cena guarda as alternativas em `cameras` e a escolha em `active_camera`; a câmera principal permanece disponível. Cada câmera pode ter seu próprio percurso.
 
 > Abra o LOW POLY DIRECTOR no projeto “curta”. Use o meu rascunho para montar uma rua com dois carros e uma moto. Quero ver primeiro a composição. Depois faça a câmera sair de trás da moto e subir quando ela mudar de faixa. Exporte sete segundos de referência.
+
+## Cenas e biblioteca do projeto
+
+**Nova cena** mantém a pasta e abre um palco vazio. Descreva a nova composição no chat para gravar sua primeira revisão. Para variar uma cena existente, escolha **Duplicar**. A cópia recebe outra identidade e histórico, preserva as poses simuladas e usa os cartões e trajetórias salvos no momento da cópia. Exportações, instruções de direção e referências específicas da cena ficam na origem.
+
+Em **Gerir cenas**, renomeie, ordene ou arquive. Para restaurar, inclua as arquivadas na lista. Um monitor aberto acompanha a cena selecionada. Aplique ou cancele ensaios antes de trocar. **Salvar e começar outro projeto** abre o seletor de pasta e nome. Só as revisões aplicadas ficam salvas.
+
+### Reutilizar um elemento
+
+1. Em uma cena salva, abra **Biblioteca**, selecione um objeto e dê um nome curto, como `carro-azul`. Use letras minúsculas sem acentos, números, hífen ou sublinhado, começando por letra ou número.
+2. Publique a definição. O nome identifica o elemento no projeto. Reutilizar o nome com dados diferentes publica outra versão do mesmo tipo. O objeto de origem permanece independente.
+3. Abra outra cena salva no projeto, escolha o elemento e a versão e confira a prévia. Informe um ID livre e as coordenadas em metros. Clique em **Inserir na cena**. Se o painel pedir a aparência, escolha Clay ou Color para concluir.
+4. Para atualizar uma cópia, selecione a versão de destino e a instância. **Adotar versão selecionada** preserva a posição e a trajetória. Se o mesmo campo mudou na cena e na biblioteca, resolva o conflito antes de aplicar.
+
+A biblioteca guarda definições de objetos individuais. Não inclui as trajetórias, a posição, a orientação nem a simulação da cena. Objetos articulados ainda não são aceitos. Veículos com arquivos locais continuam dependendo desses arquivos. Preserve também as entradas ocultas `.project-assets/` e `.scene-catalog.json` nos backups da pasta do projeto.
 
 ## Como o modelo interpreta a direção
 

@@ -1,4 +1,11 @@
-# LOW-POLY Extreme v0.11.2
+# LOW-POLY Extreme v0.12.0
+
+- O monitor permite criar, alternar, duplicar, renomear, ordenar, arquivar e restaurar cenas de um projeto. Cada monitor acompanha a cena escolhida.
+- Use **Biblioteca** em uma cena aberta para publicar um objeto, conferir a prévia 3D de uma versão e inserir uma cópia em outra cena. Cada instância mantém sua versão até uma atualização explícita.
+- A troca de cena protege ensaios em andamento. O seletor de projetos oferece **Salvar e começar outro projeto** para quem quer trocar também de pasta.
+- As revisões existentes continuam legíveis. A biblioteca é local ao projeto. As cópias não incluem exportações ou referências específicas da cena. Objetos com articulações vinculadas ainda não podem ser publicados.
+
+## Versão anterior · v0.11.2
 
 - O monitor pausa as consultas quando fica oculto, reduz a frequência quando está ocioso e avisa quando a sessão precisa ser reaberta.
 - Ao retomar uma ação interrompida, o agente verifica a revisão salva e recupera a prévia existente pelo MCP antes de iniciar outra gravação ou renderização.

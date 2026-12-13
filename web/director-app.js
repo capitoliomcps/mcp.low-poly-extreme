@@ -7,6 +7,8 @@ import { attachEmptyMonitor } from './empty-monitor.js';
 import { attachPathEditor } from './path-editor.js';
 import { attachPathLibrary } from './path-library.js';
 import { attachProjectPicker } from './project-picker.js';
+import { attachProjectAssets } from './project-assets.js';
+import { attachSceneManager, copyRequestId } from './scene-manager.js';
 import { attachAppearanceControls } from './appearance-controls.js';
 import { attachCameraCards } from './camera-cards.js';
 import { attachChoreographyControls } from './choreography-controls.js';
@@ -62,6 +64,11 @@ let onscreen = true;
 let hostLost = false;
 let readingFiles = false;
 let manuallySwitched = false;
+let pendingNewScene = false;
+let knownSceneIdsBeforeNew = new Set();
+let pendingDuplicate = null;
+let duplicating = false;
+let sceneRequest = 0;
 let references = [];
 let scope = 0;
 let renderRequest = 0;
@@ -96,6 +103,71 @@ const projectPicker = attachProjectPicker({
     notifyDirectionContext();
   },
   onChange: updateControls,
+});
+function activeDraftReason() {
+  if (exporting) return 'Aguarde a exportação do vídeo terminar antes de trocar de cena.';
+  if (editorialBusy) return 'Aguarde o salvamento da montagem terminar antes de trocar de cena.';
+  if (pathEditor.active) return 'Aplique ou cancele o percurso em edição antes de trocar de cena.';
+  if (dropEditor.active) return 'Aplique ou cancele o ajuste de queda em aberto antes de trocar de cena.';
+  if (propEditor?.active) return 'Aplique ou cancele o movimento de peça em aberto antes de trocar de cena.';
+  if (objectSpeed?.active) return 'Aplique ou cancele o ajuste de ritmo em aberto antes de trocar de cena.';
+  if (worldProfile?.active) return 'Aplique ou cancele o perfil de mundo em aberto antes de trocar de cena.';
+  if (vehicleResponse?.active) return 'Aplique ou cancele a reação do carro em aberto antes de trocar de cena.';
+  if (cameraCards.drafts.size > 0) return 'Salve ou cancele o card de câmera em edição antes de trocar de cena.';
+  return '';
+}
+const projectAssets = attachProjectAssets({
+  context: () => ({ project, scene_id: sceneId, revision, scope, spec: sceneSpec,
+    available: connected && !hostLost && !stopped && !duplicating && !pendingNewScene && !editorialPreview }),
+  blocked: activeDraftReason,
+  call: async (name, args) => structured(await callTool(name, args, 30000)),
+  applyState,
+});
+const sceneManager = attachSceneManager({
+  panel,
+  call: async (name, args) => structured(await callTool(name, args, 30000)),
+  getContext: () => ({
+    connected,
+    project,
+    projectReady: projectPicker.ready,
+    sceneId,
+    sceneName: sceneSpec?.name,
+    revision,
+    followScene,
+    pendingNewScene,
+    duplicating,
+    draftReason: activeDraftReason,
+  }),
+  onSelectScene: switchToScene,
+  onNewScene: enterNewScene,
+  onDuplicate: duplicateScene,
+  onRenamedActive(updated) {
+    if (!updated || updated.scene_id !== sceneId) return;
+    panel['scene-label'].textContent = updated.title || sceneSpec?.name || updated.scene_id;
+    if (sceneSpec?.name) panel['scene-label'].title = sceneSpec.name;
+  },
+  onArchivedActive(catalogResult) {
+    const nextActive = catalogResult?.scenes?.[0]?.scene_id;
+    if (nextActive) {
+      void switchToScene(nextActive);
+      return;
+    }
+    manuallySwitched = true;
+    sceneRequest += 1;
+    pendingNewScene = false;
+    knownSceneIdsBeforeNew = new Set();
+    followScene = undefined;
+    resetSceneState({
+      keepEnvironmentRefs: true,
+      emptyCaption: 'Todas as cenas estão arquivadas',
+    });
+    sceneManager.setStatus('Todas as cenas estão arquivadas. Use Gerir cenas para restaurar ou clique em Nova cena.');
+    pollFingerprint = undefined;
+    updateControls();
+    notifyDirectionContext();
+    wakePoll();
+  },
+  onSyncControls: updateControls,
 });
 const appearanceControls = attachAppearanceControls({
   panel, context: () => ({ project, scene_id: sceneId, base_revision: revision }),
@@ -495,6 +567,8 @@ function updateControls() {
   depthControls.refresh(connected && panel.connection.dataset.connected === 'true');
   updateEditorialControls();
   updateTransportReadout();
+  sceneManager?.refresh();
+  projectAssets.refresh();
 }
 
 function resetExport() {
@@ -901,8 +975,12 @@ function showScene(state) {
     !spec.active_camera && !Object.keys(spec.ground_paths ?? {}).length);
   panel['empty-stage'].hidden = true;
   panel['stage-caption'].textContent = 'Palco vazio';
+  const catalogEntry = sceneManager.activeScenes.find(item => item.scene_id === state.scene_id);
   const readableName = spec.name.replace(/[-_]+/g, ' ');
-  panel['scene-label'].textContent = readableName.charAt(0).toLocaleUpperCase('pt-BR') + readableName.slice(1);
+  const fallbackLabel = readableName.charAt(0).toLocaleUpperCase('pt-BR') + readableName.slice(1);
+  panel['scene-label'].textContent = catalogEntry?.title && catalogEntry.title !== spec.name
+    ? catalogEntry.title
+    : fallbackLabel;
   panel['scene-label'].title = spec.name;
   panel['frame-rate'].textContent = fps + ' fps';
   panel.resolution.textContent = width + ' × ' + height;
@@ -925,17 +1003,14 @@ function showScene(state) {
   if (resume && (reversePlayback ? currentFrame > 1 : currentFrame < frames)) play();
 }
 
-function setProject(name, pinnedScene) {
-  if (project === name && followScene === pinnedScene) return;
+function resetSceneState({ keepEnvironmentRefs = true, emptyCaption } = {}) {
   if (pathEditor.active) pathEditor.cancel();
-  project = name;
-  projectPicker.reset();
+  rehearsal = { key: undefined, path: null, clear: false, view: 'plan', swapped: false };
   appearanceControls.reset();
   cameraCards.reset();
   choreographyControls.reset();
   depthControls.reset();
   pathLibrary.reset();
-  followScene = pinnedScene;
   scope += 1;
   renderRequest += 1;
   loadingRevision = undefined;
@@ -956,14 +1031,12 @@ function setProject(name, pinnedScene) {
   motionEditableIds = [];
   poseEditableIds = [];
   pathEditor.refresh();
-  panel['project-name'].textContent = 'Projeto ' + name;
-  panel.project.hidden = false;
-  panel['scene-label'].textContent = 'Prévia da cena';
+  panel['scene-label'].textContent = pendingNewScene ? 'Nova cena' : 'Prévia da cena';
   panel['scene-label'].removeAttribute('title');
   panel.stage.dataset.empty = 'true';
   panel.stage.dataset.hasScene = 'false';
   panel.stage.dataset.dropEdit = 'false';
-  panel['stage-caption'].textContent = 'Aguardando uma cena';
+  panel['stage-caption'].textContent = emptyCaption ?? (pendingNewScene ? 'Palco vazio · nova cena' : 'Aguardando uma cena');
   panel['camera-count'].textContent = 'Câmeras';
   panel['camera-list'].textContent = '—';
   panel['quality-review'].hidden = true;
@@ -972,17 +1045,157 @@ function setProject(name, pinnedScene) {
   }
   panel.revision.hidden = true;
   panel['empty-stage'].hidden = false;
-  references = [];
-  thumbnails.clear();
+  panel['editorial-badge'].hidden = true;
+  panel['soft-contact-state'].hidden = true;
+  panel['flight-state'].hidden = true;
+  message(panel['editorial-status']);
+  if (keepEnvironmentRefs) {
+    references = references.filter(ref => !ref.scene_id);
+  } else {
+    references = [];
+    thumbnails.clear();
+  }
   showReferences();
   frames = 1;
   fps = 24;
   draw(1);
-  message(panel['upload-status']);
   message(panel['scene-error']);
+}
+
+function setProject(name, pinnedScene) {
+  if (project === name && followScene === pinnedScene && !pendingNewScene) return;
+  pendingNewScene = false;
+  knownSceneIdsBeforeNew = new Set();
+  pendingDuplicate = null;
+  duplicating = false;
+  sceneRequest += 1;
+  project = name;
+  projectPicker.reset();
+  sceneManager.reset();
+  followScene = pinnedScene;
+  resetSceneState({ keepEnvironmentRefs: false });
+  panel['project-name'].textContent = 'Projeto ' + name;
+  panel.project.hidden = false;
+  message(panel['upload-status']);
   updateControls();
   pollFingerprint = undefined;
   wakePoll();
+}
+
+async function switchToScene(targetSceneId) {
+  const currentProject = project;
+  const req = ++sceneRequest;
+  manuallySwitched = true;
+  pendingNewScene = false;
+  knownSceneIdsBeforeNew = new Set();
+  pendingDuplicate = null;
+  duplicating = false;
+  followScene = targetSceneId;
+  sceneManager.clearNotice();
+  sceneManager.setStatus('');
+  resetSceneState({ keepEnvironmentRefs: true });
+  updateControls();
+  pollFingerprint = undefined;
+  const state = structured(await callTool('get_low_poly_director_state', {
+    project: currentProject, scene_id: targetSceneId, panel_format: true,
+  }, 30000));
+  if (stopped || project !== currentProject || req !== sceneRequest || followScene !== targetSceneId) return;
+  if (state?.scene_id && state.scene_id !== targetSceneId) {
+    throw new Error('Cena não encontrada neste projeto.');
+  }
+  await applyState(state);
+  if (stopped || project !== currentProject || req !== sceneRequest) return;
+  notifyDirectionContext();
+  wakePoll();
+}
+
+function enterNewScene() {
+  manuallySwitched = true;
+  sceneRequest += 1;
+  knownSceneIdsBeforeNew = new Set([
+    ...sceneManager.knownIds,
+    ...(sceneId ? [sceneId] : []),
+  ]);
+  pendingNewScene = true;
+  pendingDuplicate = null;
+  duplicating = false;
+  followScene = undefined;
+  sceneManager.clearNotice();
+  sceneManager.setStatus('Palco vazio pronto para criar uma nova cena pelo chat.');
+  resetSceneState({ keepEnvironmentRefs: true, emptyCaption: 'Palco vazio · nova cena' });
+  pollFingerprint = undefined;
+  updateControls();
+  notifyDirectionContext();
+  wakePoll();
+}
+
+function isRpcTimeout(error) {
+  return /timeout|timed out|exceeded|aborted|-32001/i.test(error?.message || String(error || ''));
+}
+
+async function duplicateScene({
+  scene_id: sourceSceneId,
+  base_revision: sourceRevision,
+  result: precomputed,
+  timedOut = false,
+  copyRequest = copyRequestId(),
+  etagBefore: passedEtag,
+} = {}) {
+  const currentProject = project;
+  const req = ++sceneRequest;
+  const etagBefore = passedEtag ?? sceneManager.etag;
+  duplicating = true;
+  pendingDuplicate = null;
+  sceneManager.setStatus('Duplicando cena (aguardando aprovação e prévia)…');
+  updateControls();
+  try {
+    if (timedOut) throw new Error('Request timed out');
+    const dup = precomputed ?? structured(await callTool('duplicate_low_poly_scene', {
+      project: currentProject, scene_id: sourceSceneId, base_revision: sourceRevision, copy_request: copyRequest,
+    }, 60000));
+    if (stopped || project !== currentProject || req !== sceneRequest) return;
+    if (dup?.catalog) sceneManager.update({ ...dup.catalog, project: currentProject });
+    const newSceneId = dup?.scene_id;
+    if (!newSceneId) throw new Error('A duplicação não retornou o identificador da nova cena.');
+    duplicating = false;
+    if (activeDraftReason()) {
+      sceneManager.setStatus('Cópia disponível no seletor. A edição atual foi preservada.');
+      return;
+    }
+    manuallySwitched = true;
+    pendingNewScene = false;
+    knownSceneIdsBeforeNew = new Set();
+    followScene = newSceneId;
+    sceneManager.clearNotice();
+    resetSceneState({ keepEnvironmentRefs: true });
+    updateControls();
+    pollFingerprint = undefined;
+    const state = structured(await callTool('get_low_poly_director_state', {
+      project: currentProject, scene_id: newSceneId, panel_format: true,
+    }, 30000));
+    if (stopped || project !== currentProject || req !== sceneRequest || followScene !== newSceneId) return;
+    await applyState(state);
+    if (stopped || project !== currentProject || req !== sceneRequest) return;
+    sceneManager.setStatus('Cena duplicada: ' + sceneManager.titleFor(newSceneId, state?.scene?.name) + '.');
+    notifyDirectionContext();
+    wakePoll();
+  } catch (error) {
+    if (stopped || project !== currentProject || req !== sceneRequest) return;
+    if (isRpcTimeout(error)) {
+      pendingDuplicate = { copyRequest, etagBefore, req };
+      duplicating = false;
+      sceneManager.setStatus('A duplicação pode estar em andamento no servidor (aguardando aprovação/prévia); monitorando o catálogo…');
+      updateControls();
+      wakePoll(0);
+      return;
+    }
+    throw error;
+  } finally {
+    if (req === sceneRequest) {
+      duplicating = false;
+      updateControls();
+    }
+  }
 }
 
 function structured(result) {
@@ -1028,12 +1241,107 @@ async function unpackScene(state) {
 }
 
 async function applyState(state, { acceptPropRevision = false } = {}) {
-  if (!state || state.project !== project) return;
+  if (!state) return;
+  if (state.catalog && state.catalog.project === project) {
+    sceneManager.update({ ...state.catalog, project });
+    if (!state.scene) return;
+  }
+  if (state.project && state.project !== project) return;
+  const isDirectorPayload = Object.hasOwn(state, 'revision')
+    || Object.hasOwn(state, 'project_location')
+    || Boolean(state.scene || state.scene_gzip);
+  if (!isDirectorPayload) {
+    if (Array.isArray(state.scenes) || state.scenes_etag !== undefined || state.etag !== undefined) {
+      sceneManager.update(state);
+      if (state.scene?.scene_id === sceneId && state.scene.title) {
+        panel['scene-label'].textContent = state.scene.title;
+      }
+    }
+    return;
+  }
   if (state.scene_gzip) {
     const initialScope = scope;
     state = { ...state, scene: await unpackScene(state) };
     if (initialScope !== scope || stopped) return;
   }
+  projectPicker.update(state.project_location);
+  sceneManager.update(state);
+
+  if (pendingDuplicate) {
+    const tracker = pendingDuplicate;
+    const etagUpdated = !tracker.etagBefore || (typeof state.scenes_etag === 'string' && state.scenes_etag !== tracker.etagBefore);
+    const createdId = etagUpdated ? state.scenes?.find(item => item.copy_request === tracker.copyRequest)?.scene_id : null;
+    if (createdId) {
+      pendingDuplicate = null;
+      if (activeDraftReason() || panel['assets-dialog'].open) {
+        sceneManager.setStatus('Cópia disponível no seletor. A edição atual foi preservada.');
+        return;
+      }
+      sceneManager.clearNotice();
+      void switchToScene(createdId).then(() => {
+        if (!stopped && sceneId === createdId) {
+          sceneManager.setStatus('Cena duplicada: ' + sceneManager.titleFor(createdId, sceneSpec?.name) + '.');
+        }
+      });
+      return;
+    }
+  }
+
+  let adoptedNewScene = false;
+  if (pendingNewScene) {
+    const newId = sceneManager.findNewSceneId(knownSceneIdsBeforeNew, state);
+    if (!newId) {
+      if (Array.isArray(state.references)) {
+        const envRefs = state.references.filter(ref => !ref.scene_id);
+        if (JSON.stringify(references) !== JSON.stringify(envRefs)) {
+          references = envRefs;
+          showReferences();
+        }
+      }
+      if (Array.isArray(state.pending_appearance)) {
+        const freshPending = state.pending_appearance.filter(item => !knownSceneIdsBeforeNew.has(item.scene_id));
+        if (freshPending.length) {
+          appearanceControls.update({ project: state.project, scene_id: freshPending[0].scene_id, pending_appearance: freshPending });
+        }
+      }
+      updateControls();
+      return;
+    }
+    pendingNewScene = false;
+    knownSceneIdsBeforeNew = new Set();
+    followScene = newId;
+    adoptedNewScene = true;
+    sceneManager.setStatus('');
+    if (state.scene_id !== newId || !state.scene) {
+      void switchToScene(newId);
+      return;
+    }
+  }
+
+  if (followScene && state.scene_id && followScene !== state.scene_id) {
+    return;
+  }
+  if (!followScene && state.scene_id) {
+    followScene = state.scene_id;
+  }
+  if (!state.scene_id && !state.scene && (state.archived_scene_count ?? 0) > 0 && !followScene) {
+    if (sceneId) resetSceneState({ keepEnvironmentRefs: true, emptyCaption: 'Todas as cenas estão arquivadas' });
+    else panel['stage-caption'].textContent = 'Todas as cenas estão arquivadas';
+    sceneManager.setStatus('Todas as cenas estão arquivadas. Use Gerir cenas para restaurar ou clique em Nova cena.');
+    if (Array.isArray(state.references)) {
+      const envRefs = state.references.filter(ref => !ref.scene_id);
+      if (JSON.stringify(references) !== JSON.stringify(envRefs)) {
+        references = envRefs;
+        showReferences();
+      }
+    }
+    updateControls();
+    return;
+  }
+  if (sceneId && state.scene_id && sceneId !== state.scene_id) {
+    resetSceneState({ keepEnvironmentRefs: true });
+  }
+
   const review = state.visual_review;
   panel['quality-review'].hidden = !review;
   if (review) {
@@ -1043,7 +1351,6 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
       ? 'Revisão da cena · ' + warning
       : 'Revisão da cena · enquadramento e estrutura conferidos. Compare com as referências visuais.';
   }
-  projectPicker.update(state.project_location);
   appearanceControls.update(state);
   cameraCards.update(state);
   choreographyControls.update(state);
@@ -1070,7 +1377,6 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
     objectSpeed.refresh();
   }
   if (!state.scene || !state.revision || state.revision === (failedRevision ?? revision) || state.revision === loadingRevision) return;
-  if (followScene && followScene !== state.scene_id) return;
   if (propEditor.active && !acceptPropRevision) return;
   const request = ++renderRequest;
   loadingRevision = state.revision;
@@ -1083,10 +1389,11 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
       state = { ...state, scene: { ...state.scene, physics_poses: poses } };
     }
     await preloadRiders(state.scene);
-    if (stopped || request !== renderRequest || propEditor.active && !acceptPropRevision) return;
+    if (stopped || request !== renderRequest || (followScene && state.scene_id !== followScene) || propEditor.active && !acceptPropRevision) return;
     showScene(state);
     failedRevision = undefined;
     message(panel['scene-error']);
+    if (adoptedNewScene) notifyDirectionContext();
   } catch (error) {
     if (stopped || request !== renderRequest) return;
     failedRevision = state.revision;
@@ -1267,12 +1574,49 @@ async function attachFiles(files) {
 
 function notifyDirectionContext(trajectory) {
   if (hostLost || stopped) return;
+  const projectRefs = [...contextReferences.values()].filter(
+    ref => ref.project === project && (!ref.scene_id || (!pendingNewScene && ref.scene_id === sceneId)),
+  );
+  if (pendingNewScene) {
+    app.updateModelContext({
+      content: [{
+        type: 'text',
+        text: `A pessoa pediu uma NOVA CENA em palco vazio no projeto "${project}". Use compose_low_poly_scene ou create_low_poly_scene para criar uma cena separada; não revise nem sobrescreva nenhuma cena anterior. Leia referências de ambiente do projeto com get_low_poly_reference.`,
+      }],
+      structuredContent: {
+        project,
+        project_folder: projectPicker.folder,
+        new_scene_requested: true,
+        scene_id: undefined,
+        revision: undefined,
+        pinned_scene_id: undefined,
+        scenes_version: sceneManager.version,
+        appearance: undefined,
+        trajectory: undefined,
+        camera_cards: [],
+        references: projectRefs,
+      },
+    }, { timeout: 4000 }).catch(loseHost);
+    return;
+  }
   app.updateModelContext({
-    content: [{ type:'text', text:'Direção do painel. Leia referências com get_low_poly_reference, aparências Clay/Color com get_low_poly_appearance, câmeras e percursos com get_low_poly_trajectory e cards de movimento de câmera com get_camera_cards.' }],
-    structuredContent: {project, project_folder:projectPicker.folder, appearance:appearanceControls.summary, scene_id:sceneId, revision, trajectory,
-      camera_cards:cameraCards.deck.cards.map(({ id, text, start, end, enabled }) => ({ id, text, start, end, enabled })),
-      references:[...contextReferences.values()].filter(ref => ref.project === project && (!ref.scene_id || ref.scene_id === sceneId))},
-  }, {timeout:4000}).catch(loseHost);
+    content: [{
+      type: 'text',
+      text: `Direção do painel${sceneId ? ` (cena ${sceneId})` : ''}. Leia referências com get_low_poly_reference, aparências Clay/Color com get_low_poly_appearance, câmeras e percursos com get_low_poly_trajectory e cards de movimento de câmera com get_camera_cards.`,
+    }],
+    structuredContent: {
+      project,
+      project_folder: projectPicker.folder,
+      new_scene_requested: false,
+      pinned_scene_id: followScene,
+      appearance: appearanceControls.summary,
+      scene_id: sceneId,
+      revision,
+      trajectory,
+      camera_cards: cameraCards.deck.cards.map(({ id, text, start, end, enabled }) => ({ id, text, start, end, enabled })),
+      references: projectRefs,
+    },
+  }, { timeout: 4000 }).catch(loseHost);
 }
 
 function togglePlay() {
@@ -1404,7 +1748,7 @@ app.ontoolresult = (result) => {
     return;
   }
   if (!manuallySwitched && state?.project) {
-    const pinned = Object.hasOwn(state, 'follow_scene_id') ? state.follow_scene_id ?? undefined : followScene;
+    const pinned = Object.hasOwn(state, 'follow_scene_id') ? (state.follow_scene_id ?? followScene) : followScene;
     setProject(state.project, pinned);
   }
   void applyState(state);
@@ -1431,6 +1775,8 @@ app.onteardown = () => {
   presence?.disconnect();
   pathEditor.dispose();
   projectPicker.dispose();
+  sceneManager.dispose();
+  projectAssets.close();
   appearanceControls.dispose();
   choreographyControls.dispose();
   depthControls.dispose();

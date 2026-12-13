@@ -131,7 +131,14 @@ class MeshPart(SceneData):
         return self
 
 
+class ProjectAssetVersion(SceneData):
+    asset_id: Slug
+    version: int = Field(ge=1, strict=True)
+
+
 class SceneObject(SceneData):
+    project_asset: ProjectAssetVersion | None = Field(None, exclude_if=lambda value: value is None)
+
     id: Slug
     kind: Kind
     location: Position = (0, 0, 0)

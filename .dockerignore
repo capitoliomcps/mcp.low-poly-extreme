@@ -3,6 +3,8 @@
 !package-lock.json
 !requirements.txt
 !server.py
+!project_library.py
+!scene_catalog.py
 !chat_media.py
 !chat_http.py
 !download_links.py

@@ -20,26 +20,28 @@ test('new projects ask for the folder before the name and open an empty monitor'
   const host = `
     const folder = '/projetos/filmes';
     const calls = window.mockCalls = [];
-    let location;
-    const saved = { project: 'em-andamento', display_folder: folder + '/em-andamento', configured: true, has_content: true };
+    const saved = { project: 'em-andamento', parent_folder: folder,
+      display_folder: folder + '/em-andamento', configured: true, has_content: true };
+    const projects = new Map([[saved.project, saved]]);
     const state = project => ({ project, revision: null, scene_id: null, references: [],
       ...(project === saved.project && { revision: '2f4a0c0d1e9b', scene_id: 'ensaio',
         scene: { name: 'ensaio', preset: 'studio', width: 640, height: 360, objects: [] } }),
-      project_location: location?.project === project ? location
-        : project === saved.project ? saved
-        : { project, parent_folder: folder, display_folder: folder + '/' + project, configured: false } });
+      project_location: projects.get(project)
+        ?? { project, parent_folder: folder, display_folder: folder + '/' + project, configured: false } });
     export class App {
       async connect() { this.ontoolresult({ structuredContent: { project_setup: true } }); }
       async callServerTool({ name, arguments: args }) {
         calls.push({ name, args });
         let result;
         if (name === 'list_low_poly_projects') {
-          result = { projects: [saved, ...(location ? [location] : [])] };
+          result = { projects: [...projects.values()] };
         } else if (name === 'list_low_poly_folders') {
           result = { folder, display_folder: folder, writable: true, roots: [], folders: [] };
         } else if (name === 'configure_low_poly_project') {
-          location = result = { project: args.project, configured: true, has_content: false,
+          if (projects.has(args.project)) return { isError: true, content: [{ type: 'text', text: 'Projeto já existe.' }] };
+          result = { project: args.project, configured: true, has_content: false,
             parent_folder: folder, display_folder: folder + '/' + args.project };
+          projects.set(args.project, result);
         } else if (name === 'get_low_poly_director_state') {
           result = state(args.project);
         }
@@ -96,10 +98,36 @@ test('new projects ask for the folder before the name and open an empty monitor'
   const restored = await frame.locator('body').evaluate(() => window.modelContext);
   assert.equal(restored.project_folder, '/projetos/filmes/em-andamento');
   assert.equal(restored.revision, '2f4a0c0d1e9b');
+  const saveAndNew = frame.getByRole('button', { name: 'Salvar e começar outro projeto' });
+  await saveAndNew.click();
+  await folderUse.waitFor({ state: 'visible' });
+  assert.equal(await frame.locator('#project-name').textContent(), 'Projeto em-andamento');
+  await folderUse.click();
+  assert.match(await frame.locator('#project-switch-note').textContent(), /em-andamento já estão salvas/);
+  await name.fill('em-andamento');
+  await name.press('Enter');
+  await frame.getByRole('alert').filter({ hasText: 'Projeto já existe.' }).waitFor({ state: 'visible' });
+  assert.equal(await frame.locator('#revision').getAttribute('title'), restored.revision);
+  await name.fill('segundo-filme');
+  await name.press('Enter');
+  await frame.locator('#project-form').waitFor({ state: 'hidden' });
+  assert.equal(await frame.locator('#project-name').textContent(), 'Projeto segundo-filme');
+  assert.equal(await frame.locator('#stage').getAttribute('data-empty'), 'true');
+  assert.equal(await frame.locator('#revision').isVisible(), false);
+  const newContext = await frame.locator('body').evaluate(() => window.modelContext);
+  assert.equal(newContext.project, 'segundo-filme');
+  assert.equal(newContext.scene_id, undefined);
+  assert.equal(newContext.revision, undefined);
+  await frame.locator('#project').click();
+  await frame.locator('#existing-project').selectOption('em-andamento');
+  await frame.locator('#resume-project').click();
+  await frame.locator('#project-start').waitFor({ state: 'hidden' });
+  assert.equal(await frame.locator('#revision').getAttribute('title'), restored.revision);
   const calls = await frame.locator('body').evaluate(() => window.mockCalls);
-  assert.deepEqual(calls.filter(call => call.name === 'configure_low_poly_project'), [
-    { name: 'configure_low_poly_project', args: { project: 'meu-filme', parent_folder: '/projetos/filmes', create_only: true } },
-  ]);
+  assert.deepEqual(calls.filter(call => call.name === 'configure_low_poly_project').map(call => call.args),
+    ['meu-filme', 'em-andamento', 'segundo-filme'].map(project => ({
+      project, parent_folder: '/projetos/filmes', create_only: true,
+    })));
   assert.equal(calls[0].name, 'list_low_poly_projects');
   assert.deepEqual(errors, []);
 });

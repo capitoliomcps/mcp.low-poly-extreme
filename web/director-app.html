@@ -17,10 +17,27 @@
   <main>
     <div class="scene-heading">
       <div class="scene-ident">
-        <button id="project" class="project" type="button" aria-label="Alterar projeto" aria-expanded="false" aria-controls="project-start project-form" hidden>
-          <span class="icon folder" aria-hidden="true"></span><span id="project-name">Projeto</span><span class="chevron" aria-hidden="true"></span>
-        </button>
+        <div class="project-toolbar">
+          <button id="project" class="project" type="button" aria-label="Alterar projeto" aria-expanded="false" aria-controls="project-start project-form" hidden>
+            <span class="icon folder" aria-hidden="true"></span><span id="project-name">Projeto</span><span class="chevron" aria-hidden="true"></span>
+          </button>
+          <button id="save-and-new-project" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="folder-picker" hidden>Salvar e começar outro projeto</button>
+        </div>
+        <div id="scene-toolbar" class="scene-toolbar" hidden>
+          <label class="visually-hidden" for="scene-select">Cena do projeto</label>
+          <select id="scene-select" aria-label="Cena do projeto" disabled></select>
+          <button id="new-scene" class="secondary-button" type="button" disabled>Nova cena</button>
+          <button id="duplicate-scene" class="secondary-button" type="button" disabled>Duplicar</button>
+          <button id="assets-open" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="assets-dialog" disabled>Biblioteca</button>
+          <button id="manage-scenes" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="scene-catalog-dialog" disabled>Gerir cenas</button>
+        </div>
         <h2 id="scene-label">Prévia da cena</h2>
+        <p id="scene-status" class="scene-status" role="status" hidden></p>
+        <div id="scene-notice" class="scene-notice" role="status" hidden>
+          <span id="scene-notice-text"></span>
+          <button id="scene-notice-open" class="secondary-button" type="button" hidden>Ir para cena</button>
+          <button id="scene-notice-dismiss" class="secondary-button" type="button" aria-label="Dispensar aviso">×</button>
+        </div>
       </div>
       <output id="revision" class="revision" hidden></output>
     </div>
@@ -34,6 +51,7 @@
       <p id="project-start-status" role="status" hidden></p>
     </section>
     <form id="project-form" class="project-form" hidden>
+      <p id="project-switch-note" hidden></p>
       <div class="project-fields">
         <span id="project-folder-label">Salvar em</span>
         <div class="project-folder-field" aria-labelledby="project-folder-label">
@@ -61,6 +79,61 @@
       <p id="folder-status" class="folder-status" role="status" hidden></p>
       <ul id="folder-list" class="folder-list" aria-label="Pastas"></ul>
       <footer class="folder-actions"><button id="folder-cancel" class="secondary-button" type="button">Cancelar</button><button id="folder-use" type="button" disabled>Usar esta pasta</button></footer>
+    </dialog>
+    <dialog id="assets-dialog" class="folder-picker" aria-labelledby="assets-title">
+      <div class="scene-catalog-dialog-head"><h2 id="assets-title">Biblioteca do projeto</h2>
+        <button type="button" id="assets-close" class="secondary-button">Fechar</button></div>
+      <p id="assets-status" role="status"></p>
+      <fieldset id="assets-fields">
+        <legend>Publicar um elemento da cena</legend>
+        <div class="asset-pair">
+          <label>Objeto<select id="assets-object"></select></label>
+          <label>Nome na biblioteca<input id="assets-name" maxlength="48" placeholder="carro-azul"></label>
+        </div>
+        <p class="asset-hint">Use até 48 caracteres. Comece por letra ou número e use minúsculas sem acentos, números, hífen ou sublinhado.</p>
+        <button class="secondary-button" id="assets-publish">Publicar</button>
+        <div id="assets-items" hidden>
+          <h3>Elementos compartilhados</h3>
+          <div class="asset-pair">
+            <label>Elemento<select id="assets-select"></select></label>
+            <label>Versão<select id="assets-version"></select></label>
+          </div>
+          <figure><canvas id="assets-preview" width="480" height="240" aria-label="Prévia 3D do elemento"></canvas>
+          <figcaption id="assets-detail"></figcaption></figure>
+          <label>ID da nova instância<input id="assets-id" maxlength="48" placeholder="carro-01"></label>
+          <div class="asset-coords">
+            <label>X (m)<input type="number" step="any" value="0" id="assets-x"></label>
+            <label>Y (m)<input type="number" step="any" value="0" id="assets-y"></label>
+            <label>Z (m)<input type="number" step="any" value="0" id="assets-z"></label>
+          </div>
+          <button class="secondary-button" id="assets-insert">Inserir na cena</button>
+          <div id="assets-linked" hidden>
+            <label>Instância desta cena<select id="assets-instance"></select></label>
+            <button class="secondary-button" id="assets-update">Adotar versão selecionada</button>
+          </div>
+        </div>
+      </fieldset>
+    </dialog>
+    <dialog id="scene-catalog-dialog" class="folder-picker scene-catalog-dialog" aria-labelledby="scene-catalog-title">
+      <div class="scene-catalog-dialog-head">
+        <div>
+          <h3 id="scene-catalog-title">Cenas do projeto</h3>
+          <p id="scene-catalog-summary" class="folder-intro"></p>
+        </div>
+        <button id="scene-catalog-close" class="secondary-button" type="button">Fechar</button>
+      </div>
+      <div class="scene-catalog-bar">
+        <label class="scene-catalog-filter" for="scene-catalog-include-archived">
+          <input id="scene-catalog-include-archived" type="checkbox">
+          <span>Mostrar arquivadas (<span id="scene-catalog-archived-count">0</span>)</span>
+        </label>
+        <button id="scene-catalog-refresh" class="secondary-button" type="button">Recarregar</button>
+      </div>
+      <p id="scene-catalog-status" class="folder-status" role="status" hidden></p>
+      <ul id="scene-catalog-list" class="scene-catalog-list" aria-label="Catálogo de cenas"></ul>
+      <footer class="folder-actions">
+        <button id="scene-catalog-more" class="secondary-button" type="button" hidden>Carregar mais</button>
+      </footer>
     </dialog>
 
     <div class="workspace">

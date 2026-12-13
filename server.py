@@ -130,6 +130,7 @@ mcp = MCPServer(
         "material de observação. Use get_low_poly_reference para ler um rascunho. Se a fala corrige "
         "uma cena, informe a cena e a revisão em uso. O plano aceita um brief inteiro ou guia por etapas. "
         "Preencha você os campos que a conversa permite inferir. Responda a discussões e propostas no chat. "
+        "Crie outra cena apenas quando solicitado. Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
         "Para criar uma cena a partir de uma descrição, use compose_low_poly_scene: o motor escolhe o ambiente, "
         "gera detalhes recorrentes, câmera e prévia, e devolve uma revisão visual. Para um assunto fora dos "
         "modelos internos, envie subjects com o mínimo de identidade e posição; use create_low_poly_scene "
@@ -838,6 +839,7 @@ def build_revision(
     direction: RecordedDirection | None = None,
     *, require_current: bool = False, appearance_request_id: str | None = None,
     capture_preview: bool = False, allow_choreography_change: bool = False, rebaseline_choreography: bool = False,
+    baked_from: Path | None = None,
 ) -> dict:
     if spec.flight:
         spec = validated_scene(spec.model_dump(mode="json"))
@@ -867,6 +869,9 @@ def build_revision(
                 data["animation"].pop("editorial_reverse", None)
             if earlier == updated:
                 editorial_base = parent_path
+    if baked_from is not None:
+        # A duplicated scene keeps the frozen physics and impact poses of its source revision.
+        editorial_base = baked_from
     if parent and (spec.choreography or previous_spec):
         require_current = True
     spec = prepare_choreography(spec, previous_spec, allow_change=allow_choreography_change, rebaseline=rebaseline_choreography)
@@ -1867,19 +1872,33 @@ def published_revisions(project: str, scene_id: str | None = None):
     yield from (path for path in legacy_revisions(project, scene_id) if path not in compact)
 
 
+def catalog_archived(project: str) -> set[str]:
+    import scene_catalog
+    return scene_catalog.archived_ids(sys.modules[__name__], project)
+
+
+def catalog_summary(project: str) -> dict:
+    import scene_catalog
+    return scene_catalog.summary(sys.modules[__name__], project)
+
+
 def latest_revision(project: str, scene_id: str | None = None) -> Path | None:
+    # Without a scene, an archived scene never becomes the project's current scene.
+    hidden = set() if scene_id else catalog_archived(project)
     if store := history(project):
         if scene_id and (head := store.head(project, scene_id)):
             return workspace_path(project, scene_id, "revisions", head)
         if not scene_id:
             heads = [store.get(project, scene, head) for scene in store.scenes(project)
-                     if (head := store.head(project, scene))]
+                     if scene not in hidden and (head := store.head(project, scene))]
             if heads:
                 latest = max(heads, key=lambda record: record.created_at)
                 return workspace_path(project, latest.scene_id, "revisions", latest.revision)
     newest = None
     newest_time = -1
     for path in legacy_revisions(project, scene_id):
+        if path.parents[1].name in hidden:
+            continue
         stamp = (path / "revision.json").stat().st_mtime_ns
         if stamp > newest_time or (
             stamp == newest_time and read_json(path / "revision.json")["created_at"] > read_json(newest / "revision.json")["created_at"]
@@ -1931,6 +1950,8 @@ def director_state(project: str, scene_id: str | None, after_revision: str | Non
         "vehicle_response_available": bool(path) and (spec.vehicle_impact_response or vehicle_response_blocker(spec) is None),
         "world_rules": world_rules(spec) if path else None,
     }
+    # The monitor's scene selector: ordered active scenes, refreshed with every poll.
+    state.update(catalog_summary(project))
     if path:
         review_path = path / "visual-review.json"
         state["visual_review"] = read_json(review_path) if revision_file_exists(review_path) else None
@@ -3786,6 +3807,13 @@ def perform_render_job(arguments: dict, progress) -> dict:
     data = chat_downloads(path, project, scene_id, revision)
     data["downloads"] = [item for item in data["downloads"] if item["artifact_id"] in wanted]
     return data
+
+
+import project_library
+import scene_catalog
+
+project_library.register(mcp, sys.modules[__name__])
+scene_catalog.register(mcp, sys.modules[__name__])
 
 
 def main():

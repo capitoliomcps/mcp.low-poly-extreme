@@ -11,6 +11,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
   const dialog = panel['folder-picker'];
   const field = panel['project-id'];
   const existing = panel['existing-project'];
+  const saveAndNew = panel['save-and-new-project'];
 
   function error(text = '') {
     panel['project-error'].textContent = text;
@@ -30,6 +31,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     field.disabled = saving || !selectedParent;
     panel['choose-project-folder'].disabled = saving;
     panel['back-to-projects'].disabled = saving;
+    saveAndNew.disabled = saving;
     panel['open-project'].disabled = saving || !selectedParent || !field.checkValidity();
     panel['open-project'].textContent = saving ? 'Preparando…' : 'Começar projeto';
   }
@@ -66,8 +68,14 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     projectRequest++;
     selectedParent = selectedDisplay = undefined;
     field.value = '';
+    panel.project.setAttribute('aria-expanded', 'true');
     panel['project-start'].hidden = true;
     panel['project-form'].hidden = false;
+    const note = panel['project-switch-note'];
+    note.hidden = !location?.has_content;
+    note.textContent = location?.has_content
+      ? 'As revisões aplicadas de ' + location.project + ' já estão salvas. Para guardar um rascunho aberto, aplique-o antes de trocar.'
+      : '';
     error();
     showDestination();
     if (!dialog.open) dialog.showModal();
@@ -148,6 +156,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     else closeSetup();
   });
   panel['new-project'].addEventListener('click', beginNew);
+  saveAndNew.addEventListener('click', beginNew);
   panel['back-to-projects'].addEventListener('click', () => void showProjects());
   field.addEventListener('input', () => {
     error();
@@ -156,7 +165,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
   panel['resume-project'].addEventListener('click', async () => {
     if (saving || !existing.value) return;
     const name = existing.value;
-    saving = panel['resume-project'].disabled = panel['new-project'].disabled = true;
+    saving = panel['resume-project'].disabled = panel['new-project'].disabled = saveAndNew.disabled = true;
     startStatus('');
     try {
       await onOpen(name);
@@ -167,7 +176,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     } catch (failure) {
       if (!disposed) startStatus(failure.message);
     } finally {
-      saving = panel['resume-project'].disabled = panel['new-project'].disabled = false;
+      saving = panel['resume-project'].disabled = panel['new-project'].disabled = saveAndNew.disabled = false;
     }
   });
   panel['choose-project-folder'].addEventListener('click', () => {
@@ -223,6 +232,8 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
       if (!value || value.project !== currentProject()) return;
       location = value;
       panel.project.title = value.display_folder;
+      saveAndNew.hidden = !this.ready;
+      saveAndNew.textContent = value.has_content ? 'Salvar e começar outro projeto' : 'Começar outro projeto';
       if (!shownSetup && !this.ready) {
         void showProjects(true);
       }
@@ -231,6 +242,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     reset() {
       location = undefined;
       shownSetup = false;
+      saveAndNew.hidden = true;
     },
     dispose() {
       disposed = true;
