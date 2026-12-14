@@ -90,19 +90,35 @@ export function createSoftContact(config, placed) {
       return posePair(response);
     };
     let palms = draw();
-    if (response?.tilt_per_m && phase === 'contact') {
+    if ((response?.tilt_per_m || response?.tilt_pair) && phase === 'contact') {
       // Keep the bilateral constraint when a backward lean exhausts arm reach.
-      const aligned = pair => pair.every(p => p.wrist_error_m < .00001 &&
+      const fits = p => p.wrist_error_m < .00001 &&
         Math.abs(p.surface_x-point.x-response.plane_offset_m)<.0001 &&
-        Math.hypot(p.palm_center[1]-point.y,p.palm_center[2]-point.z)<.0001);
+        Math.hypot(p.palm_center[1]-point.y,p.palm_center[2]-point.z)<.0001;
+      const aligned = pair => pair.every(fits);
       if (!aligned(palms)) {
-        let lo = 0, hi = response.tilt_per_m;
-        for (let i=0;i<10;i++) {
-          response.tilt_per_m = (lo+hi)/2;
-          if (aligned(draw())) lo = response.tilt_per_m;
-          else hi = response.tilt_per_m;
+        if (response.tilt_pair) {
+          // The pilot leans each torso on its own: limit only the one out of reach.
+          response.tilt_pair.forEach((full,i) => {
+            if (fits(palms[i])) return;
+            let lo = 0, hi = 1;
+            for (let n=0;n<10;n++) {
+              const k = (lo+hi)/2;
+              response.tilt_pair[i] = full*k;
+              if (fits(draw()[i])) lo = k;
+              else hi = k;
+            }
+            response.tilt_pair[i] = full*lo;
+          });
+        } else {
+          let lo = 0, hi = response.tilt_per_m;
+          for (let i=0;i<10;i++) {
+            response.tilt_per_m = (lo+hi)/2;
+            if (aligned(draw())) lo = response.tilt_per_m;
+            else hi = response.tilt_per_m;
+          }
+          response.tilt_per_m = lo;
         }
-        response.tilt_per_m = lo;
         response.reach_limited = true;
         palms = draw();
         if (!aligned(palms)) {
