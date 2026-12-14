@@ -1,8 +1,20 @@
 # LOW-POLY Extreme
 
-**v0.18.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.19.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Multicontato · 0.19.0
+
+Comece pelo exemplo `apoio-multiplo`. O bloco opcional `body_interaction.multicontact` seleciona o gesto (`palms` ou `brace`), a rigidez por ator (`stiffness`, 250 a 12.000 N/m), o amortecimento (`damping`, 0 a 1) e os coeficientes de atrito estático e dinâmico (0 a 2). Use `release` para programar a soltura em segundos da cena, após `at`. Sem esse bloco, o motor mantém o comportamento da 0.18.
+
+Confira as superfícies e o deslizamento com `check_low_poly_contacts`. Uma continuação preserva os dois atores juntos. A câmera pode mudar sem repetir a simulação. Para transportar a revisão, mantenha `pair-poses.json` ao lado de `scene.json`. O ZIP inclui os dois e a abertura confere o SHA-256 da trilha.
+
+O gesto `palms` começa com as palmas direitas em apoio. Em `brace`, a mão direita de cada ator encontra a esquerda do outro. Cada manequim tem oito regiões com compressão local. O curso chega a 4 mm nas palmas, 6 mm nos antebraços, 8 mm nos ombros e 5 mm nos pés. Os outros nove segmentos permanecem rígidos. A deformação do piso tem orçamento próprio de 3 mm.
+
+Use **Marcar contatos** para ver as forças no monitor. Os marcadores ficam fora das capturas e do MP4. O detalhe do indicador identifica os dois segmentos, o estado de atrito e a compressão de cada lado. Uma mesma região pode participar de vários contatos no mesmo quadro. O desenho limita a soma dos deslocamentos ao curso da região.
+
+A simulação identifica cada par de segmentos. A reprodução agrupa pontos próximos que compartilham uma região, registra a divisão e a fusão dessas áreas a 60 Hz e mantém o histórico de força nos pares originais. Os eventos físicos usam o relógio de 960 Hz. As guias Clay descrevem as mudanças visíveis na ordem da montagem.
 
 ## Apoio em dupla · 0.18.0
 

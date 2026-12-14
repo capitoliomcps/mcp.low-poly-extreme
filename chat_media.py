@@ -19,6 +19,7 @@ _REVISION = re.compile(r"[0-9a-f]{12}")
 _VARIANT = re.compile(r"[0-9a-f]{24}")
 _FIXED = {
     "scene-json": ("scene.json", "application/json"),
+    "pair-poses": ("pair-poses.json", "application/json"),
     "viewer-html": ("scene.html", "text/html"),
     "revision-json": ("revision.json", "application/json"),
     "preview-png": ("preview/preview.png", "image/png"),
@@ -149,7 +150,7 @@ def collect_artifacts(revision_path: Path, stored: StoredArtifacts | None = None
     for key, (relative, mime) in _FIXED.items():
         if local_vehicles and key == 'viewer-html':
             continue  # The local viewer embeds licensed GLBs; only baked outputs may be downloaded.
-        if found := entry(relative, mime, core=key in {"scene-json", "revision-json", "viewer-html"}):
+        if found := entry(relative, mime, core=key in {"pair-poses", "scene-json", "revision-json", "viewer-html"}):
             entries[key] = found
     for variant in variants("depth"):
         for key, (name, mime) in _DEPTH.items():

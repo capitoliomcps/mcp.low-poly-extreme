@@ -1,4 +1,10 @@
-# LOW-POLY Extreme v0.18.0
+# LOW-POLY Extreme v0.19.0
+
+- Experimente o multicontato no Estúdio com `apoio-multiplo`.
+- Confira os contatos simultâneos e o deslizamento no monitor e na auditoria.
+- Preserve as duas trajetórias em cortes, montagens e guias Clay. O ZIP da revisão inclui a trilha física verificada por SHA-256.
+
+## Versão anterior · v0.18.0
 
 - Experimente o apoio entre dois personagens no Estúdio com o exemplo `apoio-em-dupla`.
 - Confira a resposta de cada ator no monitor e os contatos na auditoria.

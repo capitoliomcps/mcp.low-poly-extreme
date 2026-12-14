@@ -620,3 +620,9 @@ main { padding-bottom: 32px; }
 #timeline-angles button { background:var(--desk); color:var(--paper); border:1px solid var(--rail); overflow-wrap:anywhere; }
 #timeline-angles button:disabled { border-color:var(--amber); opacity:1; color:var(--amber); }
 #timeline-angles canvas { width:100%; height:86px; display:block; object-fit:contain; }
+
+#contact-markers { position:absolute; inset:0; z-index:3; pointer-events:none; overflow:hidden; }
+#contact-markers span { position:absolute; transform:translate(-50%,-100%); background:#181a1de8; color:#adffdb; padding:2px 5px; border-bottom:2px solid currentColor; border-radius:4px; font:10px var(--mono); white-space:nowrap; }
+#contact-markers span[data-state="slip"] { color:#ffbf79; }
+#contact-toggle { font:11px var(--mono); padding:3px 7px; }
+#contact-toggle[aria-pressed="true"] { color:#adffdb; border-color:currentColor; }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { SEGMENTS, applySegmentPoses } from './body-segments.js';
 import { captureBodyState, restoreBodyState } from './body-state.js';
+import {pairSupport} from './pair-support.js';
+import {contactSurface} from './contact-surface.js';
 import { floorContact } from './floor-contact.js';
 import { contactTime } from './soft-contact.js';
 
@@ -20,6 +22,29 @@ function poseAt(frames, tick) {
 export function pairView(config, placed, fps) {
   if (!config?.track) return;
   const {samples, tracks, point} = config.track;
+  if (config.multicontact) {
+    const bodies = config.actors.map(id => {
+      const object=placed.get(id).object;
+      return {object, rest:captureBodyState(object), surface:contactSurface(object,id), frames:tracks[id].frames};
+    });
+    const support=pairSupport(bodies.map(b=>b.object),point,config.multicontact.gesture);
+    return frame=>{
+      const seconds=contactTime(config,frame,fps)-config.at;
+      const tick=THREE.MathUtils.clamp(seconds*60,0,samples.length-1);
+      const sample=samples[Math.floor(tick+1e-7)];
+      const contacts=seconds<0 ? [] : sample.contacts ?? [];
+      for (const b of bodies) {
+        b.surface.reset();
+        restoreBodyState(b.object,b.rest);
+      }
+      support();
+      const floor_m=bodies.map(b=>{
+        if(seconds>=0) applySegmentPoses(b.object,poseAt(b.frames,tick));
+        return b.surface.solve(contacts).penetration;
+      });
+      return {...sample,seconds,contacts,floor_m,actors:config.actors};
+    };
+  }
   const target = new THREE.Vector3(point[0], point[2], -point[1]);
   const bodies = config.actors.map(id => {
     const object = placed.get(id).object;

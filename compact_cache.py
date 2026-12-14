@@ -25,7 +25,7 @@ MARKER_FILE = ".compact-cache.json"
 META_FILE = ".meta.json"
 CACHE_KIND = "low-poly-derived-cache"
 SCHEMA_VERSION = 1
-ALLOWED_FILES = frozenset({"scene.html", "scene.json", "physics-poses.json"})
+ALLOWED_FILES = frozenset({"scene.html", "scene.json", "physics-poses.json", "pair-poses.json"})
 ALLOWED_TOP_LEVEL = frozenset({MARKER_FILE, "entries", ".locks", ".tmp"})
 FORBIDDEN_ROOT_NAMES = frozenset({
     "revisions", "references", ".history", "objects", "downloads", "video",

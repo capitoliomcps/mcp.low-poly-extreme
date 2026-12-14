@@ -15,6 +15,7 @@
 !revision_store.py
 !compact_cache.py
 !scene_spec.py
+!contact_patches.py
 !references.py
 !direction.py
 !direction_method.py

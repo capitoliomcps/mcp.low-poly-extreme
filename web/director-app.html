@@ -237,6 +237,7 @@
           <button id="depth-download" class="depth-download" type="button" hidden>Baixar profundidade</button>
         </div>
         <div id="stage" class="stage" data-empty="true" data-guides="true">
+          <div id="contact-markers" aria-hidden="true"></div>
           <div id="empty-stage" class="empty-stage"></div>
           <div id="monitor-guides" class="monitor-guides" aria-hidden="true">
             <canvas id="empty-art"></canvas>
@@ -440,6 +441,7 @@
               <span id="reverse-badge" class="transport-badge reverse-badge" hidden>Reverso · só prévia (não exporta)</span>
               <span id="editorial-badge" class="transport-badge reverse-badge" hidden>Montagem · entra no MP4</span>
               <output id="soft-contact-state" class="transport-badge world-state" aria-live="off" hidden></output>
+              <button type="button" id="contact-toggle" aria-pressed="false" hidden>Marcar contatos</button>
               <output id="flight-state" class="transport-badge world-state" aria-live="off" hidden></output>
             </div>
           </div>

@@ -1,0 +1,86 @@
+{
+  "name": "apoio-multiplo",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 480,
+  "height": 270,
+  "lighting": "clay",
+  "palette": {
+    "terrain": "#aaa7a0"
+  },
+  "animation": {
+    "fps": 16,
+    "frames": 65
+  },
+  "camera": {
+    "location": [
+      0.4,
+      -6,
+      1.45
+    ],
+    "target": [
+      0.4,
+      0,
+      0.95
+    ],
+    "lens": 45
+  },
+  "objects": [
+    {
+      "id": "body-kun",
+      "kind": "actor",
+      "location": [
+        -0.36,
+        0,
+        0
+      ],
+      "actor": {
+        "model": "male",
+        "color": "#e5a64f"
+      }
+    },
+    {
+      "id": "body-chan",
+      "kind": "actor",
+      "location": [
+        0.36,
+        0,
+        0
+      ],
+      "rotation_z": 180,
+      "actor": {
+        "model": "female",
+        "color": "#389ac9"
+      }
+    }
+  ],
+  "body_interaction": {
+    "actors": [
+      "body-kun",
+      "body-chan"
+    ],
+    "at": 1,
+    "activation": [
+      1,
+      0.5
+    ],
+    "allow_step": [
+      false,
+      true
+    ],
+    "push": 100,
+    "friction": 0.8,
+    "multicontact": {
+      "gesture": "brace",
+      "stiffness": [
+        2400,
+        2400
+      ],
+      "damping": 0.5,
+      "static_friction": 0.8,
+      "dynamic_friction": 0.55,
+      "release": 2.5
+    }
+  }
+}

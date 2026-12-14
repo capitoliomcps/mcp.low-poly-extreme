@@ -10,7 +10,8 @@ import {SEGMENTS} from '../web/body-segments.js';
 
 const dir = mkdtempSync(join(tmpdir(),'pair-check-'));
 const path = join(dir,'scene.json');
-const scene = JSON.parse(readFileSync('examples/apoio-em-dupla.json'));
+const multi = process.argv.includes('--multicontact');
+const scene = JSON.parse(readFileSync(multi ? 'examples/apoio-multiplo.json' : 'examples/apoio-em-dupla.json'));
 const pair = scene.body_interaction;
 const run = () => execFileSync(process.execPath,['scripts/simulate-pair.mjs',path],
   {timeout:120000,maxBuffer:12*1024*1024});
@@ -46,8 +47,17 @@ try {
       const begin = performance.now();
       const bytes = run();
       const elapsed = (performance.now()-begin)/1000;
-      const {tracks,samples,metrics} = JSON.parse(bytes);
-      const result = {fps,activation,step,push,elapsed,bytes:bytes.length,sha:hash(bytes),
+      const {tracks,samples,metrics,events=[]} = JSON.parse(bytes);
+      const contacts = samples.flatMap(s=>s.contacts ?? []);
+      const simultaneous = Math.max(...samples.map(s=>s.contacts?.filter(c=>c.force_n>0).length ?? 0));
+      if (multi) {
+        const invalid = contacts.some(c => c.force_n < 0 || c.tangent_n > pair.multicontact.static_friction*c.force_n + 1e-5
+          || ![c.force_n,c.tangent_n,...c.depth_m,...c.point,...c.normal].every(Number.isFinite));
+        if (invalid || (push && !contacts.length) || (push === 100 && activation === .5 && simultaneous < 2)
+            || samples.some(s => new Set(s.contacts?.map(c=>c.id)).size !== (s.contacts?.length ?? 0))
+            || events.some((e,i)=>i && e.tick < events[i-1].tick)) process.exitCode = 1;
+      }
+      const result = {simultaneous,events:events.length,fps,activation,step,push,elapsed,bytes:bytes.length,sha:hash(bytes),
         actors:pair.actors.map(id=>diagnostics(tracks[id])),
         phases:pair.actors.map((_,i)=>[...new Set(samples.map(s=>s.phases[i]))]),
         peak_n:Math.max(...samples.map(s=>s.force_n)),

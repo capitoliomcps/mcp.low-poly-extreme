@@ -2,7 +2,7 @@ name: low-poly-extreme
 services:
   low-poly:
     build: .
-    image: low-poly-extreme:0.18.0
+    image: low-poly-extreme:0.19.0
     init: true
     stdin_open: true
     tmpfs:
@@ -32,7 +32,7 @@ services:
   chat-http:
     profiles: [chat]
     build: .
-    image: low-poly-extreme:0.18.0
+    image: low-poly-extreme:0.19.0
     init: true
     restart: unless-stopped
     entrypoint: ["python3", "/app/chat_http.py"]

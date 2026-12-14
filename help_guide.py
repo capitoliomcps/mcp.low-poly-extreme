@@ -11,6 +11,9 @@ _TOPICS = {
         "title": "Dirigir um contato entre palmas",
         "summary": "Dois manequins originais em pé pressionam as mãos direitas no Estúdio.",
         "steps": [
+            "Para testar várias superfícies, publique apoio-multiplo. Em body_interaction.multicontact, "
+            "escolha gesture palms ou brace, ajuste stiffness por ator e defina release em segundos da cena. "
+            "O atrito dinâmico não pode superar o estático. Confira as regiões em check_low_poly_contacts.",
             "Para interação entre dois personagens, publique apoio-em-dupla. Ajuste body_interaction na origem. "
             "Confira os dois apoios com check_low_poly_contacts e continue o par junto em pose ou motion.",
             "Para queda, carregue tropeco e publique a cena. Ajuste fall.at, foot, activation e friction na origem. Confira o piso com check_low_poly_contacts.",

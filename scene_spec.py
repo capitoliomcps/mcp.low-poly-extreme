@@ -664,7 +664,43 @@ class PairPoses(SceneData):
         return self
 
 
+class MultiContact(SceneData):
+    stiffness: tuple[Annotated[float, Field(ge=250, le=12000)], Annotated[float, Field(ge=250, le=12000)]] = (2400, 2400)
+    damping: UnitInterval = .5
+    static_friction: float = Field(.8, ge=0, le=2)
+    dynamic_friction: float = Field(.55, ge=0, le=2)
+    gesture: Literal["palms", "brace"] = "palms"
+    release: float | None = Field(None, gt=0, le=12)
+
+    @model_validator(mode="after")
+    def check_friction(self):
+        if self.dynamic_friction > self.static_friction:
+            raise ValueError("O atrito dinâmico deve ser menor ou igual ao estático.")
+        return self
+
+
+class RegionContact(SceneData):
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+    id: str
+    a: str
+    b: str
+    point: tuple[float, float, float]
+    normal: tuple[float, float, float]
+    depth_m: tuple[Annotated[float, Field(ge=0, le=.05)], Annotated[float, Field(ge=0, le=.05)]]
+    force_n: float = Field(ge=0)
+    tangent_n: float = Field(ge=0)
+    state: str
+
+
+class ContactEvent(SceneData):
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+    tick: int = Field(ge=0, le=11520)
+    id: str
+    kind: str
+
+
 class PairSample(SceneData):
+    contacts: list[RegionContact] = Field(default_factory=list, exclude_if=lambda v: not v)
     floor_m: tuple[float, float] = (0, 0)
     palm_force_n: float = Field(0, ge=0)
     palm_m: tuple[Annotated[float, Field(ge=0, le=.004)], Annotated[float, Field(ge=0, le=.004)]] = (0, 0)
@@ -675,6 +711,7 @@ class PairSample(SceneData):
 
 
 class PairTrack(SceneData):
+    events: list[ContactEvent] = Field(default_factory=list, exclude_if=lambda v: not v)
     model_config = ConfigDict(serialize_by_alias=True)
     schema_version: Literal[1] = Field(1, alias="schema")
     at: float | None = Field(None, exclude_if=lambda v: v is None)
@@ -690,6 +727,7 @@ class PairTrack(SceneData):
 
 
 class BodyInteraction(SceneData):
+    multicontact: MultiContact | None = Field(None, exclude_if=lambda v: v is None)
     actors: tuple[Slug, Slug]
     at: float = Field(default=1, gt=0, lt=12)
     activation: tuple[UnitInterval, UnitInterval] = (1, .5)
@@ -825,6 +863,16 @@ class SceneSpec(SceneData):
                     or any(t.model and t.model != objects_by_id[key].actor.model
                            for key,t in pair.track.tracks.items() if key in pair.actors)):
                 raise ValueError("A trilha da dupla precisa corresponder aos modelos e ao início da interação.")
+            if pair.multicontact and pair.multicontact.release is not None and not pair.captured_seconds:
+                if not pair.at < pair.multicontact.release <= duration:
+                    raise ValueError("A soltura deve ocorrer após o início do contato e dentro da cena.")
+            if pair.track:
+                ticks = [event.tick for event in pair.track.events]
+                if ticks != sorted(ticks) or (ticks and ticks[-1]*60 > (len(pair.track.samples)-1)*pair.track.tick_hz):
+                    raise ValueError("Eventos de contato fora da ordem ou duração da trilha.")
+                for sample in pair.track.samples:
+                    if len({c.id for c in sample.contacts}) != len(sample.contacts):
+                        raise ValueError("Contato duplicado na mesma amostra.")
             if pair.push > .9 * pair.friction * 70 * 9.81:
                 raise ValueError("A pressão excede o atrito disponível. Reduza push ou aumente friction.")
             if pair.captured_seconds:
@@ -1034,8 +1082,19 @@ class SceneSpec(SceneData):
             raise ValueError("Alinhe os atores no eixo X e marque o contato acima do piso entre eles.")
 
 
+class MultiContactChanges(SceneData):
+    # Cross-field constraints are checked on the merged settings in SceneSpec.
+    stiffness: tuple[float, float] | None = None
+    damping: UnitInterval | None = None
+    static_friction: float | None = None
+    dynamic_friction: float | None = None
+    gesture: Literal["palms", "brace"] | None = None
+    release: float | None = None
+
+
 class PairChanges(SceneData):
     """Only author controls can be edited. Stored poses are managed by the server."""
+    multicontact: MultiContactChanges | None = None
     actors: tuple[Slug, Slug] | None = None
     at: float | None = Field(None, gt=0, lt=12)
     activation: tuple[UnitInterval, UnitInterval] | None = None

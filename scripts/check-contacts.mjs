@@ -228,7 +228,8 @@ async function main() {
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       // A directed pair is audited from physical contacts, not overlapping actor envelopes.
-      if (spec.body_interaction) continue;
+      if (spec.body_interaction?.actors.includes(items[i].id) &&
+          spec.body_interaction.actors.includes(items[j].id)) continue;
       if (items[i].moving || items[j].moving) pairs.push([items[i], items[j], [], [], { volume: 0, frame: 0 }]);
     }
   }
@@ -391,6 +392,21 @@ async function main() {
       const state = view.getPairState();
       if (!state) throw Error('A interação ainda não possui trilhas. Publique a cena no MCP.');
       interaction.samples++;
+      const settings = spec.body_interaction.multicontact;
+      if (settings) {
+        const stats = interaction.multicontact ??= {
+          max_active:0, sliding_frames:0, peak_depth_m:0, regions:[], friction_errors:0,
+        };
+        const active = (state.contacts ?? []).filter(c => c.force_n > 0);
+        stats.max_active = Math.max(stats.max_active, active.length);
+        stats.sliding_frames += Number(active.some(c => /slip|slid/.test(c.state)));
+        for (const c of active) {
+          const region = c.a + '/' + c.b;
+          if (!stats.regions.includes(region)) stats.regions.push(region);
+          stats.peak_depth_m = Math.max(stats.peak_depth_m, ...c.depth_m);
+          if (c.tangent_n > settings.static_friction * c.force_n + 1e-5) stats.friction_errors++;
+        }
+      }
       interaction.peak_force_n = Math.max(interaction.peak_force_n, state.force_n);
       interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, state.impulse_ns);
       interaction.max_penetration_m = Math.max(interaction.max_penetration_m, state.penetration_m);
@@ -518,6 +534,23 @@ async function main() {
     // A pressure peak can fall entirely between video frames. Include the
     // source samples only for the full take, never events outside a cut.
     const pair = spec.body_interaction;
+    if (interaction.multicontact) {
+      const stats = interaction.multicontact;
+      const hz = pair.track.tick_hz;
+      const times = pair.captured_seconds;
+      const start = times ? Math.min(...times) : 0;
+      const end = times ? Math.max(...times) : Infinity;
+      const visible = tick => pair.at + tick / hz >= start - 1e-8 && pair.at + tick / hz <= end + 1e-8;
+      stats.events = (pair.track.events ?? []).filter(e => visible(e.tick));
+      stats.max_patches = 0;
+      stats.peak_simultaneous = stats.max_active;
+      for (const [i, sample] of pair.track.samples.entries()) {
+        if (!visible(i * hz / pair.track.sample_hz)) continue;
+        const active = (sample.contacts ?? []).filter(c=>c.force_n>0);
+        stats.peak_simultaneous = Math.max(stats.peak_simultaneous, active.length);
+        stats.max_patches = Math.max(stats.max_patches, new Set(active.map(c=>c.patch_id ?? c.id)).size);
+      }
+    }
     if (!pair.captured_seconds) {
       const metrics = pair.track.metrics ?? {};
       interaction.max_joint_drift_m = metrics.max_joint_drift_m ?? 0;

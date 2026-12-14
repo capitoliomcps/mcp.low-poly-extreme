@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { attachTimeline } from './timeline.js';
 import { App } from '@modelcontextprotocol/ext-apps';
 import { createScene } from './scene.js';
@@ -741,6 +742,32 @@ async function saveEditorialReverse(interval) {
   }
 }
 
+// DOM only. Markers never enter the renderer, depth buffer or exported frames.
+const markers = panel['contact-markers'];
+const markerToggle = panel['contact-toggle'];
+function drawContacts(pair) {
+  markers.replaceChildren();
+  markerToggle.hidden = !pair?.contacts;
+  if (!canvas || markerToggle.hidden || markerToggle.getAttribute('aria-pressed') !== 'true') return;
+  const frame = canvas.getBoundingClientRect(), stage = panel.stage.getBoundingClientRect();
+  for (const c of pair.contacts) {
+    if (c.force_n <= 0) continue;
+    const p = new Vector3().fromArray(c.point).project(viewer.camera);
+    if (Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z)) > 1) continue;
+    const dot = document.createElement('span');
+    dot.dataset.state = c.state;
+    dot.style.left = (frame.left-stage.left+frame.width*(p.x+1)/2)+'px';
+    dot.style.top = (frame.top-stage.top+frame.height*(1-p.y)/2)+'px';
+    dot.textContent = c.force_n.toFixed(1)+' N';
+    markers.append(dot);
+  }
+}
+markerToggle.addEventListener('click',()=>{
+  markerToggle.setAttribute('aria-pressed',String(markerToggle.getAttribute('aria-pressed')!=='true'));
+  drawContacts(viewer?.getPairState?.());
+});
+new ResizeObserver(()=>drawContacts(viewer?.getPairState?.())).observe(panel.stage);
+
 function updateTransportReadout() {
   const screenOut = panel['screen-frame'];
   const sourceOut = panel['source-frame'];
@@ -751,12 +778,21 @@ function updateTransportReadout() {
   const contact = viewer?.getSoftContactState();
   const fall = viewer?.getFallState?.();
   const pair = viewer?.getPairState?.();
+  drawContacts(pair);
   contactOut.hidden = !contact && !fall && !pair;
   if (pair) {
     const labels = {support:'Apoio', step:'Passo', fall:'Queda'};
     contactOut.value = pair.phases.map(p=>labels[p]).join(' / ') + ' · ' + pair.force_n.toFixed(1) + ' N';
     contactOut.title = pair.actors.map((actor,i)=>actor+' · '+labels[pair.phases[i]]+
       ' · piso '+(pair.floor_m[i]*1000).toFixed(2)+' mm').join(' / ');
+    if (pair.contacts) {
+      const active=pair.contacts.filter(c=>c.force_n>0);
+      const states={stick:'aderência', slip:'deslizamento', cap:'limite de compressão'};
+      contactOut.value+=' · '+active.length+(active.length===1?' contato':' contatos');
+      if(active.some(c=>c.state==='slip')) contactOut.value+=' · deslizando';
+      for(const c of active) contactOut.title+='\n'+c.a+' ↔ '+c.b+' · '+(states[c.state]??c.state)+
+        ' · '+c.force_n.toFixed(1)+' N · '+c.depth_m.map(d=>(d*1000).toFixed(2)).join(' / ')+' mm';
+    }
   } else contactOut.removeAttribute('title');
   if (fall) contactOut.value = fall.phase==='gait' ? 'Marcha dirigida' : fall.phase==='step' ? 'Passo assistido' : 'Queda articulada · '+fall.seconds.toFixed(2)+' s';
   if (contact) {
@@ -1070,6 +1106,8 @@ function resetSceneState({ keepEnvironmentRefs = true, emptyCaption } = {}) {
   panel['empty-stage'].hidden = false;
   panel['editorial-badge'].hidden = true;
   panel['soft-contact-state'].hidden = true;
+  markerToggle.setAttribute('aria-pressed','false');
+  drawContacts(null);
   panel['flight-state'].hidden = true;
   message(panel['editorial-status']);
   if (keepEnvironmentRefs) {

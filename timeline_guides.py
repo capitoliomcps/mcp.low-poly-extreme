@@ -24,7 +24,7 @@ def timing(animation, first, last):
     return [x for _,x in frames],runs
 
 
-def pair_phases(pair, clock, fps):
+def pair_samples(pair, clock, fps):
     """Sample the visible order, including retimed cuts and reverse playback."""
     times = pair.captured_seconds
     for frame in clock:
@@ -35,7 +35,33 @@ def pair_phases(pair, clock, fps):
         else:
             seconds = (frame-1)/fps
         index = min(len(pair.track.samples)-1, max(0, int((seconds-pair.at)*60+1e-7)))
-        yield pair.track.samples[index].phases
+        yield pair.track.samples[index]
+
+
+def pair_phases(pair, clock, fps):
+    for sample in pair_samples(pair, clock, fps):
+        yield sample.phases
+
+
+def region_cues(pair, clock, fps):
+    """Compare visible contacts so a cut or reverse never replays invisible events."""
+    previous = None
+    for frame, sample in enumerate(pair_samples(pair, clock, fps)):
+        current = {c.id: (c.a, c.b, c.state) for c in sample.contacts if c.force_n > 0}
+        if previous is None and current:
+            held = ", ".join(dict.fromkeys(f"{a} / {b} ({state})" for a,b,state in current.values()))
+            yield frame, "Continue existing contact for " + held + "."
+        if previous is not None and current != previous:
+            changes = []
+            for key in sorted(previous.keys() | current.keys()):
+                before, after = previous.get(key), current.get(key)
+                if before == after:
+                    continue
+                a, b, state = after or before
+                action = "release" if not after else state
+                changes.append(f"{a} / {b} ({action})")
+            yield frame, "Match visible contact changes for " + ", ".join(dict.fromkeys(changes)) + "."
+        previous = current
 
 
 def write_guides(api, plan, out, model, look):
@@ -105,6 +131,10 @@ def write_guides(api, plan, out, model, look):
         if spec.body_interaction and spec.body_interaction.track:
             pair = spec.body_interaction
             previous = None
+            if pair.multicontact:
+                action += " Keep simultaneous contact patches, compression and sliding consistent across cuts."
+                for j, change in region_cues(pair, clock, fps):
+                    cue(j, change)
             for j, phases in enumerate(pair_phases(pair, clock, fps)):
                 if previous is not None and previous != phases:
                     changes = [f"{actor} ({phase})" for actor, old, phase in zip(pair.actors, previous, phases)

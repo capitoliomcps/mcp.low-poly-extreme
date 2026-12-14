@@ -37,7 +37,7 @@ from paths import Handles, Looks, ScreenFrame, Stroke, draw_ground_path, round_h
 from trajectories import LIMIT as TRAJECTORY_LIMIT, EntryId, EntryName, TrajectoryStore
 from references import ReferenceKind, list_references, read_reference, save_reference
 from scene_spec import Animation, EditorialReverse
-from scene_spec import OBJECT_SPEED_MAX_OBJECTS, OBJECT_SPEED_MAX_WINDOWS, PROFILE_VEHICLE_RESPONSE, SpeedWindow, driven_cars, editable_object_speed_ids, impact_bodies, impact_pair, object_speed_blockers, realistic_speed_rule, vehicle_pair, CARRY_DEFAULT_LIFT, WorldProfile, WorldRuleOverrides, world_configured, Angle, MotionOffset, OffsetXY, PoseEvent, Camera, DepthSettings, GroundPath, GroundPosition, RouteRedirect, AppearanceMode, InsertionAppearance, Kind, Lighting, ObjectChanges, PathAim, PathInterpolation, PathTarget, Position, Preset, Revision, SceneChanges, SceneSpec, Slug, object_path_key, editable_motion_ids, editable_pose_ids, editable_prop_ids, motion_edit_blockers, pose_edit_blockers, prop_edit_blockers, redirect_blockers, source_end
+from scene_spec import PairTrack, OBJECT_SPEED_MAX_OBJECTS, OBJECT_SPEED_MAX_WINDOWS, PROFILE_VEHICLE_RESPONSE, SpeedWindow, driven_cars, editable_object_speed_ids, impact_bodies, impact_pair, object_speed_blockers, realistic_speed_rule, vehicle_pair, CARRY_DEFAULT_LIFT, WorldProfile, WorldRuleOverrides, world_configured, Angle, MotionOffset, OffsetXY, PoseEvent, Camera, DepthSettings, GroundPath, GroundPosition, RouteRedirect, AppearanceMode, InsertionAppearance, Kind, Lighting, ObjectChanges, PathAim, PathInterpolation, PathTarget, Position, Preset, Revision, SceneChanges, SceneSpec, Slug, object_path_key, editable_motion_ids, editable_pose_ids, editable_prop_ids, motion_edit_blockers, pose_edit_blockers, prop_edit_blockers, redirect_blockers, source_end
 from updates import UpdateChecker, startup_notice
 from projects import artifact as project_artifact, configure_project, list_folders, list_projects, project_location, project_lock, project_root
 from appearance import AppearanceDrafts, appearance_summary, change_appearance, pending_summary, prepare_insertions
@@ -72,6 +72,7 @@ DIRECTOR_UI = {
     "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
 }
 EXAMPLES = {
+    "apoio-multiplo": "Apoio simultâneo com atrito e soltura entre dois atores.",
     "apoio-em-dupla": "Dois manequins compartilham o apoio e reagem à pressão no Estúdio.",
     "tropeco": "Corrida e perda de apoio no Estúdio.",
     "cidade-em-movimento": "Rua facetada com moto, piloto, tráfego, andaime e câmera contínua.",
@@ -396,7 +397,19 @@ def configure_low_poly_project(project: Slug, parent_folder: str, create_only: b
 
 
 def read_json(path: Path) -> dict:
-    return json.loads(revision_bytes(path))
+    data = json.loads(revision_bytes(path))
+    if path.name == "scene.json":
+        pair = data.get("body_interaction") or {}
+        if "track_ref" in pair:
+            ref = pair.pop("track_ref")
+            try:
+                raw = revision_bytes(path.with_name("pair-poses.json"))
+            except (OSError, KeyError) as exc:
+                raise Refusal("Trilha multicontato ausente.") from exc
+            if ref != hashlib.sha256(raw).hexdigest():
+                raise Refusal("A trilha multicontato foi alterada.")
+            pair["track"] = json.loads(raw)
+    return data
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -569,6 +582,8 @@ def revision_inputs(path: Path, *names: str):
         yield path
         return
     store, record = found
+    if "scene.json" in names and "pair-poses.json" in record.files:
+        names = (*names, "pair-poses.json")
     try:
         limit = int(os.environ.get("LOW_POLY_RENDER_CACHE_MIB", "0")) * 1024 * 1024
     except ValueError as exc:
@@ -828,10 +843,12 @@ def describe_revision(path: Path) -> dict:
     review_file = "choreography-check/choreography-review.json"
     if (path / review_file).is_file() or record and review_file in record.files:
         result["choreography_review"] = read_json(path / "choreography-check" / "choreography-review.json")
-    local_viewer = any(obj.get("kind") == "library_vehicle" for obj in read_json(path / "scene.json").get("objects", []))
+    local_viewer = any(obj.get("kind") == "library_vehicle" for obj in json.loads(revision_bytes(path / "scene.json")).get("objects", []))
     if record and not (path / "revision.json").is_file():
         base = f"low-poly://files/{record.project}/{record.scene_id}/{record.revision}"
         result["artifacts"] = {"scene_spec": {"uri": base + "/scene-json.json"}}
+        if "pair-poses.json" in record.files:
+            result["artifacts"]["pair_poses"] = {"uri": base + "/pair-poses.json"}
         if not local_viewer and "scene.html" in record.files:
             result["artifacts"]["viewer"] = {"uri": base + "/viewer-html.html"}
         if "preview/preview.png" in record.files:
@@ -843,6 +860,7 @@ def describe_revision(path: Path) -> dict:
     for key, file in (
         ("physics_poses", path / "physics-poses.json"),
         ("impact_poses", path / "impact-poses.json"),
+        ("pair_poses", path / "pair-poses.json"),
         ("preview", path / "preview" / "preview.png"),
         ("inspection", path / "preview" / "inspection.json"),
         ("video", path / "video" / "scene.mp4"),
@@ -902,6 +920,14 @@ def bake_pair(spec: SceneSpec, file: Path, source: dict | None = None) -> SceneS
         write_json(file, data)
         try:
             config["track"] = json.loads(run_node("simulate-pair.mjs", str(file), timeout=120))
+            if config.get("multicontact"):
+                from contact_patches import annotate_patches
+                if not isinstance(config["track"], dict) or "events" not in config["track"]:
+                    raise Refusal("Motor sem suporte a multicontato. Confira a instalação da versão 0.19.")
+
+                baked = PairTrack.model_validate(config["track"]).model_dump(mode="json")
+                annotate_patches(baked)
+                config["track"] = baked
         except (ValueError, RuntimeError) as error:
             raise Refusal(f"Falha ao calcular a interação corporal. {str(error)[:360]}") from error
     result = validated_scene(data)
@@ -1055,6 +1081,13 @@ def build_revision(
             if choreography_report["status"] != "ready":
                 review["status"] = "review"
                 review["warnings"].extend(choreography_report["warnings"])
+        if spec.body_interaction and spec.body_interaction.multicontact:
+            compact = spec.model_dump(mode="json")
+            pair = compact["body_interaction"]
+            raw = json.dumps(pair.pop("track"), separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
+            (stage / "pair-poses.json").write_bytes(raw)
+            pair["track_ref"] = hashlib.sha256(raw).hexdigest()
+            write_json(stage / "scene.json", compact)
         write_json(stage / "visual-review.json", review)
         metadata = {
             "project": project,
@@ -1841,6 +1874,9 @@ async def revise_low_poly_scene(
         previous_pair = data.get("body_interaction") or {}
         if previous_pair.get("captured_seconds"):
             raise Refusal("Altere a interação na origem. A continuação preserva os dois corpos gravados.")
+        patch = updates["body_interaction"].get("multicontact")
+        if patch is not None:
+            updates["body_interaction"]["multicontact"] = {**(previous_pair.get("multicontact") or {}), **patch}
         updates["body_interaction"] = {**previous_pair, **updates["body_interaction"]}
         updates["body_interaction"].pop("track", None)
     if changes and changes.animation is not None:
@@ -3168,6 +3204,13 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
             f"Força máxima de {pair['peak_force_n']:.2f} N. Penetração entre atores de "
             f"{1000*pair['max_penetration_m']:.2f} mm e no piso de {1000*max(pair['floor_m']):.2f} mm."
         ]
+        if regions := pair.get("multicontact"):
+            palms_ok = palms_ok and not regions["friction_errors"]
+            report["summary"].append(
+                f"Até {regions['max_active']} contatos simultâneos. Deslizamento em {regions['sliding_frames']} quadros. "
+                f"Compressão máxima de {1000*regions['peak_depth_m']:.2f} mm. "
+                f"Violações do limite de atrito: {regions['friction_errors']}."
+            )
         if "max_joint_drift_m" in pair:
             report["summary"].append(f"Desvio máximo das articulações de {1000*pair['max_joint_drift_m']:.2f} mm (limite de 2 mm).")
         if not palms_ok:
@@ -3978,7 +4021,10 @@ def render_job_scene(path: Path, request: dict) -> bytes:
     expected = revision_path(request["project"], request["scene_id"], request["revision"])
     if path != expected or (path / "scene.json").is_symlink():
         raise ValueError("A revisão não corresponde à cena da renderização.")
-    return revision_bytes(path / "scene.json")
+    raw = revision_bytes(path / "scene.json")
+    if b'"track_ref"' in raw:
+        return json.dumps(read_json(path / "scene.json"), ensure_ascii=False).encode()
+    return raw
 
 
 def perform_render_job(arguments: dict, progress) -> dict:

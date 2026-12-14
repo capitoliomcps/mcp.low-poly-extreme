@@ -6,11 +6,15 @@
 // friction alone, until it settles again or goes down. Baked offline at 960 Hz and sampled at 60 Hz from `at`; the
 // viewer only replays it. Engine axes (three.js world, Y up), metres, seconds, newtons. The output is a pure function
 // of the scene.
+// 0.19 adds body_interaction.multicontact (absent, the output is the 0.18 one, byte for byte): padded regions with
+// compression, friction and self-collision (scripts/pair-contacts.mjs), bilateral support ('brace'), letting go at
+// `release`, ligament stops at the joints, and the contacts and events of the track.
 import R from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { engine } from './node-scene.mjs';
-import { SEGMENTS, segmentTransition } from '../web/body-segments.js';
-import { pairSupport, supportPoint } from '../web/pair-support.js';
+import { SEGMENTS, captureSegments, segmentTransition } from '../web/body-segments.js';
+import { GESTURES, pairSupport, supportPoint } from '../web/pair-support.js';
+import { REGIONS, createContacts, insetHull, padShape } from './pair-contacts.mjs';
 
 export const PAIR_SCHEMA = 1;
 export const HZ = 960;
@@ -40,6 +44,18 @@ const SWAY = .4;
 const PAD = { stiffness: 2400, cap: .004 };
 // Solver passes, internal PGS iterations, contact natural frequency (Hz), allowed penetration and prediction (m).
 export const SOLVER = { iterations: 8, internal: 2, contact_hz: 150, allowed: 1e-4, prediction: .004 };
+// Multicontact (0.19). Ligament stop: a passive cone (degrees) about the authored standing pose, never tighter than the
+// pose at the transition plus LIMIT_MARGIN; past it a spring and damper of a fifth of each axis's stability budget.
+const LIMITS_DEG = { abdomen: 30, thorax: 30, neck: 50, head: 45, upper_arm: 130, forearm: 130, hand: 75, thigh: 100, shin: 130, foot: 45 };
+const LIMIT_MARGIN = 15 * Math.PI / 180, LIMIT_HYSTERESIS = 2 * Math.PI / 180, LIMIT_SHARE = .2;
+// Letting go: the arms return to the standing pose over this long.
+export const LET_GO_SECONDS = .5;
+const ARMS = new Set(['upper_arm', 'forearm', 'hand']);
+// Collision groups: a padded core meets bodies only and its full skin only the floor (an arm on the floor stays rigid,
+// as in 0.18); every other hull, the feet included, meets both.
+const groups = (member, filter) => (member << 16) | filter;
+const [CORE, SKIN, FLOOR] = [1, 2, 4];
+const GROUPS = { core: groups(CORE, CORE), skin: groups(SKIN, FLOOR), rigid: groups(CORE, CORE | FLOOR), floor: groups(FLOOR, CORE | SKIN) };
 const INDEX = new Map(SEGMENTS.map(({ name }, i) => [name, i]));
 const OWNER = new Map(SEGMENTS.flatMap(({ bones }, i) => bones.map((bone) => [bone, i])));
 const UP = new THREE.Vector3(0, 1, 0);
@@ -90,7 +106,24 @@ export function readInteraction(spec) {
   const gap = Math.abs(a[0] - b[0]) / Math.min(...entries.map((entry) => entry.scale?.[0] ?? 1));
   if (gap < .6 || gap > .86) fail('Afaste os atores entre 0,60 e 0,86 m para que as palmas se alcancem.');
   const point = input.point ?? supportPoint(entries);
-  return { actors, at, activation, allowStep, push, friction, point, end };
+  const multicontact = input.multicontact == null ? null : readMulticontact(input.multicontact, at, end);
+  return { actors, at, activation, allowStep, push, friction, point, end, multicontact };
+}
+
+// The 0.19 multicontact block (scene_spec.MultiContact) with its defaults. release: source seconds, or null.
+function readMulticontact(input, at, end) {
+  const { stiffness = [2400, 2400], damping = .5, static_friction: stick = .8, dynamic_friction: slide = .55, gesture = 'palms', release = null } = input;
+  if (!(Array.isArray(stiffness) && stiffness.length === 2 && stiffness.every((k) => Number.isFinite(k) && k >= 250 && k <= 12000))) {
+    fail('multicontact.stiffness precisa de dois valores entre 250 e 12000 N/m.');
+  }
+  if (!(Number.isFinite(damping) && damping >= 0 && damping <= 1)) fail('multicontact.damping precisa ficar entre 0 e 1.');
+  if (!(Number.isFinite(stick) && stick >= 0 && stick <= 2)) fail('multicontact.static_friction precisa ficar entre 0 e 2.');
+  if (!(Number.isFinite(slide) && slide >= 0 && slide <= stick)) fail('O atrito dinâmico deve ficar entre 0 e o estático.');
+  if (!GESTURES.includes(gesture)) fail(`Gesto de apoio desconhecido: ${gesture}. Use palms ou brace.`);
+  if (release !== null && !(Number.isFinite(release) && release > at && release <= end)) {
+    fail('A soltura deve ocorrer após o início do contato e dentro da cena.');
+  }
+  return { stiffness, damping, static_friction: stick, dynamic_friction: slide, gesture, release };
 }
 
 // Each segment's vertices in its own frame, as drawn now: the points of its convex hull.
@@ -136,7 +169,9 @@ function outside(polygon, [x, y]) {
   return inside ? -nearest : nearest;
 }
 
-function buildActor(world, id, state, points, activation, allowStep, friction, anchored) {
+// multicontact: the 0.19 block or null. Its padded segments collide by their inset core (scripts/pair-contacts.mjs)
+// and keep their full hull as the pad surface and, except the feet, as a skin that meets only the floor.
+function buildActor(world, id, state, points, activation, allowStep, friction, anchored, multicontact) {
   const level = PASSIVE + (1 - PASSIVE) * activation;
   const parts = [];
   state.segments.forEach((s, k) => {
@@ -146,12 +181,18 @@ function buildActor(world, id, state, points, activation, allowStep, friction, a
     const body = world.createRigidBody((anchored && foot ? R.RigidBodyDesc.kinematicPositionBased() : R.RigidBodyDesc.dynamic())
       .setTranslation(...s.position).setRotation(rotation)
       .setLinvel(...s.linear_velocity).setAngvel({ x: wx, y: wy, z: wz }).setCcdEnabled(true));
-    const hull = R.ColliderDesc.convexHull(points[k]) ?? fail(`O segmento ${s.name} não forma um casco convexo.`);
+    const hull = R.ColliderDesc.convexHull(multicontact ? insetHull(points[k], s) : points[k]) ?? fail(`O segmento ${s.name} não forma um casco convexo.`);
     const collider = world.createCollider(hull.setDensity(0).setFriction(friction)
       .setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS), body);
     const center = new THREE.Vector3(...s.box.center);
     body.setAdditionalMassProperties(s.mass_kg, xyz(center), xyz(new THREE.Vector3(...s.inertia_kgm2)), { x: 0, y: 0, z: 0, w: 1 }, true);
     const part = { name: s.name, kind: s.name.replace(/[LR]$/, ''), body, collider, mass: s.mass_kg, center, principal: s.inertia_kgm2 };
+    if (multicontact) {
+      const skin = REGIONS[part.kind] && !foot;
+      collider.setCollisionGroups(skin ? GROUPS.core : GROUPS.rigid);
+      if (skin) part.skin = world.createCollider(R.ColliderDesc.convexHull(points[k]).setDensity(0).setFriction(friction).setCollisionGroups(GROUPS.skin), body);
+      Object.assign(part, padShape(points[k]));
+    }
     if (foot) {
       // The sole: the hull points within 15 mm of the lowest one, as drawn at the transition.
       const q = q4(rotation), turned = [];
@@ -176,10 +217,11 @@ function buildActor(world, id, state, points, activation, allowStep, friction, a
       const axes = ['x', 'y', 'z'].map((axis, i) => {
         const own = principal[i] + s.mass_kg * (lever - center[axis] ** 2), inertia = own * other / (own + other);
         const k = Math.min(stiffness, .4 * inertia * HZ * HZ);
-        return [level * k, level * Math.min(3 * Math.sqrt(k * inertia), .4 * inertia * HZ)];
+        return [level * k, level * Math.min(3 * Math.sqrt(k * inertia), .4 * inertia * HZ), inertia];
       });
       part.k = new THREE.Vector3(...axes.map(([k]) => k));
       part.d = new THREE.Vector3(...axes.map(([, d]) => d));
+      part.inertia = new THREE.Vector3(...axes.map(([, , inertia]) => inertia));
       part.strength = level * strength;
       part.gain = 1;
     }
@@ -192,8 +234,10 @@ function buildActor(world, id, state, points, activation, allowStep, friction, a
     floorForce: new THREE.Vector3(0, mass * GRAVITY, 0), floorMoment: null, previous: null, spin: null };
   actor.height = centerOfMass(actor).center.y;
   actor.start = actor.pelvis.body.translation().y;
-  // Facing: from the pelvis toward the palm, on the floor.
-  actor.forward = flat(v3(actor.palm.body.translation()).sub(v3(actor.pelvis.body.translation()))).normalize();
+  // Facing: from the pelvis toward the palm (both palms in brace), on the floor.
+  const reach = multicontact?.gesture === 'brace'
+    ? v3(parts[INDEX.get('handL')].body.translation()).add(v3(actor.palm.body.translation())).multiplyScalar(.5) : v3(actor.palm.body.translation());
+  actor.forward = flat(reach.sub(v3(actor.pelvis.body.translation()))).normalize();
   actor.upright = v3(parts[INDEX.get('neck')].body.translation()).sub(v3(actor.pelvis.body.translation()));
   return actor;
 }
@@ -373,8 +417,9 @@ function fall(actor, t) {
   actor.reaction = 'fall';
 }
 
-// Phase of one actor before this tick. The partner's palm force and A's push are what acted on it last tick.
-function control(actor, t, dt, gravity, friction, pushing, palmForce, pushForce) {
+// Phase of one actor before this tick. The partner's palm force and A's push are what acted on it last tick. With
+// multicontact, palmForce is the partner's whole contact force and contactMoment its moment about the origin.
+function control(actor, t, dt, gravity, friction, pushing, palmForce, pushForce, contactMoment) {
   if (actor.phase === 'fall') return;
   if (fallen(actor)) return fall(actor, t);
   if (actor.phase === 'step') {
@@ -392,7 +437,7 @@ function control(actor, t, dt, gravity, friction, pushing, palmForce, pushForce)
   const weight = new THREE.Vector3(0, -actor.mass * gravity, 0);
   const force = rate(velocity, actor.previous).multiplyScalar(actor.mass).sub(weight).sub(palmForce).sub(pushForce);
   const moment = rate(spin, actor.spin).sub(center.clone().cross(weight))
-    .sub(v3(actor.palm.body.worldCom()).cross(palmForce)).sub(v3(actor.pelvis.body.worldCom()).cross(pushForce));
+    .sub(contactMoment ?? v3(actor.palm.body.worldCom()).cross(palmForce)).sub(v3(actor.pelvis.body.worldCom()).cross(pushForce));
   [actor.previous, actor.spin] = [velocity, spin];
   const blend = Math.min(1, dt / .02);
   actor.floorForce.lerp(force, blend);
@@ -417,6 +462,28 @@ function control(actor, t, dt, gravity, friction, pushing, palmForce, pushForce)
     const capture = flat(center).addScaledVector(flat(velocity), 1 / Math.sqrt(gravity / Math.max(.3, actor.height)));
     if (actor.allowStep && actor.steps < STEP.max) startStep(actor, center, capture, t);
     else release(actor, t);
+  }
+}
+
+// Ligament stop (multicontact): past its cone about the standing pose a joint meets a passive spring and damper along
+// the way back, outside the muscles (it holds a limp, falling body too). report(id, kind) on entering and leaving.
+function protect(actor, report) {
+  for (const part of actor.parts) {
+    const guard = part.guard;
+    if (!guard) continue;
+    const parent = part.parent.body, body = part.body, rotation = q4(body.rotation()), local = rotation.clone().invert();
+    const error = rotationVector(q4(parent.rotation()).multiply(guard.rest).multiply(local));
+    const over = error.length() - guard.limit;
+    if (over > 0 !== guard.on && (over > 0 || over < -LIMIT_HYSTERESIS)) {
+      guard.on = over > 0;
+      report(`${actor.id}/${part.name}`, guard.on ? 'protect' : 'unprotect');
+    }
+    if (over <= 0) continue;
+    const axis = error.normalize().applyQuaternion(local);
+    const rate = v3(parent.angvel()).sub(v3(body.angvel())).applyQuaternion(local).dot(axis);
+    const torque = axis.clone().multiply(part.inertia).multiplyScalar(LIMIT_SHARE * HZ * (over * HZ + rate)).applyQuaternion(rotation);
+    body.applyTorqueImpulse(xyz(torque.clone().divideScalar(HZ)), true);
+    parent.applyTorqueImpulse(xyz(torque.divideScalar(-HZ)), true);
   }
 }
 
@@ -455,6 +522,7 @@ function contactFilter(colliders) {
   }
   return {
     excluded,
+    key,
     queue: new R.EventQueue(true),
     hooks: {
       filterContactPair: (a, b) => (excluded.has(key(a, b)) ? null : R.SolverFlags.COMPUTE_IMPULSE),
@@ -500,7 +568,15 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   await runtime.preloadRiders(spec);
   const view = runtime.buildScene(spec);
   const objects = config.actors.map((id) => view.getSceneObject(id));
-  const support = pairSupport(objects, config.point);
+  const mc = config.multicontact;
+  const support = pairSupport(objects, config.point, mc?.gesture);
+  // The authored standing pose, before any support: where the arms go when the actors let go and the centre of each
+  // joint's ligament cone.
+  let rest = null;
+  if (mc) {
+    view.draw(1 + config.at * view.fps);
+    rest = objects.map((object) => captureSegments(object));
+  }
   const poseAt = (seconds) => { view.draw(1 + seconds * view.fps); support(); };
   const states = objects.map((object) => segmentTransition(object, poseAt, config.at));
   const points = objects.map((object, a) => hullPoints(object, states[a].segments));
@@ -510,16 +586,36 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   const standing = floor && gravity > 0;
   const holds = standing ? states.map((state) => staticHolds(state, gravity)) : [];
   const { world, ground } = newWorld(gravity, floor, config.friction);
-  const actors = config.actors.map((id, a) => buildActor(world, id, states[a], points[a], config.activation[a], config.allowStep[a], config.friction, standing));
+  const actors = config.actors.map((id, a) => buildActor(world, id, states[a], points[a], config.activation[a], config.allowStep[a], config.friction, standing, mc));
   actors.forEach((actor, a) => actor.parts.forEach((part, k) => { part.hold = holds[a]?.[k]; }));
   const owner = new Map(actors.flatMap((actor, a) => actor.parts.map((part) => [part.collider.handle, a])));
   const palms = actors.map((actor) => actor.palm.collider.handle);
-  const { queue, hooks, excluded } = contactFilter(actors.flatMap((actor) => actor.parts.map((part) => part.collider)));
+  const { queue, hooks, excluded, key } = contactFilter(actors.flatMap((actor) => actor.parts.map((part) => part.collider)));
   const [first, second] = actors;
   const axis = flat(v3(second.pelvis.body.translation()).sub(v3(first.pelvis.body.translation()))).normalize();
   const dt = 1 / HZ, ticks = Math.ceil((config.end - config.at) * 60) * PER_SAMPLE;
   const smooth = THREE.MathUtils.smoothstep;
   const pushAt = (t) => config.push * smooth(t, 0, PUSH_RAMP) * (1 - smooth(t, PUSH_SECONDS - PUSH_RAMP, PUSH_SECONDS));
+
+  // Multicontact: the pad layer, its events (with the joints', the gesture's and the phases'), both hands, and each
+  // joint's standing pose for the ligament stop and for letting go.
+  const contacts = mc && createContacts({ actors, settings: mc, dt, excluded, key: (p, q) => key(p.handle, q.handle), colliderOf: (part) => part.collider });
+  const events = contacts?.events;
+  const hands = new Set(actors.flatMap((actor) => ['handL', 'handR'].map((name) => actor.parts[INDEX.get(name)].collider.handle)));
+  const letGoAt = mc?.release == null ? Infinity : mc.release - config.at;
+  let letGo = 'holding', lastPads = new THREE.Vector3(), lastMoment = new THREE.Vector3(), palmDepth = [0, 0], protections = 0;
+  if (mc) {
+    if (ground) ground.setCollisionGroups(GROUPS.floor);
+    const restHolds = standing ? rest.map((state) => staticHolds(state, gravity)) : [];
+    actors.forEach((actor, a) => actor.parts.forEach((part, k) => {
+      if (!part.parent) return;
+      const segments = rest[a].segments;
+      const pose = new THREE.Quaternion(...segments[INDEX.get(part.parent.name)].quaternion).invert().multiply(new THREE.Quaternion(...segments[k].quaternion));
+      const start = rotationVector(pose.clone().invert().multiply(part.target)).length();
+      part.guard = { rest: pose, limit: Math.max(LIMITS_DEG[part.kind] * Math.PI / 180, start + LIMIT_MARGIN), on: false };
+      if (letGoAt < Infinity && ARMS.has(part.kind)) part.letGo = { from: part.target.clone(), to: pose, hold: [part.hold, restHolds[a]?.[k]] };
+    }));
+  }
 
   const tracks = Object.fromEntries(actors.map((actor, a) => [actor.id, { model: states[a].model, frames: [] }]));
   const samples = [], transmitted = new THREE.Vector3(), window = { force: 0, palm: 0 };
@@ -540,24 +636,59 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
       metrics.peak_palm_force_n = Math.max(metrics.peak_palm_force_n, palm);
       const depth = round(Math.min(PAD.cap, palm / PAD.stiffness));
       samples.push({ phases: actors.map((actor) => actor.phase), force_n: round(force), penetration_m: round(penetration),
-        impulse_ns: round(transmitted.dot(axis)), floor_m: floorDepth.map(round), palm_force_n: round(palm), palm_m: [depth, depth] });
+        impulse_ns: round(transmitted.dot(axis)), floor_m: floorDepth.map(round), palm_force_n: round(palm),
+        palm_m: contacts ? palmDepth.map(round) : [depth, depth], ...(contacts && { contacts: contacts.sample() }) });
       window.force = window.palm = 0;
       if (tick) actors.forEach((actor, a) => energies[a].push(energy(actor, gravity)));
     }
     if (tick === ticks) break;
     const t = tick * dt, push = pushAt(t);
+    const report = (id, kind) => events.push({ tick, seconds: round(t), id, kind });
+    if (letGo !== 'done' && t >= letGoAt) {
+      // Letting go: the arms blend back to the standing pose, targets and static holds; then the body holds what it has.
+      if (letGo === 'holding') report('pair', 'gesture_release');
+      const s = smooth(t, letGoAt, letGoAt + LET_GO_SECONDS);
+      for (const part of actors.flatMap((actor) => actor.parts)) {
+        if (!part.letGo) continue;
+        part.target = part.letGo.from.clone().slerp(part.letGo.to, s);
+        const [from, to] = part.letGo.hold;
+        if (from && to) part.hold = from.clone().lerp(to, s);
+      }
+      letGo = s < 1 ? 'blending' : 'done';
+      if (letGo === 'done' && standing) actors.filter((actor) => actor.phase === 'support' && actor.anchored).forEach((actor) => hold(actor, gravity));
+    }
     for (const actor of actors) applyMuscles(actor, dt);
+    if (mc) {
+      for (const actor of actors) {
+        protect(actor, (id, kind) => {
+          protections += kind === 'protect';
+          report(id, kind);
+        });
+      }
+    }
     if (standing) {
-      // The partner's contact force on each actor last tick (A→B for B, its reaction for A), and A's push.
-      const onB = last.clone().divideScalar(dt), none = new THREE.Vector3();
-      control(first, t, dt, gravity, config.friction, push > 0, onB.clone().negate(), axis.clone().multiplyScalar(lastPush));
-      control(second, t, dt, gravity, config.friction, false, onB, none);
+      const phases = actors.map((actor) => actor.phase);
+      if (mc) {
+        // Every contact of the partner, pads and Rapier, with its moment.
+        const onB = last.clone().add(lastPads).divideScalar(dt), aboutB = lastMoment.clone().divideScalar(dt), none = new THREE.Vector3();
+        control(first, t, dt, gravity, config.friction, push > 0, onB.clone().negate(), axis.clone().multiplyScalar(lastPush), aboutB.clone().negate());
+        control(second, t, dt, gravity, config.friction, false, onB, none, aboutB);
+        actors.forEach((actor, a) => {
+          if (actor.phase !== phases[a]) report(actor.id, actor.phase === 'support' ? 'land' : actor.phase);
+        });
+      } else {
+        // The partner's contact force on each actor last tick (A→B for B, its reaction for A), and A's push.
+        const onB = last.clone().divideScalar(dt), none = new THREE.Vector3();
+        control(first, t, dt, gravity, config.friction, push > 0, onB.clone().negate(), axis.clone().multiplyScalar(lastPush));
+        control(second, t, dt, gravity, config.friction, false, onB, none);
+      }
     }
     if (push) {
       first.pelvis.body.applyImpulse(xyz(axis.clone().multiplyScalar(push * dt)), true);
       metrics.push_work_j += push * dt * v3(first.pelvis.body.linvel()).dot(axis);
     }
     lastPush = push;
+    if (contacts) contacts.solve(t);
     world.step(queue, hooks);
 
     // Contacts between the actors: impulse A→B, forces and penetration. Floor: penetration of each actor. Rapier JS
@@ -565,10 +696,11 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     penetration = 0;
     floorDepth = [0, 0];
     last = new THREE.Vector3();
+    const moment = new THREE.Vector3();
     for (const part of first.parts) {
       world.contactPairsWith(part.collider, (other) => {
         if (owner.get(other.handle) !== 1) return;
-        const palm = part.collider.handle === palms[0] && other.handle === palms[1];
+        const palm = mc ? hands.has(part.collider.handle) && hands.has(other.handle) : part.collider.handle === palms[0] && other.handle === palms[1];
         world.contactPair(part.collider, other, (manifold, flipped) => {
           const normal = v3(manifold.normal());
           if (flipped) normal.negate();
@@ -579,15 +711,33 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
             window.force += total;
             if (palm) window.palm += total;
             penetration = Math.max(penetration, -manifold.contactDist(i));
+            if (mc) {
+              // The point on A's hull, in world: the moment of the impulse on B.
+              const at = v3(flipped ? manifold.localContactPoint2(i) : manifold.localContactPoint1(i))
+                .applyQuaternion(q4(part.body.rotation())).add(v3(part.body.translation()));
+              moment.add(at.cross(normal.clone().multiplyScalar(impulse)));
+            }
           }
         });
       });
     }
     transmitted.add(last);
+    if (contacts) {
+      contacts.afterStep(world);
+      const pads = contacts.exchange();
+      transmitted.add(pads.impulse);
+      window.force += pads.magnitude;
+      window.palm += pads.palm;
+      [lastPads, lastMoment, palmDepth] = [pads.impulse, moment.add(pads.moment), pads.palmDepth];
+    }
     if (ground) {
       actors.forEach((actor, a) => {
         for (const part of actor.parts) {
           world.contactPair(part.collider, ground, (manifold) => {
+            for (let i = 0; i < manifold.numContacts(); i++) floorDepth[a] = Math.max(floorDepth[a], -manifold.contactDist(i));
+          });
+          if (!part.skin) continue;
+          world.contactPair(part.skin, ground, (manifold) => {
             for (let i = 0; i < manifold.numContacts(); i++) floorDepth[a] = Math.max(floorDepth[a], -manifold.contactDist(i));
           });
         }
@@ -604,6 +754,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     }
   }
   queue.free();
+  contacts?.dispose();
   world.free();
   return {
     schema: PAIR_SCHEMA,
@@ -615,6 +766,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     push_profile: { seconds: PUSH_SECONDS, ramp_s: PUSH_RAMP, impulse_ns: round(config.push * (PUSH_SECONDS - PUSH_RAMP)) },
     tracks,
     samples,
+    ...(events && { events }),
     metrics: {
       ...Object.fromEntries(Object.entries(metrics).map(([name, value]) => [name, round(value)])),
       impulse_ns: round(transmitted.dot(axis)),
@@ -623,6 +775,12 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
       steps: actors.map((actor) => actor.steps),
       energy_j: energies.map((list) => ({ initial: round(list[0]), max: round(Math.max(...list)), final: round(list.at(-1)) })),
       excluded_pairs: excluded.size,
+      ...(contacts && {
+        contacts: contacts.report(),
+        protections,
+        regions: Object.fromEntries(Object.values(REGIONS).map(({ region, thickness, factor }) => [region, { thickness_m: thickness,
+          stiffness_n_m: mc.stiffness.map((k) => round(k * factor)) }])),
+      }),
     },
   };
 }

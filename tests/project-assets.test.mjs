@@ -308,9 +308,10 @@ test('monitor follows a baked fall and reopens the cut',async t=>{
   assert.deepEqual(errors,[]);
 });
 
-test('shared interaction stays synchronized in the monitor, MP4 cut and Clay guide', async t => {
+for (const name of ['apoio-em-dupla','apoio-multiplo'])
+test('shared interaction stays synchronized in the monitor, MP4 cut and Clay guide ' + name, async t => {
   const {call,client} = await connect(t);
-  const scene = await call('get_low_poly_example',{name:'apoio-em-dupla'});
+  const scene = await call('get_low_poly_example',{name});
   Object.assign(scene,{width:320,height:180});
   const origin = await call('create_low_poly_scene',{scene});
   const {f,errors,page} = await monitor(t,client);
@@ -322,6 +323,13 @@ test('shared interaction stays synchronized in the monitor, MP4 cut and Clay gui
   });
   assert.match(await badge.getAttribute('title'), /body-kun.*body-chan/);
   assert.ok(await badge.evaluate(el=>document.documentElement.scrollWidth<=innerWidth));
+  if (scene.body_interaction.multicontact) {
+    const toggle=f.locator('#contact-toggle');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+    await f.locator('#contact-markers span').first().waitFor({timeout:5000});
+    assert.ok(await badge.evaluate(el=>document.documentElement.scrollWidth<=innerWidth));
+  }
   if (process.env.PAIR_SCREENSHOT) {
     await badge.scrollIntoViewIfNeeded();
     await page.screenshot({path:process.env.PAIR_SCREENSHOT});
@@ -338,9 +346,15 @@ test('shared interaction stays synchronized in the monitor, MP4 cut and Clay gui
   assert.equal(pair.captured_seconds[0],21/16);
   const audit = await call('check_low_poly_contacts',{scene_id:next.scene_id,revision:next.revision,clearance:0});
   assert.equal(audit.body_interaction.samples,44);
+  if (scene.body_interaction.multicontact) {
+    assert.ok(audit.body_interaction.multicontact.max_active > 0);
+    assert.equal(audit.body_interaction.multicontact.friction_errors,0);
+  }
   await compareCut(call,origin,origin,next,10);
   const pack = await call('export_low_poly_timeline_guides',{expected_version:2});
-  assert.match(await readFile(join(pack.folder,'scene-motion.txt'),'utf8'),/Preserve both actors/);
+  const guide = await readFile(join(pack.folder,'scene-motion.txt'),'utf8');
+  assert.match(guide,/Preserve both actors/);
+  if (scene.body_interaction.multicontact) assert.match(guide,/simultaneous contact patches/);
   assert.ok(audit.ok, JSON.stringify(audit.summary));
   assert.deepEqual(errors,[]);
 });
