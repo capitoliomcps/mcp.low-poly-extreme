@@ -361,6 +361,30 @@ def list_low_poly_folders(folder: str | None = None) -> dict[str, object]:
         raise Refusal(str(error)) from error
 
 
+def enable_folder_picker():
+    if sys.platform != "darwin" or os.getenv("LOW_POLY_FINDER") == "0":
+        os.environ.pop("LOW_POLY_FINDER_STORE", None)
+        return False
+    port = os.getenv("LOW_POLY_HTTP_PORT", "")
+    label = os.getenv("LOW_POLY_FINDER_LABEL") or ("HTTP " + port if port else "local")
+    scope = json.dumps([str(workspace()), port, label, os.getenv("LOW_POLY_PROJECT_ROOTS")])
+    key = hashlib.sha256(scope.encode()).hexdigest()
+    default = Path.home() / "Library/Application Support/LOW-POLY Extreme" / key / "folders.json"
+    os.environ.setdefault("LOW_POLY_FINDER_STORE", str(default))
+    os.environ["LOW_POLY_FINDER_LABEL"] = label
+    return True
+
+
+if enable_folder_picker():
+    @mcp.tool(meta={"ui": {"visibility": ["app"]}},
+              annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+    def choose_low_poly_folder_on_mac() -> dict:
+        """Solicita ao operador do Mac que autorize uma pasta para este conector."""
+        from projects import request_finder
+        request_finder()
+        return {"requested": True}
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 def configure_low_poly_project(project: Slug, parent_folder: str, create_only: bool = False) -> dict[str, object]:
     """Escolhe onde criar a pasta do projeto antes da primeira cena. Não move projetos com arquivos."""

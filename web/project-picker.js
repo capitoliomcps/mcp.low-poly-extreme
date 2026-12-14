@@ -112,6 +112,32 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     return button;
   }
 
+  async function chooseOnMac(button, version) {
+    const request = ++folderRequest;
+    button.disabled = true;
+    panel['folder-use'].disabled = true;
+    folderStatus('Escolha a pasta no Finder do Mac conectado.');
+    try {
+      await call('choose_low_poly_folder_on_mac', {});
+      while (!disposed && dialog.open && request === folderRequest) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (disposed || !dialog.open || request !== folderRequest) return;
+        const {finder} = await call('list_low_poly_folders', {});
+        if (disposed || !dialog.open || request !== folderRequest) return;
+        if (finder.version !== version) return browse(finder.selected);
+        if (!finder.pending) {
+          folderStatus('Nenhuma pasta adicionada. Confira o Finder e as permissões do Mac.');
+          break;
+        }
+      }
+    } catch (failure) {
+      if (request === folderRequest) folderStatus(failure.message, true);
+    } finally {
+      button.disabled = false;
+      if (request === folderRequest) panel['folder-use'].disabled = !directory?.writable;
+    }
+  }
+
   async function browse(folder, fallback = false) {
     const request = ++folderRequest;
     directory = undefined;
@@ -127,6 +153,14 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
       panel['folder-current-name'].textContent = result.display_folder;
       panel['folder-parent'].disabled = !result.parent;
       panel['folder-roots'].replaceChildren(...result.roots.map(root => folderButton(root, true)));
+      if (result.finder) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary-button';
+        button.textContent = 'Adicionar pasta pelo Finder…';
+        button.onclick = () => chooseOnMac(button, result.finder.version);
+        panel['folder-roots'].prepend(button);
+      }
       panel['folder-list'].replaceChildren(...result.folders.map(entry => {
         const row = document.createElement('li');
         row.append(folderButton(entry));

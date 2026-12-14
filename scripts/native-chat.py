@@ -30,7 +30,7 @@ def main():
         # Remote directory browsing is limited to the configured project roots.
         project_root = config.get("LOW_POLY_PROJECTS_DIR")
         env["LOW_POLY_PROJECT_ROOTS"] = json.dumps([project_root] if project_root else [])
-        for key in ("LOW_POLY_PROJECT_ROOTS", "LOW_POLY_RENDER_TIMEOUT_SECONDS", "LOW_POLY_CHROMIUM_PATH",
+        for key in ("LOW_POLY_FINDER", "LOW_POLY_FINDER_LABEL", "LOW_POLY_PROJECT_ROOTS", "LOW_POLY_RENDER_TIMEOUT_SECONDS", "LOW_POLY_CHROMIUM_PATH",
                     "LOW_POLY_FFMPEG", "LOW_POLY_NODE", "LOW_POLY_UPDATE_CHECK"):
             if config.get(key):
                 env[key] = config[key]

@@ -1,4 +1,10 @@
-# LOW-POLY Extreme v0.17.1
+# LOW-POLY Extreme v0.17.2
+
+- No monitor com servidor nativo macOS, use **Adicionar pasta pelo Finder…** ao criar projetos. A escolha acontece no Mac servidor e fica salva para o conector.
+- Autorizar uma pasta permite que os usuários desse conector acessem suas subpastas pelo seletor. Cada instalação precisa autorizar seus próprios locais.
+- No Docker, selecione os diretórios montados. Consulte LOW_POLY_PROJECTS_DIR na ajuda.
+
+## Versão anterior · v0.17.1
 
 - O contato bilateral agora limita o recuo de cada tronco conforme o alcance do braço. Isso evita que as palmas se separem perto do limite de extensão.
 

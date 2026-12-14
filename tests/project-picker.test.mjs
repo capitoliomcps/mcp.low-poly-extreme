@@ -36,7 +36,11 @@ test('new projects ask for the folder before the name and open an empty monitor'
         if (name === 'list_low_poly_projects') {
           result = { projects: [...projects.values()] };
         } else if (name === 'list_low_poly_folders') {
-          result = { folder, display_folder: folder, writable: true, roots: [], folders: [] };
+          result = { folder, display_folder: folder, writable: true, roots: [], folders: [],
+            finder: {version: window.chosen ? 1 : 0, selected: folder} };
+        } else if (name === 'choose_low_poly_folder_on_mac') {
+          window.chosen = true;
+          result = {requested:true};
         } else if (name === 'configure_low_poly_project') {
           if (projects.has(args.project)) return { isError: true, content: [{ type: 'text', text: 'Projeto já existe.' }] };
           result = { project: args.project, configured: true, has_content: false,
@@ -77,6 +81,7 @@ test('new projects ask for the folder before the name and open an empty monitor'
   await frame.locator('#new-project').click();
   await folderUse.waitFor({ state: 'visible' });
   assert.equal(await name.isDisabled(), true);
+  await frame.getByRole('button', {name:'Adicionar pasta pelo Finder…'}).click();
   await folderUse.click();
   assert.equal(await name.evaluate(input => input === document.activeElement), true);
   assert.equal(await frame.locator('#open-project').isDisabled(), true);

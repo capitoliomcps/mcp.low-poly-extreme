@@ -137,7 +137,15 @@ Depois de revisar os arquivos, criar o commit e a tag, publique a branch e a tag
 ```sh
 docker compose --env-file ../.env --profile tools build github
 docker compose --env-file ../.env --profile tools run --rm -T github status
-docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.17.1
+docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.17.2
 ```
 
-Para criar a página da versão, use `github release --tag v0.17.1 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
+Para criar a página da versão, use `github release --tag v0.17.2 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
+
+## Autorizar uma pasta de projetos
+
+No monitor, use **Novo projeto → Adicionar pasta pelo Finder…**. Confirme a pasta no Mac que executa o servidor. Clique em **Usar esta pasta** e informe o nome. Para uma instalação já conectada, reinicie o servidor e abra o monitor novamente. Se o cliente mantém uma lista antiga de ferramentas, atualize o conector.
+
+O Finder requer uma sessão gráfica no macOS. Todos que usam o mesmo conector podem navegar pela pasta autorizada e suas subpastas. Escolha uma pasta de projetos. A lista local padrão é separada por usuário do Mac, workspace, porta, rótulo e configuração de raízes. Configure LOW_POLY_FINDER_LABEL para distinguir conectores. LOW_POLY_FINDER=0 desativa o recurso e ignora permissões adicionais. As pastas previamente configuradas continuam disponíveis.
+
+Em Docker, defina LOW_POLY_PROJECTS_DIR no .env com o caminho absoluto da pasta do host e recrie o contêiner para atualizar a montagem. Em servidores sem Finder, use o navegador de pastas do monitor nos locais disponíveis.

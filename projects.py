@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
+import threading
 from contextlib import contextmanager
 
 from pydantic import TypeAdapter
@@ -20,6 +22,54 @@ def _plain(path: Path) -> Path:
     if not path.is_absolute() or ".." in path.parts or path != path.resolve():
         raise ValueError("Escolha uma pasta absoluta sem vínculos simbólicos.")
     return path
+
+
+_finder_lock = threading.Lock()
+
+
+def finder_state():
+    store = os.getenv("LOW_POLY_FINDER_STORE")
+    if not store:
+        return {}
+    try:
+        return json.loads(Path(store).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def choose_on_mac():
+    store = Path(os.environ["LOW_POLY_FINDER_STORE"])
+    label = os.environ["LOW_POLY_FINDER_LABEL"]
+    script = """on run argv
+        activate
+        set chosen to choose folder with prompt ("LOW-POLY Extreme · " & item 1 of argv & " — Compartilhar esta pasta e subpastas com os usuários deste conector")
+        return POSIX path of chosen
+    end run"""
+    store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with project_lock(store.parent):
+        result = subprocess.run(["/usr/bin/osascript", "-e", script, label],
+                                capture_output=True, text=True, timeout=180)
+        if result.returncode or not result.stdout.strip():
+            return
+        path = Path(result.stdout.rstrip("\n")).resolve(strict=True)
+        if not path.is_dir() or path == Path("/") or path == Path("/Volumes"):
+            return
+        state = finder_state()
+        paths = list(dict.fromkeys([*state.get("paths", []), str(path)]))
+        with tempfile.NamedTemporaryFile("w", dir=store.parent, delete=False) as f:
+            json.dump(dict(paths=paths, selected=str(path), version=state.get("version", 0)+1), f)
+        os.replace(f.name, store)
+
+
+def request_finder():
+    if not _finder_lock.acquire(False):
+        return
+    def run():
+        try:
+            choose_on_mac()
+        finally:
+            _finder_lock.release()
+    threading.Thread(target=run, daemon=True).start()
 
 
 def folder_roots(workspace: Path) -> list[dict[str, str]]:
@@ -45,6 +95,10 @@ def folder_roots(workspace: Path) -> list[dict[str, str]]:
             candidates.append((Path("/Volumes"), "/Volumes"))
         if Path("/projects").is_dir():
             candidates.append((Path("/projects"), os.environ.get("LOW_POLY_PUBLIC_PROJECTS") or "/projects"))
+    for entry in finder_state().get("paths", []):
+        path = Path(entry)
+        if path.is_dir() and path.resolve() == path:
+            candidates.append((path, entry))
     result = {}
     for path, public in candidates:
         path = _plain(path)
@@ -76,7 +130,9 @@ def _mapped_path(workspace: Path, path: Path) -> Path:
 def _allowed(workspace: Path, path: Path) -> Path:
     path = _mapped_path(workspace, path)
     if not any(path.is_relative_to(Path(root["path"])) for root in folder_roots(workspace)):
-        raise ValueError("Esta pasta não está disponível para o LOW POLY DIRECTOR. Escolha um dos locais apresentados.")
+        hint = ("Use Adicionar pasta pelo Finder no Mac servidor." if os.getenv("LOW_POLY_FINDER_STORE")
+                else "Escolha uma pasta liberada ou configure LOW_POLY_PROJECTS_DIR no Docker.")
+        raise ValueError("Esta pasta não está disponível no LOW-POLY Extreme. " + hint)
     return path
 
 
@@ -165,7 +221,11 @@ def list_folders(workspace: Path, folder: str | None = None) -> dict:
         raise ValueError("Não foi possível abrir esta pasta. Confira a conexão do disco e as permissões.") from None
     parent = path.parent
     parent_allowed = parent != path and any(parent.is_relative_to(Path(root["path"])) for root in roots)
+    finder = finder_state()
     return {
+        **({"finder": {"version": finder.get("version", 0),
+                       "selected": finder.get("selected"), "pending": _finder_lock.locked()}}
+           if os.getenv("LOW_POLY_FINDER_STORE") else {}),
         "folder": str(path), "display_folder": display_path(workspace, path),
         "parent": str(parent) if parent_allowed else None, "roots": roots,
         "folders": sorted(directories, key=lambda child: child["name"].casefold()),

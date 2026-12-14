@@ -260,3 +260,24 @@ class ProjectProtocolTests(unittest.IsolatedAsyncioTestCase):
                 state = restored.structured_content or json.loads(next(block.text for block in restored.content if block.type == "text"))
                 self.assertEqual(state["project_location"]["folder"], str(destination / "curta"))
                 self.assertIsNone(state["scene_id"])
+
+
+def test_finder_grants_are_local_to_connector(tmp_path, monkeypatch):
+    import projects
+    from subprocess import CompletedProcess
+    workspace = tmp_path / "workspace"
+    chosen = tmp_path / "Direção de arte"
+    chosen.mkdir()
+    monkeypatch.setenv("LOW_POLY_PROJECT_ROOTS", "[]")
+    monkeypatch.setenv("LOW_POLY_FINDER_LABEL", "ChatGPT")
+    monkeypatch.setenv("LOW_POLY_FINDER_STORE", str(tmp_path / "chat.json"))
+    monkeypatch.setattr(projects.subprocess, "run", lambda *a, **k: CompletedProcess([], 0, str(chosen)+"\n"))
+    projects.choose_on_mac()
+    assert projects.list_folders(workspace, str(chosen))["finder"]["version"] == 1
+    projects.configure_project(workspace, "piloto", str(chosen))
+    assert projects.project_root(workspace, "piloto") == chosen / "piloto"
+    monkeypatch.setenv("LOW_POLY_FINDER_STORE", str(tmp_path / "business.json"))
+    assert str(chosen) not in str(projects.folder_roots(workspace))
+    monkeypatch.setattr(projects.subprocess, "run", lambda *a, **k: CompletedProcess([], 1, ""))
+    projects.choose_on_mac()
+    assert not projects.finder_state()
