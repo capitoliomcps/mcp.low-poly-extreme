@@ -62,6 +62,8 @@ def write_guides(api, plan, out, model, look):
         action += ". Follow the visible framing and action frame by frame."
         if subjects:
             action += " Scene elements: "+subjects+"."
+        if spec.fall:
+            action += " Match the visible body motion, momentum and floor contacts. Do not restart a fall at a cut."
         if contact := spec.soft_contact:
             action += (" Match both right palms frame by frame. Preserve local pressure, release and "
                        "elbow motion as shown. Never repeat a gesture across a cut.")

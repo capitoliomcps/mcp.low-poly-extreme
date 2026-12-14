@@ -112,3 +112,34 @@ def test_recovery_is_opt_in_bounded_and_audited():
     data['soft_contact']['end'] = 4.5
     with pytest.raises(ValidationError, match='1,2 s'):
         SceneSpec.model_validate(data)
+
+
+def test_bilateral_impulse_and_activation():
+    data = json.loads((Path(__file__).parents[1] / "examples/apoio-articulado.json").read_text())
+    contact = data["soft_contact"]
+    contact["activation"] = [1, 0]
+    with pytest.raises(ValidationError, match="supported"):
+        SceneSpec.model_validate(data)
+    contact["body_response"] = "supported"
+    report = server.draft_contact_report(SceneSpec.model_validate(data).model_dump(mode="json"), 0)
+    assert report["ok"], report["summary"]
+    stats = report["soft_contact"]["articulated"]
+    a, b = stats["impulse_x_ns"]
+    assert a == -b and b > 0
+    assert min(stats["peak_speed_rad_s"]) > 0
+    contact["activation"] = [1, 1.2]
+    with pytest.raises(ValidationError):
+        SceneSpec.model_validate(data)
+
+
+@pytest.mark.parametrize("change", [
+    {"activation": 1.1}, {"drive": {"legs": -1}}, {"actor": "ausente"},
+    {"at": 4}, {"captured_seconds": [1.2]},
+    {"track": {"walk": [0, False], "frames": [[0] * 119] * 2}},
+])
+def test_fall_refuses_invalid_controls_or_missing_motion(change):
+    data = json.loads((Path(__file__).parents[1] / "examples/tropeco.json").read_text())
+    SceneSpec.model_validate(data)
+    data["fall"].update(change)
+    with pytest.raises(ValidationError):
+        SceneSpec.model_validate(data)

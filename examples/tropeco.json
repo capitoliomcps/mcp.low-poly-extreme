@@ -1,0 +1,90 @@
+{
+  "name": "tropeco",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 480,
+  "height": 270,
+  "lighting": "clay",
+  "palette": {
+    "terrain": "#aaa7a0"
+  },
+  "animation": {
+    "frames": 65,
+    "fps": 16
+  },
+  "camera": {
+    "location": [
+      -0.8,
+      -6,
+      1.45
+    ],
+    "target": [
+      -0.8,
+      0,
+      0.95
+    ],
+    "lens": 35,
+    "keyframes": [
+      {
+        "frame": 17,
+        "location": [
+          0.3,
+          -6,
+          1.45
+        ],
+        "target": [
+          0.3,
+          0,
+          0.95
+        ]
+      },
+      {
+        "frame": 34,
+        "location": [
+          1,
+          -5,
+          1
+        ],
+        "target": [
+          1,
+          0,
+          0.52
+        ]
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "ator",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "gait": "run",
+        "color": "#e5a64f"
+      },
+      "location": [
+        -2,
+        0,
+        0
+      ],
+      "keyframes": [
+        {
+          "frame": 65,
+          "location": [
+            6,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "fall": {
+    "actor": "ator",
+    "at": 1,
+    "activation": 0.5,
+    "friction": 0.8,
+    "foot": "R"
+  }
+}

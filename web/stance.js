@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // Artistic segment weights. Each pair puts its mass at the midpoint of
 // two bone origins. X is the contact normal, Y is up, Z is lateral.
-const segments = [
+export const segments = [
   ['pelvis','chest',.42], ['neck','head',.08],
   ...['L','R'].flatMap(side => [
     ['thigh'+side,'knee'+side,.12], ['knee'+side,'foot'+side,.07],

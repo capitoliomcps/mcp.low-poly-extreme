@@ -272,6 +272,8 @@ def scene_story_prompt(scene,physical=None):
             if window.rate==0:lines.append(f"- {window.start:g}–{window.end:g} s: parada total (0×). Câmera, personagens e objetos ficam congelados: a imagem não muda durante todo o intervalo.")
             else:lines.append(f"- {window.start:g}–{window.end:g} s: {window.rate*100:g}% da velocidade em câmera, personagens e objetos"+(" (câmera lenta)." if window.rate<1 else " (acelerado)." if window.rate>1 else "."))
         lines.append("Fora desses intervalos, velocidade normal. Nenhum participante usa um relógio independente.")
+    if fall := scene.fall:
+        lines.append(f"Preserve a marcha e a queda articulada de {fall.actor} conforme a trilha física da cena.")
     if flight := scene.flight:
         lines.append("VOO NO ESTÚDIO")
         mode = "voo controlado" if flight.model == "flight-2" else "planeio" if flight.lift_per_meter else "queda sem sustentação"

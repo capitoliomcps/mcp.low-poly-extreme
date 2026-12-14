@@ -749,7 +749,9 @@ function updateTransportReadout() {
   const reverseBadge = panel['reverse-badge'];
   const contactOut = panel['soft-contact-state'];
   const contact = viewer?.getSoftContactState();
-  contactOut.hidden = !contact;
+  const fall = viewer?.getFallState?.();
+  contactOut.hidden = !contact && !fall;
+  if (fall) contactOut.value = fall.phase==='gait' ? 'Marcha dirigida' : fall.phase==='step' ? 'Passo assistido' : 'Queda articulada · '+fall.seconds.toFixed(2)+' s';
   if (contact) {
     const label = { idle: 'Mãos em repouso', approach: 'Aproximação', contact: 'Contato', separate: 'Separação' };
     contactOut.value = label[contact.phase];

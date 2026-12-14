@@ -1,3 +1,4 @@
+import { bilateral } from './bilateral.js';
 import { recoveryStep } from './recovery.js';
 import { armResponse, supportedResponse } from './arm-response.js';
 import { palmResponse } from './palm-contact.js';
@@ -23,7 +24,15 @@ export function createSoftContact(config, placed) {
   const middle = (touch + release) / 2;
   const ease = (seconds, from, to) => THREE.MathUtils.smoothstep(seconds, from, to);
   const pressure = t => strength * ease(t, touch, middle) * (1 - ease(t, middle, release));
-  const load = t => t >= release ? 0 : palmResponse(pressure(t),config.palm_stiffness).force_n;
+  const levers = config.activation && actors.map((pose,i)=>{
+    const p = placed.get(config.actors[i]).object;
+    p.updateMatrixWorld(true);
+    const hips = ['thighL','thighR'].map(name=>p.getObjectByName(name).getWorldPosition(new THREE.Vector3()).y);
+    return Math.max(0,z-(hips[0]+hips[1])/2);
+  });
+  const pair = levers && bilateral(config,pressure,levers);
+  const sampleLoad = t => pair ? pair(t) : palmResponse(pressure(t),config.palm_stiffness);
+  const load = t => t >= release ? 0 : sampleLoad(t).force_n;
   const dynamics = config.arm_response === 'spring' && armResponse(touch,release,load);
   const torso = config.body_response && supportedResponse(touch,release,load);
   // The Studio validator fixes both roots and the target for this take.
@@ -48,9 +57,12 @@ export function createSoftContact(config, placed) {
         reachable ??= actors.map((pose,i) => pose(point,i ? -1 : 1,1,0,free,i))
           .every(p => Math.abs(p.surface_x - point.x) <= .0001 &&
             Math.hypot(p.palm_center[1]-point.y,p.palm_center[2]-point.z) <= .0001);
-        response = reachable ? palmResponse(compression,config.palm_stiffness) : {...free,missed:true};
+        response = reachable ? sampleLoad(seconds) : {...free,missed:true};
         if (dynamics && reachable) response.arm = dynamics(seconds);
-        if (torso && reachable) response.tilt_per_m = torso(seconds) * approach;
+        if (pair && reachable) {
+          response.tilt_pair = response.transfer.angles.map((q,i)=>levers[i] ? q*approach/levers[i] : 0);
+          response.arm.impulse_x_ns = response.transfer.impulse_x_ns;
+        } else if (torso && reachable) response.tilt_per_m = torso(seconds) * approach;
       }
     }
     if (recovery && peakForce && seconds > release && seconds < end) {

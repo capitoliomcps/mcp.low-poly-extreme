@@ -11,6 +11,7 @@ _TOPICS = {
         "title": "Dirigir um contato entre palmas",
         "summary": "Dois manequins originais em pé pressionam as mãos direitas no Estúdio.",
         "steps": [
+            "Para queda, carregue tropeco e publique a cena. Ajuste fall.at, foot, activation e friction na origem. Confira o piso com check_low_poly_contacts.",
             "Carregue apoio-articulado com get_low_poly_example e crie a cena no projeto selecionado.",
             "Ajuste palm_stiffness na ordem dos atores e use arm_response spring. Escolha supported para inclinação ou balanced para estimar a carga nos pés.",
             "Para um passo assistido após pressão forte, use recovery e deixe ao menos 1,2 s entre a soltura e o fim.",

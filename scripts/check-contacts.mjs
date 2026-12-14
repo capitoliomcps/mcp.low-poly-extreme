@@ -372,12 +372,20 @@ async function main() {
     return Math.max(0, ...samples.map(({actual, expected}) =>
       Math.hypot(...actual.map((value, axis) => value - expected[axis]))));
   }
+  const floor = {samples:0, max_penetration_m:0, max_compression_m:0, supported_frames:0};
   const palms = { contact_frames: 0, max_palm_gap_m: 0, max_palm_lateral_offset_m: 0,
     max_axial_overlap_m: 0, peak_compression: 0 };
   for (let frame = 1; frame <= frames; frame++) {
     view.draw(frame);
     updatePose();
     const seconds = (view.getCameraPose().source_frame - 1) / fps;
+    const fall=view.getFallState();
+    if(fall && fall.phase!=='gait'){
+      floor.samples++;
+      floor.max_penetration_m=Math.max(floor.max_penetration_m,fall.penetration);
+      floor.max_compression_m=Math.max(floor.max_compression_m,fall.compression);
+      floor.supported_frames+=Number(fall.clearance<=.003);
+    }
     const palmState = view.getSoftContactState();
     if (palmState?.response?.step) {
       const step = palms.recovery ??= {frames:0, max_back_m:0, max_lift_m:0, max_error_m:0};
@@ -410,6 +418,13 @@ async function main() {
             stats.min_margin_m = Math.min(stats.min_margin_m,s.margin_m);
             stats.peak_share = s.foot_share.map((v,j)=>Math.max(v,stats.peak_share[j]));
           });
+        }
+        const transfer = palmState.response.transfer;
+        if (transfer) {
+          info.impulse_x_ns = transfer.impulse_x_ns;
+          const speeds = info.peak_speed_rad_s ?? [0,0];
+          info.peak_speed_rad_s = transfer.speeds.map((w,i)=>Math.max(speeds[i],Math.abs(w)));
+          if (palmState.palms.some(p=>p.wrist_error_m > .00001)) info.unresolved = true;
         }
         const arm = palmState.response.arm;
         if (arm) {
@@ -478,6 +493,7 @@ async function main() {
     }
     for (const run of intervals(near, fps)) report.near_misses.push({ a: a.id, b: b.id, ...run });
   }
+  if(spec.fall) report.floor_contact=floor;
   if (anchors) report.carry_anchors = anchors;
   if (spec.soft_contact) {
     const {captured_seconds, touch, release} = spec.soft_contact;

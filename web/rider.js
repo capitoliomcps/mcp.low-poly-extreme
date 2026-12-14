@@ -535,7 +535,7 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
   alignment.z = support.point.z;
   const surfacePatch = local ? palmSurface(points, alignment, hand) : null;
   return (target, direction, approach, compression, response, index) => {
-    const tilt = balance && balance(direction, response?.tilt_per_m ?? 0, target.y);
+    const tilt = balance && balance(direction, response?.tilt_pair?.[index] ?? response?.tilt_per_m ?? 0, target.y);
     const step = recover && recover(response.step,direction);
     if (stance && response.correction) {
       const spine = bones.get('spine01');

@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { floorContact } from './floor-contact.js';
+import { SEGMENTS, applySegmentPoses } from './body-segments.js';
+import { captureBodyState, restoreBodyState } from './body-state.js';
 import { carryHandle, carryPose } from './carry-motion.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -508,6 +511,28 @@ export function buildScene(spec) {
     rotateObject(object, entry);
   }
   const applySoftContact = createSoftContact(spec.soft_contact, placed);
+  const fall = spec.fall;
+  const falling = fall?.track && placed.get(fall.actor).object;
+  const restBody = falling && captureBodyState(falling);
+  const floorPatch=falling && floorContact(falling);
+  let fallState;
+  function drawFall(frame) {
+    const t = contactTime(fall,frame,fps)-fall.at;
+    fallState = {phase:'gait',seconds:t};
+    if(t<0)return;
+    const {walk,frames:poses}=fall.track;
+    const walker=falling.children.find(c=>c.userData.updateWalk);
+    walker.userData.updateWalk(walk[0],walkingPhase(fall.actor),walk[1],placed.get(fall.actor).entry.actor.gait??'walk',fall.at);
+    const tick=Math.min(poses.length-1,t*60), a=poses[Math.floor(tick)], b=poses[Math.ceil(tick)], u=tick%1;
+    const segments=SEGMENTS.map(({name},i)=>{
+      const k=i*7;
+      const position=new THREE.Vector3().fromArray(a,k).lerp(new THREE.Vector3().fromArray(b,k),u);
+      const quaternion=new THREE.Quaternion().fromArray(a,k+3).normalize().slerp(new THREE.Quaternion().fromArray(b,k+3).normalize(),u);
+      return {name,position:position.toArray(),quaternion:quaternion.toArray()};
+    });
+    applySegmentPoses(falling,segments);
+    fallState={phase:fall.track.outcome==='step'?'step':'dynamic',seconds:t,pelvis:segments[0].position,...floorPatch.solve()};
+  }
   let softContactState;
   let flightState;
   const objectSpeedWindows = spec.object_speed_windows ?? {};
@@ -697,6 +722,7 @@ export function buildScene(spec) {
   const walkStates = new Map();
   const capturedWalks = [...placed.values()].filter(({entry}) => entry.captured_walk?.length);
   function draw(frame) {
+    if(falling) {floorPatch.reset();restoreBodyState(falling,restBody);}
     wheelTravel.clear();
     const sourceFrame = sourceFrameAt(frame, fps, speedWindows);
     choreography.resetObjects();
@@ -776,6 +802,7 @@ export function buildScene(spec) {
     }
     if (applySoftContact) softContactState = applySoftContact(contactTime(spec.soft_contact, sourceFrame, fps));
     choreography.applyObjects(sourceFrame);
+    if(falling) drawFall(sourceFrame);
     for (const { entry, object } of placed.values()) {
       const action = entry.actor?.seated_action;
       if (action) {
@@ -890,6 +917,7 @@ export function buildScene(spec) {
   return { scene, camera, draw, setGroundPath, cameraKey, width, height, fps, frames,
     getSceneObject: id => placed.get(id)?.object,
     getRouteHandover: id => routeTrack(id)?.at,
+    getFallState: () => fallState,
     getWalkState: id => walkStates.get(id)?.slice(),
     getRouteTrack: routeTrack,
     getWheelTravel: id => wheelTravel.get(id) ?? 0,

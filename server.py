@@ -72,6 +72,7 @@ DIRECTOR_UI = {
     "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
 }
 EXAMPLES = {
+    "tropeco": "Corrida e perda de apoio no Estúdio.",
     "cidade-em-movimento": "Rua facetada com moto, piloto, tráfego, andaime e câmera contínua.",
     "observatorio-das-mares": "Arquitetura costeira desenhada com planos facetados e materiais próprios.",
     "contato-palmas": "Aproximação, pressão e soltura das palmas no Estúdio.",
@@ -393,7 +394,7 @@ def validated_scene(data: dict) -> SceneSpec:
     except ValidationError as error:
         animation = data.get("animation")
         has_edit = isinstance(animation, dict) and animation.get("editorial_reverse")
-        if not data.get("object_speed_windows") and not has_edit and not data.get("flight"):
+        if not data.get("object_speed_windows") and not has_edit and not data.get("flight") and not data.get("fall"):
             raise
         messages = [item["msg"].removeprefix("Value error, ") for item in error.errors()]
         raise Refusal(" ".join(dict.fromkeys(messages))) from error
@@ -860,7 +861,7 @@ def build_revision(
 ) -> dict:
     # An approved scene takes no new revision; checked again below, under the publication lock.
     scene_catalog.guard(sys.modules[__name__], project, scene_id)
-    if spec.flight:
+    if spec.flight or spec.fall:
         spec = validated_scene(spec.model_dump(mode="json"))
     if spec.animation.editorial_reverse and spec.choreography:
         raise Refusal("A cena tem coreografia protegida. Aplique o reverso em uma cena sem esse contrato.")
@@ -916,6 +917,11 @@ def build_revision(
     with tempfile.TemporaryDirectory(prefix=".building-", dir=path.parent) as staging:
         stage = Path(staging)
         write_json(stage / "scene.json", spec.model_dump(mode="json"))
+        if spec.fall and not spec.fall.captured_seconds:
+            data = spec.model_dump(mode="json")
+            data["fall"]["track"] = json.loads(run_node("simulate-fall.mjs", str(stage / "scene.json"), timeout=90))
+            spec = validated_scene(data)
+            write_json(stage / "scene.json", spec.model_dump(mode="json"))
         if spec.object_speed_windows:
             # The rule holds for every path that reaches a revision, over all the objects with a clock of their own.
             audit_object_speed(spec)
@@ -3035,6 +3041,12 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
             f"Erro máximo dos pés de {1000*step['max_error_m']:.2f} mm.")
     if palms and (response := palms.get("articulated")):
         palms_ok = palms_ok and not response["missed_frames"]
+        if response.get("unresolved"):
+            palms_ok = False
+            report["summary"].append("Recuo bilateral além do alcance. Aproxime os atores ou reduza a pressão.")
+        if "impulse_x_ns" in response:
+            a, b = response["impulse_x_ns"]
+            report["summary"].append(f"Impulso bilateral estimado em X de {a:.2f} e {b:.2f} N·s na ordem dos atores.")
         if response.get("incomplete_frames"):
             palms_ok = False
             report["summary"].append(f"Apoio incompleto das palmas em {response['incomplete_frames']} quadros.")
@@ -3066,6 +3078,9 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
         )
         if not palms_ok:
             report["summary"].append("Contato dirigido fora da tolerância. Confira a duração do toque e aproxime os atores ou ajuste o ponto de contato.")
+    if floor := report.get("floor_contact"):
+        palms_ok = palms_ok and floor["max_penetration_m"] <= .003
+        report["summary"].append(f"Queda com {floor['samples']} quadros físicos. Penetração máxima no piso de {1000*floor['max_penetration_m']:.2f} mm.")
     report["ok"] = (not (report["contacts"] or between_frames) and palms_ok
                     and (not anchors or max(anchors.values()) <= 0.02))
     report["method"] = ("Caixas aproximadas: a caixa orientada de cada objeto e a caixa alinhada aos eixos precisam se "
@@ -3648,6 +3663,8 @@ async def export_low_poly_scene(
             result["contacts"]["between_frames"] = contacts.get("between_frames", [])
             if "carry_anchors" in contacts:
                 result["contacts"]["carry_anchors"] = contacts["carry_anchors"]
+            if "floor_contact" in contacts:
+                result["contacts"]["floor_contact"] = contacts["floor_contact"]
             if "soft_contact" in contacts:
                 result["contacts"]["soft_contact"] = contacts["soft_contact"]
         except (RuntimeError, ValueError) as error:

@@ -1,8 +1,18 @@
 # LOW-POLY Extreme
 
-**v0.16.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.17.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Queda articulada · 0.17.0
+
+Carregue `tropeco` por nome e publique com `create_low_poly_scene`. O campo `fall` seleciona o ator, o instante em segundos-fonte (`at`), o pé temporariamente retido (`foot`, L ou R), a ativação global (0 a 1) e o atrito (0 a 2). Use um único manequim original no Estúdio em piso plano por até 12 s. O MCP gera a trilha na publicação. Prévia avulsa sem trilha mostra só a marcha. O monitor, o MP4 e a continuação de pose ou movimento leem a mesma trilha a 60 Hz calculada a 240 Hz. A retomada reproduz a tomada gravada. Para mudar a física, revise a origem.
+
+Use `fall.drive` com campos `arms`, `legs` e `trunk` de 0 a 1 para substituir a ativação global. Com `allow_step: true`, se a estimativa indicar um passo possível e houver 0,6 s disponíveis, a marcha desacelera até a postura em pé. É uma resposta dirigida, sem planejamento de obstáculos.
+
+O piloto usa 17 corpos com caixas, juntas esféricas com resistência angular e piso rígido. A retenção do tornozelo dura até 180 ms. A malha cede localmente até 3 mm no piso. A auditoria mede a penetração residual. Não há autocontato, garantia de apoio das mãos ou retorno automático à postura em pé.
+
+Em `apoio-articulado`, escolha `body_response: supported` e adicione `activation: [1, 0.5]` em `soft_contact` para experimentar a resposta bilateral de troncos com pés fixos. O contato entre dois atores usa um modelo reduzido separado da queda. Para estimar o passo em uma cena de marcha, execute `node scripts/check-balance.mjs cena.json ator 20` com o ID e o quadro-fonte. O diagnóstico usa apoio virtual na caminhada e não modifica a animação.
 
 ## Contato articulado · 0.16.0
 

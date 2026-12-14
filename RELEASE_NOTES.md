@@ -1,4 +1,10 @@
-# LOW-POLY Extreme v0.16.0
+# LOW-POLY Extreme v0.17.0
+
+- Experimente a queda articulada em `tropeco`, com 17 segmentos, pressão local no piso e continuidade de pose e movimento.
+- Compare a ativação dos dois troncos no piloto de contato bilateral entre palmas.
+- Confira na auditoria os impulsos estimados e a penetração residual no piso. A queda é experimental, com um único manequim e piso plano.
+
+## Versão anterior · v0.16.0
 
 - Abra o exemplo **apoio-articulado** no Estúdio. As palmas direitas se comprimem localmente, os braços cedem e o tronco reage.
 - Escolha uma resposta com pés fixos ou recuperação assistida. Pressão suficiente permite um passo de recuo do pé direito após a soltura.

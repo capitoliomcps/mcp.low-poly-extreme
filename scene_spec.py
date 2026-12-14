@@ -341,6 +341,9 @@ class SoftContact(SceneData):
     """Palmas opostas com compressão dirigida no relógio-fonte."""
 
     actors: tuple[Slug, Slug] = Field(description="IDs dos atores à esquerda e à direita, nessa ordem.")
+    activation: tuple[Annotated[float, Field(ge=0, le=1)], Annotated[float, Field(ge=0, le=1)]] | None = Field(
+        None, exclude_if=lambda value: value is None,
+        description="Piloto bilateral. Ativação dos dois troncos na ordem de actors. Requer supported.")
     body_response: Literal["supported", "balanced", "recovery"] | None = Field(
         None, exclude_if=lambda value: value is None,
         description="Reação amortecida do quadril, coluna e ombros com apoio. balanced estima a carga por pé. recovery permite um passo assistido após a soltura. Requer arm_response spring.")
@@ -364,6 +367,8 @@ class SoftContact(SceneData):
 
     @model_validator(mode="after")
     def directed_contact(self):
+        if self.activation is not None and self.body_response != "supported":
+            raise ValueError("Use body_response supported para o piloto bilateral.")
         if self.body_response == "recovery" and self.end-self.release < 1.2-1e-9:
             raise ValueError("Reserve ao menos 1,2 s entre a soltura e o fim para o passo de recuperação.")
         if self.body_response and not self.arm_response:
@@ -612,6 +617,39 @@ class PoseEvent(SceneData):
     rotation_z: Angle = 0
 
 
+class FallDrive(SceneData):
+    arms: float = Field(default=.5, ge=0, le=1)
+    legs: float = Field(default=.5, ge=0, le=1)
+    trunk: float = Field(default=.5, ge=0, le=1)
+
+
+class FallTrack(SceneData):
+    outcome: Literal["fall","step"] = "fall"
+    walk: tuple[float, bool]
+    frames: list[Annotated[list[Annotated[float, Field(ge=-2000, le=2000)]], Field(min_length=119, max_length=119)]] = Field(min_length=2, max_length=721)
+
+
+    @model_validator(mode="after")
+    def rotations(self):
+        for row in self.frames:
+            for i in range(3,119,7):
+                if abs(math.hypot(*row[i:i+4])-1) > .001:
+                    raise ValueError("Orientação inválida na trilha de queda.")
+        return self
+
+
+class BodyFall(SceneData):
+    actor: Slug
+    at: float = Field(ge=.05, le=12)
+    activation: float = Field(default=.5, ge=0, le=1)
+    friction: float = Field(default=.8, ge=0, le=2)
+    foot: Literal["L", "R"] = "R"
+    drive: FallDrive | None = None
+    allow_step: bool = False
+    track: FallTrack | None = None
+    captured_seconds: list[Annotated[float, Field(ge=0, le=12)]] | None = Field(None,min_length=1,max_length=240)
+
+
 class SceneSpec(SceneData):
     name: Slug
     seed: Annotated[int, Field(ge=0, le=4_294_967_295, strict=True)] = 1
@@ -642,6 +680,7 @@ class SceneSpec(SceneData):
     vehicle_resume: dict[Slug, VehicleResume] = Field(default_factory=dict, exclude_if=lambda value: not value)
     flight: Flight | None = Field(None, exclude_if=lambda value: value is None)
     soft_contact: SoftContact | None = Field(None, exclude_if=lambda value: value is None)
+    fall: BodyFall | None = Field(None, exclude_if=lambda value: value is None)
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value, max_length=64,
         description="Ajustes temporais de posição por objeto, em quadros-fonte, ordenados e sem sobreposição.")
@@ -711,6 +750,20 @@ class SceneSpec(SceneData):
                     reach = (math.hypot(*state[7:10]) + 10 * math.hypot(*state[10:])) * lead + 1000 * lead ** 2 + .05
                     if math.dist((state[0], -state[2], state[1]), car.location) > reach:
                         raise ValueError("O estado salvo da retomada não confere com a posição do carro. Capture o corte de novo.")
+        if fall := self.fall:
+            body = objects_by_id.get(fall.actor)
+            if (self.preset != "studio" or len(self.objects)!=1 or self.soft_contact or self.flight
+                    or self.physics_carry or self.physics_drop or self.choreography or self.object_speed_windows
+                    or not body or body.kind!="actor" or not body.actor or body.actor.model not in {"male","female"}
+                    or body.actor.pose!="standing" or body.actor.motion or body.actor.seated_action):
+                raise ValueError("Use um manequim original em pé, sozinho no Estúdio para a queda.")
+            duration = (self.animation.frames-1)/self.animation.fps
+            if fall.captured_seconds:
+                if (not fall.track or len(fall.captured_seconds) not in (1,self.animation.frames)
+                        or max(fall.captured_seconds)>fall.at+(len(fall.track.frames)-1)/60+1e-6):
+                    raise ValueError("A continuação precisa da trilha original da queda.")
+            elif not fall.at < duration <= 12:
+                raise ValueError("Escolha um instante antes do fim da queda em uma cena de até 12 s.")
         if contact := self.soft_contact:
             self.validate_soft_contact(contact, objects_by_id)
         if flight := self.flight:
@@ -923,6 +976,7 @@ class SceneChanges(SceneData):
     physics_carry: PhysicsCarry | None = None
     flight: Flight | None = None
     soft_contact: SoftContact | None = None
+    fall: BodyFall | None = None
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] | None = Field(
         default=None, max_length=64)
     pose_events: dict[Slug, Annotated[list[PoseEvent], Field(min_length=1, max_length=16)]] | None = Field(

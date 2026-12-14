@@ -287,3 +287,23 @@ test('monitor shows load and foot recovery, then a motion cut keeps the gesture 
   assert.match(text,/right-foot recovery/);
   assert.deepEqual(errors,[]);
 });
+
+test('monitor follows a baked fall and reopens the cut',async t=>{
+  const {call,client}=await connect(t);
+  const scene=await call('get_low_poly_example',{name:'tropeco'});
+  const src=await call('create_low_poly_scene',{scene});
+  const {f,errors}=await monitor(t,client);
+  const badge=f.locator('#soft-contact-state');
+  await badge.filter({hasText:'Marcha dirigida'}).waitFor();
+  await f.locator('#scrubber').evaluate(el=>{
+    el.value='23';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await badge.filter({hasText:'Queda articulada'}).waitFor();
+  const res=await call('continue_low_poly_scene',{scene_id:src.scene_id,base_revision:src.revision,frame:23,mode:'motion'});
+  assert.notEqual(res.scene_id,src.scene_id);
+  const audit=await call('check_low_poly_contacts',{scene_id:res.scene_id,revision:res.revision,clearance:0});
+  assert.ok(audit.ok,JSON.stringify(audit.summary));
+  assert.ok(audit.floor_contact.supported_frames>0);
+  assert.deepEqual(errors,[]);
+});

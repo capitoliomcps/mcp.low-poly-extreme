@@ -77,6 +77,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   const tracks = new Map(scene.objects.map(o => [o.id, []]));
   const walks = new Map();
   const camera = [];
+  if (scene.fall) scene.fall.captured_seconds = [];
   if (scene.soft_contact) scene.soft_contact.captured_seconds = [];
   const authored = f => timeline === 'video' ? editorialFrameAt(f, editorial_reverse) : f;
   let sourceFrame;
@@ -84,6 +85,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
     const {focus, blur} = view.draw(authored(frame+i));
     const {source_frame, ...shot} = view.getCameraPose();
     sourceFrame ??= source_frame;
+    scene.fall?.captured_seconds.push(contactTime(spec.fall,source_frame,fps));
     scene.soft_contact?.captured_seconds.push(contactTime(spec.soft_contact,source_frame,fps));
     camera.push({...shot, frame:i+1, focus_distance:focus > 210 ? 0 : focus, depth_of_field:blur});
     for (const [id, track] of tracks) {
