@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -23,6 +24,7 @@ test('served MCP panel publishes, previews, inserts and upgrades across scenes',
     return r.structuredContent ?? JSON.parse(r.content[0].text);
   };
   const create = (name,color) => call('create_low_poly_scene',{scene:{name,insertion_appearance:'color',
+    cameras:[{id:'side',name:'Lateral',location:[4,0,2],target:[0,0,0]}],
     objects:[{id:'box',kind:'cube',color,location:[3,0,0]}]}});
   const a = await create('origem','#1111aa');
   const b = await create('destino','#ee6655');
@@ -60,6 +62,58 @@ test('served MCP panel publishes, previews, inserts and upgrades across scenes',
     await el('status').getByText('v'+version+' disponível').waitFor();
     await el('detail').getByText('cube · v'+version).waitFor();
   };
+  await f.locator('#timeline-open').click();
+  await f.locator('#timeline-last').fill('5');
+  await f.locator('#timeline-add').click();
+  await f.locator('#timeline-status').filter({hasText:'5 quadros'}).waitFor();
+  await f.locator('#timeline-first').fill('6');
+  await f.locator('#timeline-last').fill('8');
+  await f.locator('#timeline-add').click();
+  await f.locator('#timeline-status').filter({hasText:'8 quadros'}).waitFor();
+  const thumbs = f.locator('#timeline-strip button');
+  await f.locator('#timeline-strip button:nth-child(2) canvas[width="480"]').waitFor();
+  await f.locator('#timeline-play').click();
+  await f.locator('#timeline-time').filter({hasText:'q8 / 8 · trecho 2'}).waitFor();
+  await thumbs.first().click();
+  await f.locator('#timeline-time').filter({hasText:'q1 / 8'}).waitFor();
+  await thumbs.last().dragTo(thumbs.first());
+  await f.locator('#timeline-list li').first().filter({hasText:'Origem q6'}).waitFor();
+  await f.locator('#timeline-list li').last().getByText('Retirar').click();
+  await f.locator('#timeline-status').filter({hasText:'3 quadros'}).waitFor();
+  await f.getByLabel('Saída do trecho 1').fill('9');
+  await f.locator('#timeline-list').getByText('Ajustar').click();
+  await f.locator('#timeline-status').filter({hasText:'4 quadros'}).waitFor();
+  await f.locator('#timeline-multi summary').click();
+  await f.locator('#timeline-angles button').last().waitFor();
+  // Trigger a live cut on the displayed frame, independent of the test host's speed.
+  await f.locator('#timeline-time').evaluate(time => {
+    const observer = new MutationObserver(() => {
+      if (!time.textContent.startsWith('q3 / 4')) return;
+      observer.disconnect();
+      document.querySelector('#timeline-angles button:last-child').click();
+    });
+    observer.observe(time,{childList:true});
+  });
+  await f.locator('#timeline-play').click();
+  await f.locator('#timeline-time').filter({hasText:'q4 / 4 · trecho 2'}).waitFor();
+  const montage = await call('get_low_poly_timeline',{});
+  assert.deepEqual(montage.clips.map(c=>[c.first,c.last,c.active_camera]),[[6,7,null],[8,9,'side']]);
+  assert.ok(await f.locator('#timeline-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
+  await f.getByLabel('Transição do trecho 2').selectOption('white');
+  await f.locator('#timeline-list li').last().getByText('Ajustar').click();
+  await f.locator('#timeline-time').filter({hasText:'q2 / 3 · trecho 2'}).waitFor();
+  assert.equal(await f.locator('#timeline-screen').evaluate(c=>c.getContext('2d').getImageData(0,0,1,1).data[0]),255);
+  await f.getByLabel('Transição do trecho 2').selectOption('cut');
+  await f.locator('#timeline-list li').last().getByText('Ajustar').click();
+  await f.locator('#timeline-time').filter({hasText:'q3 / 4 · trecho 2'}).waitFor();
+  await f.locator('#timeline-close').click();
+  const output = await call('export_low_poly_timeline',{expected_version:montage.version+2});
+  const pixels = execFileSync('ffmpeg',['-v','error','-i',output.file,'-vf','scale=160:90','-pix_fmt','gray','-f','rawvideo','-']);
+  const size = 160*90;
+  assert.equal(pixels.length,4*size);
+  const delta = i => pixels.subarray(i*size,(i+1)*size).reduce((sum,v,j)=>sum+Math.abs(v-pixels[(i-1)*size+j]),0)/size;
+  assert.ok(delta(2)>1 && delta(1)<0.5 && delta(3)<0.5, [1,2,3].map(delta).join(', '));
+  assert.equal((await call('get_low_poly_timeline',{})).clips[0].first,6);
   await switchTo(a);
   await publish(1);
   assert.ok(await el('preview').evaluate(c => c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v)));

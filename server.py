@@ -2639,6 +2639,16 @@ def scene_timing(project: str, scene_id: str) -> tuple[Path, dict]:
     return path, revision_timing(path)
 
 
+@contextmanager
+def unapproved(project: str, scene_id: str, revision: Path):
+    """An approved scene keeps its camera cards and saved trajectories as approved. The check runs under the scene's
+    publication lock, the one approve_low_poly_scene takes, so an approval never lands between check and write."""
+    revision.parent.mkdir(parents=True, exist_ok=True)
+    with scene_catalog._locked(revision.parent):
+        scene_catalog.guard(sys.modules[__name__], project, scene_id)
+        yield
+
+
 def cards_result(project: str, scene_id: str, **extra) -> dict[str, object]:
     path, info = scene_timing(project, scene_id)
     deck = CardStore(path.parent.parent).read()
@@ -2709,9 +2719,10 @@ def add_camera_card(
     """Adiciona ao prompt um card de movimento no intervalo em segundos do vídeo final.
     Informe move_id e secondary_move_id quando o texto veio de suggest_camera_movement."""
     path, info = scene_timing(project, scene_id)
-    deck, card = CardStore(path.parent.parent).add(
-        text=text, start=start, end=end, duration=info["duration"], enabled=enabled,
-        move_id=move_id, secondary_move_id=secondary_move_id, base_version=base_version)
+    with unapproved(project, scene_id, path):
+        deck, card = CardStore(path.parent.parent).add(
+            text=text, start=start, end=end, duration=info["duration"], enabled=enabled,
+            move_id=move_id, secondary_move_id=secondary_move_id, base_version=base_version)
     camera_library().record_use(move_id, secondary_move_id)
     return cards_result(project, scene_id, card=card.model_dump(mode="json"))
 
@@ -2724,9 +2735,10 @@ def update_camera_card(
 ) -> dict[str, object]:
     """Altera texto, intervalo ou inclusão no prompt (enabled) de um card. Campos omitidos continuam iguais."""
     path, info = scene_timing(project, scene_id)
-    deck, card = CardStore(path.parent.parent).update(
-        card_id, duration=info["duration"], base_version=base_version,
-        text=text, start=start, end=end, enabled=enabled)
+    with unapproved(project, scene_id, path):
+        deck, card = CardStore(path.parent.parent).update(
+            card_id, duration=info["duration"], base_version=base_version,
+            text=text, start=start, end=end, enabled=enabled)
     return cards_result(project, scene_id, card=card.model_dump(mode="json"))
 
 
@@ -2737,7 +2749,8 @@ def remove_camera_card(
 ) -> dict[str, object]:
     """Retira um card da cena. Para só tirá-lo do prompt e mantê-lo à mão, use update_camera_card com enabled=false."""
     path, _ = scene_timing(project, scene_id)
-    CardStore(path.parent.parent).remove(card_id, base_version=base_version)
+    with unapproved(project, scene_id, path):
+        CardStore(path.parent.parent).remove(card_id, base_version=base_version)
     return cards_result(project, scene_id, removed=card_id)
 
 
@@ -3126,8 +3139,9 @@ def save_low_poly_trajectory(
     animation = SceneSpec.model_validate(scene).animation
     clock = {"frames": animation.frames, "fps": animation.fps,
              "speed_windows": [w.model_dump(mode="json") for w in animation.speed_windows]}
-    _, entry = TrajectoryStore(latest.parent.parent).save(
-        name=name, target=target, path=path, clock=clock, base_version=base_version, replace_id=replace_id)
+    with unapproved(project, scene_id, latest):
+        _, entry = TrajectoryStore(latest.parent.parent).save(
+            name=name, target=target, path=path, clock=clock, base_version=base_version, replace_id=replace_id)
     return {**saved_list(project, scene_id), "saved": entry_data(entry)}
 
 
@@ -3288,7 +3302,8 @@ def remove_low_poly_trajectory(
     latest = latest_revision(project, scene_id)
     if latest is None:
         raise ValueError("Cena não encontrada neste projeto. Consulte list_low_poly_scenes.")
-    TrajectoryStore(latest.parent.parent).remove(entry_id, base_version)
+    with unapproved(project, scene_id, latest):
+        TrajectoryStore(latest.parent.parent).remove(entry_id, base_version)
     return saved_list(project, scene_id)
 
 
@@ -3824,6 +3839,8 @@ import scene_continuity
 project_library.register(mcp, sys.modules[__name__])
 scene_catalog.register(mcp, sys.modules[__name__])
 scene_continuity.register(mcp, sys.modules[__name__])
+import cinematic_timeline
+cinematic_timeline.register(mcp, sys.modules[__name__])
 
 
 def main():

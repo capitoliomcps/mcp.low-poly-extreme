@@ -14,11 +14,12 @@ _TOPICS = {
             "Faça uma ficha por plano com duração, aspecto, abertura, ação por tempo de tela, câmera, estado final e áudio. Identifique o que encobre o quê e diferencie direita da tela de direita do personagem.",
             "Use formas foscas distintas para um proxy grosseiro. Para re-renderizar, modele a silhueta final, as aberturas e as partes articuladas que precisam ser preservadas. Defina se a luz final vem da arte ou se acompanha uma mudança de luz aprovada na maquete.",
             "Exporte a câmera limpa. Inspecione os pixels do começo, do evento crítico e do fim. Para cortes, congelamentos ou cadência exata, aplique a montagem no editor local.",
+            "Em Montagem, selecione trechos de revisões fixas e confira as câmeras e transições. Use get_low_poly_timeline para ler a versão e export_low_poly_timeline_guides com expected_version para obter os MP4 Clay e os textos de movimento, contexto e conjunto. Os planos individuais preservam os quadros sem mistura.",
             "Use scripts/video-guide.py brief com --model happywan, seedance-2.5 ou magi-2. Escolha --mode video, layout, first-frame ou text. Associe os anexos pela função indicada e confira o modo e a duração no formulário. Leia as advertências antes de usar o prompt.",
             "Revise primeiro câmera, ação e ritmo. Depois confira identidade, acabamento e pose final. Registre modelo e interface, ordem dos anexos, revisão, duração e seed quando a interface informar.",
         ],
         "examples": ["Prepare um guia de câmera e ação para HappyWan e separe a imagem de aparência.", "Faça a ficha de um plano com oclusão e revise o quadro de reaparecimento."],
-        "tools": ["export_low_poly_scene", "export_camera_prompt"],
+        "tools": ["export_low_poly_scene", "export_camera_prompt", "get_low_poly_timeline", "save_low_poly_timeline", "export_low_poly_timeline", "export_low_poly_timeline_guides"],
         "next": {"topic": "export", "action": "Exporte o MP4 limpo e compare os quadros críticos."},
     },
     "chat": {

@@ -598,3 +598,25 @@ main { padding-bottom: 32px; }
 #continue-form label { display:grid; gap:4px; margin:10px 0; color:var(--soft); }
 #continue-form :is(input,select) { min-width:0; width:100%; color:var(--paper); background:var(--desk); padding:7px; border:1px solid var(--rail); border-radius:4px; }
 #scene-origin { flex-basis:100%; color:var(--soft); overflow-wrap:anywhere; }
+#timeline-dialog { overflow:auto; font:14px/1.5 var(--sans); overflow-wrap:anywhere; }
+#timeline-editor { min-width:0; border:0; padding:0; }
+#timeline-editor legend { color:var(--soft); margin-bottom:8px; }
+#timeline-editor :is(input,select) { max-width:100%; padding:6px; background:var(--desk); color:var(--paper); border:1px solid var(--rail); border-radius:4px; }
+#timeline-editor input { width:6em; }
+#timeline-dialog button { padding:6px 9px; margin:3px; }
+#timeline-list { padding-left:22px; }
+#timeline-list li { padding:10px 0; border-top:1px solid var(--rail); }
+#timeline-list li::marker { color:var(--amber); }
+#timeline-preview { margin:12px 0; }
+#timeline-screen { display:block; width:100%; height:clamp(110px,24vh,260px); object-fit:contain; background:#111; }
+#timeline-editor #timeline-seek { display:block; width:100%; box-sizing:border-box; accent-color:var(--amber); }
+#timeline-strip { display:flex; overflow-x:auto; gap:4px; padding:5px 0; }
+#timeline-strip button { flex:none; width:94px; background:var(--desk); color:var(--paper); border:1px solid var(--rail); cursor:grab; font:11px var(--mono); }
+#timeline-strip button[aria-current=true], #timeline-strip button:hover { border-color:var(--amber); }
+#timeline-strip canvas { width:100%; height:44px; display:block; object-fit:contain; pointer-events:none; }
+#timeline-multi { margin:8px 0; }
+#timeline-multi summary { cursor:pointer; color:var(--amber); }
+#timeline-angles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#timeline-angles button { background:var(--desk); color:var(--paper); border:1px solid var(--rail); overflow-wrap:anywhere; }
+#timeline-angles button:disabled { border-color:var(--amber); opacity:1; color:var(--amber); }
+#timeline-angles canvas { width:100%; height:86px; display:block; object-fit:contain; }

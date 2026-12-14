@@ -1,6 +1,6 @@
 # LOW POLY DIRECTOR
 
-**v0.13.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.14.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
@@ -381,8 +381,20 @@ Use `LOW_POLY_UPDATE_CHECK=0` no `.env` para desativar as consultas. A instalaç
 
 O projeto é um identificador informado na conversa e visto no painel. Cada revisão vive em `<pasta-do-projeto>/<cena>/revisions/<revisão>/`. O local padrão continua sendo `output/<projeto>`. O exportador reaproveita saídas concluídas da mesma revisão. O registro `.projects.json` na pasta de trabalho mantém a localização dos projetos entre conexões.
 
-## Próxima versão · 0.14.0 em planejamento
+## Montagem cinematográfica · 0.14.0
 
-A próxima etapa proposta é uma timeline cinematográfica com montagem de várias cenas e edição multicâmera. Cada trecho deverá apontar para uma revisão específica, com entrada, saída e câmera próprias. A montagem deverá preservar as cenas aprovadas e sinalizar revisões novas sem adotá-las automaticamente.
+Abra uma cena e clique em **Montagem**. Selecione a entrada e a saída no vídeo da cena e adicione o trecho. Ambos os quadros entram na montagem. Use **Ajustar** para mudar os limites, **Subir** e **Descer** para reordenar e **Retirar** para remover apenas o trecho. Cada operação salva a lista do projeto.
 
-Também ficam em aberto a retomada de forças físicas após o último quadro capturado, a transferência de danos permanentes e a continuidade de atuações complexas. A 0.13.0 trabalha com as poses e os movimentos já registrados.
+Em **Montagem**, clique numa miniatura para ir ao início do trecho ou arraste-a sobre outra para mudar a ordem. **Reproduzir** percorre os cortes e a barra permite procurar um quadro. A prévia usa as revisões e poses salvas em resolução reduzida. Em cenas pesadas pode haver espera na troca de câmera ou cena. Confira o ritmo final no MP4.
+
+Abra **Multicâmera** para ver até quatro ângulos sincronizados. Use **Outras câmeras** para alternar o grupo. Com o vídeo pausado ou em reprodução, clique no ângulo desejado. O quadro exibido já entra na nova câmera e a mudança vale até o fim do trecho. O monitor salva a montagem e retoma a reprodução se ela estava em curso. Na entrada do trecho, a troca vale para o trecho inteiro.
+
+Também é possível adicionar dois trechos da mesma revisão e escolher uma câmera por trecho. Se a saída do primeiro for 48, comece o segundo no quadro 49. Uma revisão posterior da origem gera um aviso e preserva o corte salvo. A aprovação da cena também protege seus cards de câmera e suas trajetórias.
+
+A partir do segundo trecho, escolha **Fusão**, **Via preto** ou **Via branco**, informe a duração em quadros e clique em **Ajustar**. A prévia vai ao início da transição. Os dois trechos avançam simultaneamente durante a sobreposição, que reduz o total da montagem pelo número de quadros escolhido. Reserve pelo menos um quadro puro por trecho. Para atingir preto ou branco pleno no centro, use uma duração ímpar. A transição acompanha o trecho de entrada e é removida se ele passar à primeira posição. **Corte seco** restaura a duração sem sobreposição.
+
+Para gerar referências locais, chame `export_low_poly_timeline_guides` com `project`, `expected_version`, `model` (happywan, seedance-2.5 ou magi-2) e a direção visual `look` em inglês. O padrão é HappyWan. O diretório em **montagens** contém `scene.mp4` em Clay com as transições e um `shot-NNN.mp4` limpo por trecho. Os textos em inglês separam movimento (`motion`), aparência (`context`) e instruções reunidas (`combined`). Vincule a etiqueta de vídeo ao MP4 correspondente na interface escolhida. O arquivo `index.json` registra revisões, câmeras, correspondência de quadros, hashes e avisos de duração. A exportação mantém resolução e FPS originais. Confira os limites do destino antes de enviar. A ferramenta não envia arquivos nem faz gerações pagas.
+
+O MCP expõe `get_low_poly_timeline`, `save_low_poly_timeline` e `export_low_poly_timeline`. A gravação e a exportação exigem a versão lida em `expected_version`. A exportação local grava um MP4 em **montagens** dentro do projeto. Esta etapa admite uma montagem por projeto, até 100 trechos, 1800 quadros no total, resolução e FPS comuns.
+
+Também ficam em aberto a retomada de forças físicas após o último quadro capturado, a transferência de danos permanentes e a continuidade de atuações complexas. A 0.14.0 trabalha com as poses e os movimentos já registrados.

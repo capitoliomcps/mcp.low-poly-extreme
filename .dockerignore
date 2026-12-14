@@ -6,6 +6,7 @@
 !project_library.py
 !scene_catalog.py
 !scene_continuity.py
+!cinematic_timeline.py
 !chat_media.py
 !chat_http.py
 !download_links.py
@@ -55,3 +56,5 @@
 !web/assets/*.glb
 !web/assets/*.json
 !web/assets/*.md
+
+!timeline_guides.py

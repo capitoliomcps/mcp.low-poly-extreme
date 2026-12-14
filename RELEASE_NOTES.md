@@ -1,4 +1,11 @@
-# LOW-POLY Extreme v0.13.0
+# LOW-POLY Extreme v0.14.0
+
+- Monte trechos de cenas com revisões fixas, ajuste os limites em quadros e reordene as miniaturas. A montagem aceita até 100 trechos e 1800 quadros com resolução e FPS comuns.
+- Compare até quatro câmeras sincronizadas e corte no quadro exibido. Escolha corte seco, fusão ou passagem pelo preto ou branco.
+- Exporte o MP4 da montagem ou guias Clay individuais e completas com instruções em inglês. Os arquivos ficam no projeto e nenhuma mídia é enviada a serviços externos.
+- Cenas aprovadas também protegem cartões de câmera e trajetórias salvas.
+
+## Versão anterior · v0.13.0
 
 - Crie uma continuação independente em qualquer quadro, com pose fixa ou até 240 quadros de movimento da câmera ativa e dos objetos.
 - Confira no catálogo a revisão usada e se a origem mudou. A continuação mantém os vínculos da biblioteca e a compressão dirigida das mãos.

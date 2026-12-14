@@ -133,7 +133,7 @@ export function attachSceneManager({
     select.disabled = disconnected || (!ctx.pendingNewScene && activeScenes.length === 0 && !ctx.sceneId);
     newButton.disabled = disconnected || !visible || ctx.pendingNewScene;
     duplicateButton.disabled = disconnected || Boolean(ctx.duplicating) || !ctx.sceneId || !ctx.revision || ctx.pendingNewScene;
-    panel['continue-scene'].disabled = duplicateButton.disabled;
+    panel['timeline-open'].disabled = panel['continue-scene'].disabled = duplicateButton.disabled;
     const item = activeScenes.find(s => s.scene_id === ctx.sceneId);
     const origin = item?.origin;
     panel['scene-origin'].hidden = !origin;

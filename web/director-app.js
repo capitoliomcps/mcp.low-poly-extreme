@@ -1,3 +1,4 @@
+import { attachTimeline } from './timeline.js';
 import { App } from '@modelcontextprotocol/ext-apps';
 import { createScene } from './scene.js';
 import { preloadRiders } from './rider.js';
@@ -1133,6 +1134,15 @@ function isRpcTimeout(error) {
   return /timeout|timed out|exceeded|aborted|-32001/i.test(error?.message || String(error || ''));
 }
 
+attachTimeline(panel, () => {
+  const blocked = activeDraftReason();
+  if (blocked) { sceneManager.setStatus(blocked); return null; }
+  if (!sceneId || !revision || !connected || stopped || hostLost) return null;
+  pause();
+  return {project,scene_id:sceneId,revision,frames,first:editorialFrameAt(Math.round(currentFrame),
+    editorialPreview ? null : sceneSpec?.animation?.editorial_reverse)};
+}, async (name,args) => structured(await callTool(name,args,30000)), unpackScene);
+
 let continuationSource;
 const continuationDialog = panel['continue-dialog'];
 function describeContinuation() {
@@ -1822,6 +1832,7 @@ app.onteardown = () => {
   clearTimeout(pollTimer);
   presence?.disconnect();
   pathEditor.dispose();
+  panel['timeline-dialog'].close();
   projectPicker.dispose();
   sceneManager.dispose();
   projectAssets.close();

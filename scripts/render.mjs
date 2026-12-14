@@ -1,5 +1,6 @@
+import { composite } from "../web/transition.js";
 import { execFile } from "node:child_process";
-import { access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -53,7 +54,7 @@ function validateMetadata({ width, height, frames, fps }, video) {
   }
 }
 
-async function capture(input, staging, video, selectedFrame, mode) {
+async function capture(input, staging, video, selectedFrame, mode, clip = null) {
   const browser = await startBrowser();
   try {
     const context = await browser.newContext({ deviceScaleFactor: 1, offline: true });
@@ -77,16 +78,43 @@ async function capture(input, staging, video, selectedFrame, mode) {
 
     await page.setViewportSize({ width: metadata.width, height: metadata.height });
     const viewport = page.locator("#viewport");
-    const lastFrame = video ? metadata.frames : selectedFrame;
+    const lastFrame = clip?.last ?? (video ? metadata.frames : selectedFrame);
+    const first = clip?.first ?? (video ? 1 : selectedFrame);
+    if (lastFrame > metadata.frames || first < 1 || first > lastFrame) throw Error('Trecho inválido.');
+    if (clip?.transition_frames) await page.evaluate("window.mixFrames = "+composite.toString());
     let inspection;
-    for (let frame = video ? 1 : selectedFrame; frame <= lastFrame; frame++) {
+    for (let frame = first; frame <= lastFrame; frame++) {
       await page.evaluate((number) => window.lowPolyDrawFrame(number), frame);
       if (frame === (video ? 1 : selectedFrame)) inspection = await page.evaluate(() =>
         typeof window.lowPolyInspectFrame === 'function' ? window.lowPolyInspectFrame() : null);
-      const file = video ? "frame-" + String(frame).padStart(6, "0") + ".png" : "preview.png";
-      await viewport.screenshot({ path: join(staging, file), animations: "disabled" });
+      const file = video ? "frame-" + String(clip ? clip.offset + frame - first + 1 : frame).padStart(6, "0") + ".png" : "preview.png";
+      const path = join(staging,file);
+      const shotPath = clip?.shotDir && join(clip.shotDir,"frame-"+String(frame-first+1).padStart(6,"0")+".png");
+      if (clip && frame-first < clip.transition_frames) {
+        const outgoing = await readFile(path,"base64");
+        const incoming = (await viewport.screenshot({path:shotPath || undefined,animations:"disabled"})).toString("base64");
+        const png = await page.evaluate(async ({outgoing,incoming,step,clip}) => {
+          async function image(src) {
+            const img = new Image();
+            img.src = "data:image/png;base64,"+src;
+            await img.decode();
+            return img;
+          }
+          const [a,b] = await Promise.all([image(outgoing),image(incoming)]);
+          const canvas = document.createElement("canvas");
+          canvas.width = a.width;
+          canvas.height = a.height;
+          window.mixFrames(canvas.getContext("2d"),a,b,clip.transition,step,clip.transition_frames);
+          return canvas.toDataURL().split(",")[1];
+        }, {outgoing,incoming,step:frame-first,clip});
+        await writeFile(path,png,"base64");
+      } else {
+        await viewport.screenshot({ path, animations: "disabled" });
+        if (shotPath) await copyFile(path,shotPath);
+      }
       await progress({ phase: 'rendering', frame, total_frames: metadata.frames, percent: video ? 90 * frame / metadata.frames : 90 });
     }
+    if (clip) return metadata;
     if (video) await copyFile(join(staging, "frame-000001.png"), join(staging, "preview.png"));
     await writeFile(join(staging, "inspection.json"), JSON.stringify(inspection));
     return metadata;
@@ -112,9 +140,9 @@ async function encode(staging, { fps }) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { input: { type: "string" }, out: { type: "string" }, video: { type: "boolean" }, frame: { type: 'string', default: '1' }, mode: { type: 'string', default: 'color' }, progress: { type: 'string' } },
+    options: { shots: {type:"boolean"}, sequence: {type:"string"}, input: { type: "string" }, out: { type: "string" }, video: { type: "boolean" }, frame: { type: 'string', default: '1' }, mode: { type: 'string', default: 'color' }, progress: { type: 'string' } },
   });
-  if (!values.input || !values.out) {
+  if ((!values.sequence && !values.input) || !values.out) {
     throw new Error("Uso: node scripts/render.mjs --input scene.html --out DIRETÓRIO [--video]");
   }
   const frame = Number(values.frame);
@@ -124,6 +152,24 @@ async function main() {
   await mkdir(values.out, { recursive: true });
   const staging = await mkdtemp(join(values.out, ".low-poly-frames-"));
   try {
+    if (values.sequence) {
+      const clips = JSON.parse(await readFile(values.sequence, "utf8"));
+      let offset = 0, meta;
+      for (const [index,clip] of clips.entries()) {
+        offset -= clip.transition_frames ?? 0;
+        const shotDir = values.shots ? await mkdtemp(join(staging,"shot-")) : undefined;
+        meta = await capture(clip.input, staging, true, 1, values.mode, {...clip, offset, shotDir});
+        if (shotDir) {
+          await encode(shotDir,meta);
+          await rename(join(shotDir,"scene.mp4"),join(values.out,"shot-"+String(index+1).padStart(3,"0")+".mp4"));
+          await rm(shotDir,{recursive:true});
+        }
+        offset += clip.last - clip.first + 1;
+      }
+      await encode(staging, meta);
+      await rename(join(staging,"scene.mp4"),join(values.out,"scene.mp4"));
+      return;
+    }
     const metadata = await capture(values.input, staging, values.video, frame, values.mode);
     if (values.video) {
       await progress({ phase: 'encoding', frame: metadata.frames, total_frames: metadata.frames, percent: 95 });

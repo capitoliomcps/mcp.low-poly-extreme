@@ -1,10 +1,12 @@
 import asyncio
 import json
+import threading
 
 import pytest
 
 import scene_catalog
 import server
+from camera_moves import CardStore
 from scene_spec import SceneSpec
 
 PROTECTED = "aprovada na revisão"
@@ -100,3 +102,48 @@ def test_an_unreadable_catalog_refuses_new_revisions(tmp_path, monkeypatch):
     with pytest.raises(Exception, match="ilegível"):
         revise(scene)
     assert head(scene["scene_id"]) == scene["revision"]
+
+
+def test_an_approved_scene_keeps_its_cards_and_saved_trajectories(workspace):
+    scene = create("cartoes")
+    ids = dict(scene_id=scene["scene_id"])
+    card = server.add_camera_card(**ids, text="Câmera sobe devagar", start=0, end=1)["card"]
+    saved = server.save_low_poly_trajectory(**ids, name="ida", target="camera", from_scene=True)["saved"]
+    call("approve_low_poly_scene", **ids, base_revision=scene["revision"])
+    folder = server.workspace_path("default", scene["scene_id"])
+    stores = ("camera-cards.json", "trajectories.json")
+    before = [(folder / name).read_bytes() for name in stores]
+    for attempt in (
+        lambda: server.add_camera_card(**ids, text="Outro card", start=1, end=2),
+        lambda: server.update_camera_card(**ids, card_id=card["id"], enabled=False),
+        lambda: server.remove_camera_card(**ids, card_id=card["id"]),
+        lambda: server.save_low_poly_trajectory(**ids, name="volta", target="camera", from_scene=True),
+        lambda: server.remove_low_poly_trajectory(**ids, entry_id=saved["id"]),
+    ):
+        with pytest.raises(Exception, match=PROTECTED):
+            attempt()
+    assert [(folder / name).read_bytes() for name in stores] == before, "nothing was written"
+    cards = server.get_camera_cards(**ids)["camera_cards"]["cards"]
+    assert [item["id"] for item in cards] == [card["id"]], "reading stays open"
+
+    call("approve_low_poly_scene", **ids, approved=False)
+    assert server.update_camera_card(**ids, card_id=card["id"], enabled=False)["card"]["enabled"] is False
+    server.remove_low_poly_trajectory(**ids, entry_id=saved["id"])
+
+
+def test_an_approval_waits_for_a_card_write_in_flight(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOW_POLY_WORKSPACE_DIR", str(tmp_path))
+    scene = create("espera")
+    approval = threading.Thread(target=scene_catalog.approve, args=(server, "default", scene["scene_id"], scene["revision"]))
+    original = CardStore.add
+
+    def add(self, **kwargs):
+        approval.start()
+        approval.join(0.5)
+        assert approval.is_alive(), "the approval waits for the write that already passed the check"
+        return original(self, **kwargs)
+    monkeypatch.setattr(CardStore, "add", add)
+    server.add_camera_card(scene_id=scene["scene_id"], text="Último card", start=0, end=1)
+    approval.join(30)
+    approved = call("list_low_poly_scene_catalog")["scenes"][0]
+    assert approved["approved_revision"] == scene["revision"]

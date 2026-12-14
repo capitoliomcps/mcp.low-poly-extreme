@@ -32,6 +32,7 @@
           <small id="scene-origin" hidden></small>
           <button id="assets-open" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="assets-dialog" disabled>Biblioteca</button>
           <button id="manage-scenes" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="scene-catalog-dialog" disabled>Gerir cenas</button>
+          <button id="timeline-open" class="secondary-button" type="button" disabled>Montagem</button>
         </div>
         <h2 id="scene-label">Prévia da cena</h2>
         <p id="scene-status" class="scene-status" role="status" hidden></p>
@@ -81,6 +82,33 @@
       <p id="folder-status" class="folder-status" role="status" hidden></p>
       <ul id="folder-list" class="folder-list" aria-label="Pastas"></ul>
       <footer class="folder-actions"><button id="folder-cancel" class="secondary-button" type="button">Cancelar</button><button id="folder-use" type="button" disabled>Usar esta pasta</button></footer>
+    </dialog>
+    <dialog id="timeline-dialog" class="folder-picker" aria-labelledby="timeline-heading">
+      <h2 id="timeline-heading">Montagem do projeto</h2>
+      <p id="timeline-status" role="status"></p>
+      <fieldset id="timeline-editor" disabled>
+        <legend id="timeline-source"></legend>
+        <label>Entrada <input id="timeline-first" min="1" type="number"></label>
+        <label>Saída <input id="timeline-last" min="1" type="number"></label>
+        <button id="timeline-add" class="secondary-button" type="button">Adicionar trecho</button>
+        <section id="timeline-preview" hidden>
+          <canvas id="timeline-screen" aria-label="Prévia da montagem"></canvas>
+          <button type="button" class="secondary-button" id="timeline-play">Reproduzir</button>
+          <output id="timeline-time"></output>
+          <input type="range" min="1" id="timeline-seek" aria-label="Quadro da montagem">
+          <details id="timeline-multi">
+            <summary>Multicâmera</summary>
+            <p>Escolha um ângulo para cortar a partir do quadro exibido até o fim do trecho.</p>
+            <button type="button" class="secondary-button" id="timeline-more">Outras câmeras</button>
+            <div id="timeline-angles"></div>
+          </details>
+          <div id="timeline-strip" aria-label="Trechos da montagem"></div>
+        </section>
+        <ol id="timeline-list"></ol>
+      </fieldset>
+      <p>Quadros do vídeo, incluindo a saída. Cada alteração é salva no projeto. Peça a exportação da montagem pelo chat.</p>
+      <button id="timeline-refresh" class="secondary-button">Recarregar</button>
+      <button id="timeline-close" class="secondary-button">Fechar</button>
     </dialog>
     <dialog id="continue-dialog" class="folder-picker" aria-labelledby="continue-heading">
       <form id="continue-form">
