@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { chromium } from 'playwright';
 
-test('served MCP panel publishes, previews, inserts and upgrades across scenes', async t => {
+async function connect(t) {
   const root = await mkdtemp(join(tmpdir(), 'extreme-assets-'));
   t.after(() => rm(root, { recursive:true, force:true }));
   const client = new Client({name:'test', version:'1'});
@@ -23,11 +23,10 @@ test('served MCP panel publishes, previews, inserts and upgrades across scenes',
     assert.ok(!r.isError, r.content[0]?.text);
     return r.structuredContent ?? JSON.parse(r.content[0].text);
   };
-  const create = (name,color) => call('create_low_poly_scene',{scene:{name,insertion_appearance:'color',
-    cameras:[{id:'side',name:'Lateral',location:[4,0,2],target:[0,0,0]}],
-    objects:[{id:'box',kind:'cube',color,location:[3,0,0]}]}});
-  const a = await create('origem','#1111aa');
-  const b = await create('destino','#ee6655');
+  return {call,client};
+}
+
+async function monitor(t,client) {
   const {contents} = await client.readResource({uri:'ui://low-poly-director/director.html'});
   const browser = await chromium.launch({executablePath:process.env.LOW_POLY_CHROMIUM_PATH,
     args:['--enable-unsafe-swiftshader']});
@@ -50,6 +49,17 @@ test('served MCP panel publishes, previews, inserts and upgrades across scenes',
     frame.srcdoc = html;
   },contents[0].text);
   const f = page.frameLocator('iframe');
+  return {f,errors,page};
+}
+
+test('served MCP panel publishes, previews, inserts and upgrades across scenes', async t => {
+  const {call,client} = await connect(t);
+  const create = (name,color) => call('create_low_poly_scene',{scene:{name,insertion_appearance:'color',
+    cameras:[{id:'side',name:'Lateral',location:[4,0,2],target:[0,0,0]}],
+    objects:[{id:'box',kind:'cube',color,location:[3,0,0]}]}});
+  const a = await create('origem','#1111aa');
+  const b = await create('destino','#ee6655');
+  const {f,errors,page} = await monitor(t,client);
   const el = name => f.locator('#assets-'+name);
   const switchTo = async scene => {
     await f.locator('#scene-select').selectOption(scene.scene_id);
@@ -166,5 +176,85 @@ test('served MCP panel publishes, previews, inserts and upgrades across scenes',
   await row.getByRole('button',{name:'Desproteger'}).click();
   await row.getByRole('button',{name:'Aprovar e proteger'}).waitFor();
   await call('revise_low_poly_scene',edit);
+  assert.deepEqual(errors,[]);
+});
+
+for (const controlled of [false,true]) test(`flight-${controlled ? 2 : 1} continued in the monitor matches the uninterrupted MP4 across the cut`, async t => {
+  const {call,client} = await connect(t);
+  const create = frames => call('create_low_poly_scene',{scene:{
+    name:'flight-'+frames,preset:'studio',width:320,height:180,insertion_appearance:'color',
+    animation:{frames,fps:24},camera:{location:[0,-12,5],target:[0,0,5],lens:32},
+    objects:[{id:'ball',kind:'sphere',color:'#ff4422',location:[-2,0,7]}],
+    flight:controlled ? {model:'flight-2',object_id:'ball',velocity:[4,0,0],
+      controls:[{at:0,throttle:.2},{at:1,bank:25,pitch:8,throttle:.8}]} : {object_id:'ball',velocity:[4,0,0],wind:[1,0],drag_per_meter:.02}
+  }});
+  const reference = await create(25);
+  const origin = await create(13);
+  const {f,errors} = await monitor(t,client);
+  await f.locator('#flight-state').waitFor();
+  await f.locator('#continue-scene').click();
+  await f.locator('#continue-frame').fill('13');
+  await f.locator('#continue-mode').selectOption('flight');
+  await f.locator('#continue-selection').selectOption('empty');
+  assert.ok(await f.locator('#continue-submit').isDisabled());
+  await f.locator('#continue-selection').selectOption('all');
+  await f.locator('#continue-submit').click();
+  await f.locator('#scene-origin').filter({hasText:'q13'}).waitFor();
+  const next = await call('get_low_poly_director_state',{scene_id:await f.locator('#scene-select').inputValue()});
+  if (controlled) {
+    assert.equal(next.scene.flight.resume.command_time,.5);
+    assert.ok(next.scene.flight.resume.bank>10);
+  } else assert.ok(next.scene.flight.velocity[2] < -4);
+  await compareCut(call,reference,origin,next,1);
+  assert.deepEqual(errors,[]);
+});
+
+async function compareCut(call,reference,origin,next,start) {
+  const clip = ({scene_id,revision},first,last) => ({scene_id,revision,first,last});
+  const render = async (clips,expected_version) => {
+    const {version} = await call('save_low_poly_timeline',{clips,expected_version});
+    const {file} = await call('export_low_poly_timeline',{expected_version:version});
+    return execFileSync('ffmpeg',['-v','error','-i',file,'-pix_fmt','gray','-f','rawvideo','-'],{maxBuffer:2e6});
+  };
+  const base = await render([clip(reference,start,start+24)],0);
+  const cut = await render([clip(origin,start,start+12),clip(next,2,13)],1);
+  const size = 320*180;
+  assert.equal(cut.length,25*size);
+  assert.equal(base.length,cut.length);
+  const diff = (i,j) => cut.subarray(i*size,(i+1)*size)
+    .reduce((sum,v,k)=>sum+Math.abs(v-base[j*size+k]),0)/size;
+  for (let i=0;i<25;i++) assert.ok(diff(i,i)<.1,'frame '+(i+1)+' delta '+diff(i,i));
+  assert.ok(diff(13,12)>.1,'cut must show motion');
+}
+
+test('monitor resumes a pile-up and exports the next hit once in the MP4 and Clay guide', async t => {
+  const {call,client} = await connect(t);
+  const scene = JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+  Object.assign(scene,{width:320,height:180});
+  scene.objects.push({...scene.objects[0],id:'verde',color:'#30aa50',location:[-22,0,0],
+    keyframes:[{frame:97,location:[-2,0,0],rotation_z:0}]});
+  const origin = await call('create_low_poly_scene',{scene});
+  const {f,errors} = await monitor(t,client);
+  await f.locator('#continue-scene').click();
+  await f.locator('#continue-frame').fill('60');
+  await f.locator('#continue-mode').selectOption('vehicles');
+  await f.locator('#continue-selection').selectOption('empty');
+  assert.ok(await f.locator('#continue-submit').isDisabled());
+  await f.locator('#continue-selection').selectOption('all');
+  await f.locator('#continue-submit').click();
+  await f.locator('#scene-origin').filter({hasText:'q60'}).waitFor();
+  const next = await call('get_low_poly_director_state',{scene_id:await f.locator('#scene-select').inputValue()});
+  assert.ok(next.scene.vehicle_resume.azul.velocity[0]<0);
+  assert.ok(next.scene.vehicle_resume.coral.velocity[0]>0);
+  assert.ok(next.scene.objects.find(o=>o.id==='verde').keyframes.length);
+  await compareCut(call,origin,origin,next,48);
+  const pack=await call('export_low_poly_timeline_guides',{expected_version:2});
+  const guide=JSON.parse(await readFile(join(pack.folder,'scene.json')));
+  const hits=guide.events.filter(e=>e.action.includes('Match contact'));
+  assert.equal(hits.length,1);
+  assert.match(hits[0].action,/azul and verde/);
+  assert.ok(Math.abs(hits[0].time-22/24)<.001);
+  const raw=execFileSync('ffmpeg',['-v','error','-i',join(pack.folder,'scene.mp4'),'-pix_fmt','gray','-f','rawvideo','-'],{maxBuffer:2e6});
+  assert.equal(raw.length,25*320*180);
   assert.deepEqual(errors,[]);
 });

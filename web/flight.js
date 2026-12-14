@@ -4,7 +4,12 @@ const STEP = 1 / HZ;
 // Flight 1 has fixed attitude and horizontal wind, with metres and seconds in SceneSpec axes.
 // Drag opposes air-relative motion. Lift is perpendicular to it and fades in a vertical fall.
 export function simulateFlight(config, initial, seconds, heading = 0) {
-  if (config.model === 'flight-2') return controlledFlight(config, initial, seconds, heading);
+  if (config.model === 'flight-2') {
+    const offset = (config.resume?.tick_fraction ?? 0) * STEP;
+    const track = controlledFlight(config, initial, seconds + offset, heading);
+    if (offset) track.offset = offset;
+    return track;
+  }
   const [windX, windY] = config.wind ?? [0, 0];
   const drag = config.drag_per_meter ?? .02;
   const lift = config.lift_per_meter ?? 0;
@@ -58,20 +63,28 @@ function controlledFlight(config, initial, seconds, heading) {
   const runway = [Math.cos(heading * radians), Math.sin(heading * radians)];
   let p = [...initial];
   let v = [...(config.velocity ?? [0, 0, 0])];
-  let flying = initial[2] > 0;
-  if (flying) heading = horizontalHeading(heading, v, radians);
+  const resume = config.resume;
+  let flying = resume ? resume.phase === 'airborne' : initial[2] > 0;
+  if (flying && !resume) heading = horizontalHeading(heading, v, radians);
   let departure = flying ? 0 : null;
   let touchdown = null;
   let stopped = null;
   let commandIndex = 0;
-  const samples = [[...p, ...v, heading, flying ? commands[0].pitch ?? 0 : 0, flying ? commands[0].bank ?? 0 : 0]];
+  const samples = [[...p, ...v, heading, resume?.pitch ?? (flying ? commands[0].pitch ?? 0 : 0),
+    resume?.bank ?? (flying ? commands[0].bank ?? 0 : 0)]];
+  if (resume?.phase === 'rollout' || resume?.phase === 'stopped') {
+    touchdown = {seconds: 0, position: p, velocity: v};
+    stopped = Math.hypot(v[0], v[1]) / brake;
+    return {samples, departure, touchdown, stopped, brake, controlled: true};
+  }
 
   for (let tick = 0; tick < Math.ceil(seconds * HZ); tick++) {
     const time = tick * STEP;
-    while (commandIndex + 1 < commands.length && commands[commandIndex + 1].at <= time) commandIndex++;
+    const commandTime = time + Math.max(0, (resume?.command_time ?? 0) - (resume?.tick_fraction ?? 0) * STEP);
+    while (commandIndex + 1 < commands.length && commands[commandIndex + 1].at <= commandTime) commandIndex++;
     const cue = commands[commandIndex];
     const nextCue = commands[commandIndex + 1] ?? cue;
-    const weight = nextCue === cue ? 0 : (time - cue.at) / (nextCue.at - cue.at);
+    const weight = nextCue === cue ? 0 : (commandTime - cue.at) / (nextCue.at - cue.at);
     const interpolate = key => (cue[key] ?? 0) + weight * ((nextCue[key] ?? 0) - (cue[key] ?? 0));
     const pitch = interpolate('pitch');
     const bank = interpolate('bank');
@@ -144,6 +157,7 @@ function controlledState(track, seconds) {
     const fraction = initialSpeed ? distance / initialSpeed : 0;
     const [x, y] = touchdown.position;
     return { position: [x + vx * fraction, y + vy * fraction, 0], speed, landed: true,
+      velocity: speed ? [vx * speed / initialSpeed, vy * speed / initialSpeed, 0] : [0, 0, 0],
       phase: atRest ? 'stopped' : 'rollout',
       attitude: { rotation_z: samples.at(-1)[6], pitch: 0, roll: 0 } };
   }
@@ -155,12 +169,12 @@ function controlledState(track, seconds) {
   const fraction = Math.min(1, (tick - index) / Math.max(Number.EPSILON, span));
   const pose = before.map((value, i) => value + fraction * (after[i] - value));
   const phase = departure !== null && seconds >= departure ? 'airborne' : 'runway';
-  return { position: pose.slice(0, 3), speed: Math.hypot(...pose.slice(3, 6)), landed: false, phase,
+  return { position: pose.slice(0, 3), velocity: pose.slice(3, 6), speed: Math.hypot(...pose.slice(3, 6)), landed: false, phase,
     attitude: { rotation_z: pose[6], pitch: pose[7], roll: pose[8] } };
 }
 
 export function flightStateAt(track, seconds) {
-  if (track.controlled) return controlledState(track, seconds);
+  if (track.controlled) return controlledState(track, seconds + (track.offset ?? 0));
   const { samples, touchdown } = track;
   if (touchdown && seconds >= touchdown.seconds) {
     return { position: [...touchdown.position], speed: 0, landed: true };
@@ -172,5 +186,15 @@ export function flightStateAt(track, seconds) {
   const span = touchdown && index === samples.length - 2 ? touchdown.seconds * HZ - index : 1;
   const fraction = Math.min(1, (tick - index) / Math.max(Number.EPSILON, span));
   const pose = before.map((value, axis) => value + fraction * (after[axis] - value));
-  return { position: pose.slice(0, 3), speed: Math.hypot(pose[3], pose[4], pose[5]), landed: false };
+  return { position: pose.slice(0, 3), velocity: pose.slice(3, 6), speed: Math.hypot(pose[3], pose[4], pose[5]), landed: false };
+}
+
+// Keep the integrator on the original grid, including across repeated fractional cuts.
+export function flightAnchor(track, seconds) {
+  const tick = (seconds + (track.offset ?? 0)) * HZ;
+  const index = Math.floor(tick + 1e-9);
+  const fraction = Math.max(0, tick - index);
+  if (!fraction || !track.controlled || index + 1 >= track.samples.length) return null;
+  const [x,y,z,vx,vy,vz,rotation_z,pitch,roll] = track.samples[index];
+  return {fraction, position:[x,y,z], velocity:[vx,vy,vz], rotation_z,pitch,roll};
 }

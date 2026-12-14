@@ -281,14 +281,24 @@ def scene_story_prompt(scene,physical=None):
                      "Forças calculadas pela velocidade relativa ao ar.")
         if flight.model == "flight-2":
             body = next(obj for obj in scene.objects if obj.id == flight.object_id)
-            if body.location[2] == 0:
+            if resume := flight.resume:
+                phase = {"airborne": "em voo", "runway": "na corrida de decolagem",
+                         "rollout": "em frenagem", "stopped": "em repouso"}[resume.phase]
+                lines.append(f"Retomada {phase}.")
+                if resume.phase in {"rollout", "stopped"}:
+                    lines.append(f"Mantenha o objeto no piso. Frenagem de {flight.brake or 6:g} m/s² até parar.")
+                else:
+                    lines.append(f"O relógio dos comandos originais começa em {resume.command_time:g} s. "
+                                 "Não repita os comandos anteriores. Interpole a potência e a atitude no ponto de retomada.")
+            elif body.location[2] == 0:
                 lines.append("A corrida de decolagem começa em repouso no piso.")
-            thrust = 9 if flight.thrust is None else flight.thrust
-            lines.append(f"Aceleração máxima da propulsão: {thrust:g} m/s².")
-            lines.append("Os comandos de propulsão, arfagem e inclinação usam segundos-fonte.")
-            for cue in flight.controls:
-                lines.append(f"- {cue.at:g} s fonte · potência {cue.throttle:.0%}, arfagem {cue.pitch:g}°, inclinação {cue.bank:g}°.")
-            lines.append(f"Após o toque, preserve a corrida no chão com frenagem de {flight.brake or 6:g} m/s² até parar.")
+            if not resume or resume.phase in {"runway", "airborne"}:
+                thrust = 9 if flight.thrust is None else flight.thrust
+                lines.append(f"Aceleração máxima da propulsão: {thrust:g} m/s².")
+                lines.append("Os comandos de propulsão, arfagem e inclinação usam segundos-fonte.")
+                for cue in flight.controls:
+                    lines.append(f"- {cue.at:g} s fonte · potência {cue.throttle:.0%}, arfagem {cue.pitch:g}°, inclinação {cue.bank:g}°.")
+                lines.append(f"Após o toque, preserve a corrida no chão com frenagem de {flight.brake or 6:g} m/s² até parar.")
         else:
             lines.append("A atitude é fixa. Se tocar o piso, a base para no ponto de contato.")
         lines.append("Siga a trajetória do MP4. Preserve a deriva causada pelo vento e o ritmo do relógio global.")

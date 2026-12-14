@@ -9,6 +9,11 @@ const massByKind = { cone: 3, cube: 8, sphere: 3, cylinder: 5 };
 const bulkDensity = { cone: 24, cube: 250, sphere: 110, cylinder: 100 };
 const colliderVolume = { cone: Math.PI / 12, cube: 1, sphere: Math.PI / 6, cylinder: Math.PI / 4 };
 const placementTolerance = .02; // metres
+// Cars resumed from Rapier's own saved state may start inside the solver's soft contact (predictive up to the soft-CCD
+// distance, see reboundContactReach) plus one tick of their closing motion. Never deeper.
+const resumeOverlap = .1; // metres
+// Frame 1 of a raw resume, once its lead is simulated, against the scene pose: metres and radians.
+const resumeMismatch = .05;
 // Newton's restitution between two cars, applied as an explicit impulse (see reboundCarPairs). Rapier's own restitution
 // depends on how far the bodies are from touching when the contact solver first sees them, so the same crash bounced
 // or stopped dead with a one-frame change of the take.
@@ -52,6 +57,7 @@ function isDrivenCar(entry, groundPaths) {
 export function hasImpactParticipants(spec) {
   const objects = spec.objects ?? [];
   if ((spec.preset ?? 'studio') !== 'studio') return false;
+  if (Object.keys(spec.vehicle_resume ?? {}).length) return true;
   const drivenCount = objects.filter(entry => isDrivenCar(entry, spec.ground_paths)).length;
   return reactsBetweenCars(spec, drivenCount) || (drivenCount > 0
     && objects.some(entry => Object.hasOwn(massByKind, entry.kind) && spec.pose_events?.[entry.id]?.length));
@@ -138,13 +144,13 @@ function carStep(THREE, car, step = 0) {
     turning: Math.abs(rotation.dot(endRotation)) < 1 - 1e-10 };
 }
 
-function carPairContact(left, right, A, B, initial = false) {
+function carPairContact(left, right, A, B, initial = false, tolerance = placementTolerance) {
   const reach = left.radius + right.radius + (initial ? 0 : A.distance + B.distance);
   if (A.start.distanceToSquared(B.start) > reach * reach) return false;
   for (const a of left.shells) for (const b of right.shells) {
     if (initial) {
       const overlap = a.contactShape(A.start, A.rotation, b, B.start, B.rotation, 0);
-      if (overlap && overlap.distance < -placementTolerance) return true;
+      if (overlap && overlap.distance < -tolerance) return true;
       continue;
     }
     const hit = a.castShape(A.start, A.rotation, A.travel, b, B.start, B.rotation, B.travel, 0, 1, false);
@@ -178,7 +184,8 @@ function applyLateralGrip(THREE, world, floorCollider, car) {
     const wheel = world.getCollider(handle);
     // The manifold is from the last step. Confirm the wheel is still near the floor.
     if (wheel.translation().y - wheel.radius() > contactTolerance) continue;
-    let grounded = false;
+    // Resumed wheels have no prior contact manifold until the first step.
+    let grounded = car.resuming === true;
     world.contactPair(wheel, floorCollider, manifold => {
       for (let i = 0; i < manifold.numSolverContacts(); i++) {
         if (manifold.solverContactDist(i) <= contactTolerance) grounded = true;
@@ -221,10 +228,15 @@ function shellContact(THREE, world, a, b) {
   return { distance: best.distance, point: best.point, normal };
 }
 
-function respondToImpact(rapier, THREE, world, carColliders, car, step, vehiclePairs) {
+function respondToImpact(rapier, THREE, world, carColliders, car, step, vehiclePairs, resume) {
   const { body, origin, rotation, node, wheels } = car;
-  const velocity = node.position.clone().sub(origin).multiplyScalar(1 / step);
-  const spin = estimateAngularVelocity(THREE, rotation, node.quaternion, step);
+  const worldVector = ([x,y,z]) => new THREE.Vector3(x,z,-y);
+  // Rapier's own saved state: centre-of-mass linvel and angvel in engine axes, restored without any conversion.
+  const raw = car.raw && resume?.state;
+  const velocity = raw ? new THREE.Vector3(raw[7], raw[8], raw[9])
+    : resume ? worldVector(resume.velocity) : node.position.clone().sub(origin).multiplyScalar(1 / step);
+  const spin = raw ? new THREE.Vector3(raw[10], raw[11], raw[12])
+    : resume ? worldVector(resume.spin) : estimateAngularVelocity(THREE, rotation, node.quaternion, step);
   body.setBodyType(rapier.RigidBodyType.Dynamic, true);
   body.setTranslation(origin, true);
   body.setRotation(rotation, true);
@@ -254,12 +266,12 @@ function respondToImpact(rapier, THREE, world, carColliders, car, step, vehicleP
   }
   body.recomputeMassPropertiesFromColliders();
   // Rapier integrates the centre of mass while the directed track follows the authored pivot.
-  velocity.add(new THREE.Vector3(spin.x, spin.y, spin.z).cross(centre.applyQuaternion(rotation)));
+  if (!raw) velocity.add(new THREE.Vector3(spin.x, spin.y, spin.z).cross(centre.applyQuaternion(rotation)));
   body.setLinvel(velocity, true);
   body.setAngvel(spin, true);
 }
 
-export async function simulateImpacts(spec) {
+export async function simulateImpacts(spec, branch = null) {
   const objects = spec.objects ?? [];
   if (!hasImpactParticipants(spec)) {
     if (Object.keys(spec.route_redirects ?? {}).length) {
@@ -268,8 +280,8 @@ export async function simulateImpacts(spec) {
     }
     return { schema: 1, engine: 'none', hz, tracks: {} };
   }
-  const props = objects.filter(entry => Object.hasOwn(massByKind, entry.kind) && spec.pose_events[entry.id]?.length);
-  const cars = objects.filter(entry => isDrivenCar(entry, spec.ground_paths));
+  const props = objects.filter(entry => Object.hasOwn(massByKind, entry.kind) && spec.pose_events?.[entry.id]?.length);
+  const cars = objects.filter(entry => isDrivenCar(entry, spec.ground_paths) || Object.hasOwn(spec.vehicle_resume ?? {}, entry.id));
   const tracks = Object.fromEntries(props.map(entry => [entry.id, []]));
 
   const [{ THREE, buildScene }, { default: rapier }] = await Promise.all([
@@ -340,6 +352,31 @@ export async function simulateImpacts(spec) {
         radius: Math.hypot(2.25 * node.scale.x, 1.7 * node.scale.y, 1.25 * node.scale.z), track: null };
     });
 
+    // A car resumed from Rapier's saved state restarts lead_ticks before frame 1, from exactly that state. Once the lead
+    // is simulated, its pose on frame 1 must be the scene pose (the cut): an edited or stale state is refused.
+    const resumes = Object.entries(spec.vehicle_resume ?? {});
+    const raw = resumes.length > 0 && resumes.every(([, resume]) => resume.state);
+    const resumeLead = raw ? Math.max(...resumes.map(([, resume]) => resume.lead_ticks ?? 0)) * dt : 0;
+    for (const car of kinematics) {
+      const state = raw && spec.vehicle_resume[car.id]?.state;
+      if (!state) continue;
+      car.origin.set(state[0], state[1], state[2]);
+      car.rotation.set(state[3], state[4], state[5], state[6]);
+      car.raw = true;
+    }
+    const confirmResume = car => {
+      const lead = resumeLead * hz, k = Math.floor(lead + 1e-9), f = lead - k, poses = car.track.poses;
+      if (car.confirmed || poses.length <= k + (f > 1e-9)) return;
+      car.confirmed = true;
+      const [a, b] = [poses[k], poses[Math.min(k + 1, poses.length - 1)]];
+      const position = new THREE.Vector3(...[0, 1, 2].map(j => a[j] + f * (b[j] - a[j])));
+      const rotation = new THREE.Quaternion(a[3], a[4], a[5], a[6]).normalize()
+        .slerp(new THREE.Quaternion(b[3], b[4], b[5], b[6]).normalize(), f);
+      if (position.distanceTo(car.node.position) > resumeMismatch || rotation.angleTo(car.node.quaternion) > resumeMismatch) {
+        throw new ImpactPlacementError(`A retomada de “${car.id}” não confere com a pose do carro no quadro 1. Capture o corte de novo.`);
+      }
+    };
+
     const schedule = new Map();
     const slot = seconds => {
       const key = timeKey(seconds);
@@ -379,16 +416,22 @@ export async function simulateImpacts(spec) {
     }
 
     const pairs = [];
-    if (vehiclePairs) {
-      slot(0);
-      slot(visibleEnd);
+    if (vehiclePairs || Object.keys(spec.vehicle_resume ?? {}).length) {
+      // A raw resume steps on the saved state's own 240 Hz grid, lead seconds before frame 1: every scheduled time
+      // stays on that grid, or a partial step would break the exact restart.
+      slot(resumeLead ? -resumeLead : 0);
+      if (!resumeLead) slot(visibleEnd);
       // Keep the final pose sample for interpolation without starting any new
       // vehicle handover outside the visible take.
-      slot(Math.ceil(visibleEnd * hz - 1e-8) * dt);
+      slot(Math.ceil((visibleEnd + resumeLead) * hz - 1e-8) * dt - resumeLead);
       const starts = kinematics.map(car => carStep(THREE, car));
       for (let i = 0; i < kinematics.length; i++) for (let j = i + 1; j < kinematics.length; j++) {
         const left = kinematics[i], right = kinematics[j];
-        if (carPairContact(left, right, starts[i], starts[j], true)) {
+        // Two cars resumed from the solver's own state may keep its soft contact plus one tick of their closing motion
+        // (how far a predictive contact lets them in); a deeper overlap is still refused.
+        const [a, b] = [left, right].map(car => car.raw && spec.vehicle_resume[car.id].state);
+        const tolerance = a && b ? resumeOverlap + Math.hypot(a[7] - b[7], a[8] - b[8], a[9] - b[9]) * dt : placementTolerance;
+        if (carPairContact(left, right, starts[i], starts[j], true, tolerance)) {
           throw new ImpactPlacementError(
             `Os carros “${left.id}” e “${right.id}” começam sobrepostos no quadro-fonte 1. Separe os carros no início do take.`,
           );
@@ -405,7 +448,7 @@ export async function simulateImpacts(spec) {
       scene.draw(1 + time * fps);
       for (const car of kinematics) {
         const { node, body } = car;
-        if (car.track) continue;
+        if (car.track || car.excluded) continue;
         if (direct) {
           body.setTranslation(node.position, false);
           body.setRotation(node.quaternion, false);
@@ -418,6 +461,25 @@ export async function simulateImpacts(spec) {
     moveCars(seconds, true);
     if (vehicleResponse) world.propagateModifiedBodyPositionsToColliders();
     const dynamic = [];
+    for (const car of kinematics) {
+      if (!Object.hasOwn(spec.vehicle_resume ?? {}, car.id)) continue;
+      const lead = car.raw ? resumeLead : 0;
+      totalSamples += Math.ceil((visibleEnd + lead) * hz) + 1;
+      if (totalSamples > maxPoses) throw new Error('Reduza a duração ou a quantidade de carros retomados.');
+      if (!car.raw) {
+        car.origin.copy(car.node.position);
+        car.rotation.copy(car.node.quaternion);
+      }
+      respondToImpact(rapier, THREE, world, carColliders, car, dt, vehiclePairs, spec.vehicle_resume[car.id]);
+      // The track starts at the saved state; frame 1 falls lead ticks into it, exactly where the cut was.
+      car.track = {at: Math.round((1 - lead * fps) * 1e9) / 1e9, hz, poses:[[...car.origin.toArray(), ...car.rotation.toArray()]]};
+      car.resuming = true;
+      car.firstSample = -lead;
+      car.nextSample = dt - lead;
+      dynamic.push(car);
+      vehicleTracks[car.id] = car.track;
+      if (car.raw) confirmResume(car);
+    }
     let stepStart = new Map(); // each physical car's velocity just before the last solver step
     const advance = () => {
       const floorCollider = world.getCollider(floorHandle);
@@ -483,8 +545,44 @@ export async function simulateImpacts(spec) {
       });
     };
 
+    let branched = false;
     for (const time of times) {
       while (time - seconds > 1e-10) {
+        // Keep the original solver islands through the last sample used by the cut.
+        // Disable whole bodies, including wheel colliders. Keep the surviving bodies in the same world.
+        if (branch && !branched && seconds + 1e-9 >= branch.seconds) {
+          branched = true;
+          // Disabled in place, an excluded body still reaches the kept cars through the step in this Rapier build
+          // (solver contacts with its disabled colliders, then a hit even outside every collision group). Park it
+          // 10 km below the floor, out of every group, then disable it: same world and solver order, no contact.
+          let parked = 0;
+          const park = body => {
+            body.setTranslation({ x: 0, y: -1e4 - 50 * parked++, z: 0 }, false);
+            if (body.isDynamic()) {
+              body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+              body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+            }
+            body.setEnabled(false);
+          };
+          for (const car of kinematics) if (!branch.keep.has(car.id)) {
+            for (const [handle,id] of carColliders) if (id === car.id) {
+              world.getCollider(handle).setCollisionGroups(0);
+              carColliders.delete(handle);
+            }
+            for (const handle of car.pairHandles) world.getCollider(handle).setCollisionGroups(0);
+            park(car.body);
+            car.excluded = true;
+          }
+          for (const [id, prop] of active) if (!branch.keep.has(id)) {
+            prop.collider.setCollisionGroups(0);
+            park(prop.body);
+            propByCollider.delete(prop.collider.handle);
+            active.delete(id);
+          }
+          for (let i = pairs.length - 1; i >= 0; i--) {
+            if (pairs[i].some(car => !branch.keep.has(car.id))) pairs.splice(i, 1);
+          }
+        }
         const step = Math.min(time - seconds, dt, ...dynamic.map(car => car.nextSample - seconds));
         const next = seconds + step;
         if (vehicleResponse) {
@@ -498,7 +596,7 @@ export async function simulateImpacts(spec) {
         world.timestep = step;
         const withinTake = seconds < visibleEnd - 1e-10;
         const candidates = vehicleResponse && (!vehiclePairs || withinTake)
-          ? kinematics.filter(car => !car.track && nearSolid(car, active, step)) : [];
+          ? kinematics.filter(car => (!branched || branch.keep.has(car.id)) && !car.track && nearSolid(car, active, step)) : [];
         const motions = pairs.length && withinTake && kinematics.some(car => !car.track)
           ? new Map(kinematics.map(car => [car, carStep(THREE, car, step)])) : null;
         const carContacts = motions
@@ -560,16 +658,48 @@ export async function simulateImpacts(spec) {
         markImpacts(next);
         seconds = next;
         for (const car of dynamic) if (seconds >= car.nextSample - 1e-10) {
+          car.resuming = false;
+          // Cache pivot velocity at source-frame boundaries. Rapier reports COM velocity.
+          // Sparse samples keep the sidecar small and independent of editorial timing.
+          const index = car.track.poses.length;
+          const frame = car.track.at + index * fps / hz;
+          if (Math.abs(frame - Math.round(frame)) < 1e-7 || seconds >= visibleEnd - 1e-10) {
+            const spin = new THREE.Vector3().copy(car.body.angvel());
+            const offset = new THREE.Vector3().copy(car.body.translation()).sub(car.body.worldCom());
+            const v = offset.crossVectors(spin, offset).add(car.body.linvel());
+            const samples = car.track.pivot_motion ??= {};
+            samples[index] = [v.x,-v.z,v.y,spin.x,-spin.z,spin.y].map(x => Math.round(x*1e7)/1e7);
+          }
+          // Rapier's own linvel (centre of mass) and angvel, unrounded, beside the raw pose of the same index: the first
+          // tick after the handover, then the tick each whole source frame falls in. Source time only: the sidecar stays
+          // the same under any clock.
+          if (index === 1 || Math.ceil(frame - 1e-9) < frame + fps / hz - 1e-9 || seconds >= visibleEnd - 1e-10) {
+            const v = car.body.linvel(), w = car.body.angvel();
+            (car.track.rapier_state ??= {})[index] = [v.x, v.y, v.z, w.x, w.y, w.z];
+          }
           car.track.poses.push(samplePose(car.body));
           car.nextSample = car.firstSample + car.track.poses.length * dt;
+          if (car.raw) confirmResume(car);
         }
       }
       seconds = time;
       const { edits, captures } = schedule.get(time);
       // Capture the parent pose first at a shared boundary; the edited pose then starts without interpolation.
-      for (const segment of captures) if (segment.body) segment.track.poses.push(samplePose(segment.body));
+      for (const segment of captures) if (segment.body) {
+        const {body,track} = segment;
+        const index = track.poses.length;
+        const frame = track.at + index * fps / hz;
+        if (index && (Math.abs(frame-Math.round(frame)) < 1e-7 || seconds >= visibleEnd-1e-10)) {
+          const w = new THREE.Vector3().copy(body.angvel());
+          const offset = new THREE.Vector3().copy(body.translation()).sub(body.worldCom());
+          const v = offset.crossVectors(w,offset).add(body.linvel());
+          (track.pivot_motion ??= {})[index] = [v.x,-v.z,v.y,w.x,-w.z,w.y];
+        }
+        track.poses.push(samplePose(body));
+      }
       for (const segment of edits) {
         const id = segment.entry.id;
+        if (branched && !branch.keep.has(id)) continue;
         const previous = active.get(id);
         if (previous) {
           propByCollider.delete(previous.collider.handle);
@@ -577,12 +707,20 @@ export async function simulateImpacts(spec) {
           previous.body = null;
         }
         const [position, rotation] = authoredPose(THREE, segment.entry, segment.event);
-        const grounded = position.y === 0 && !segment.entry.pitch && !segment.entry.roll;
+        const resume = segment.event.at === 1 && spec.prop_resume?.[id];
+        const grounded = !resume && position.y === 0 && !segment.entry.pitch && !segment.entry.roll;
         const desc = rapier.RigidBodyDesc.dynamic().setSleeping(grounded).setCcdEnabled(true).setSoftCcdPrediction(.08)
           .setTranslation(position.x, position.y, position.z).setRotation(rotation)
           .setLinearDamping(.12).setAngularDamping(.45);
         segment.body = world.createRigidBody(desc);
         segment.collider = world.createCollider(segment.shape, segment.body);
+        if (resume) {
+          const [x,y,z] = resume.velocity, [a,b,c] = resume.spin;
+          const spin = new THREE.Vector3(a,c,-b);
+          const offset = new THREE.Vector3().copy(segment.body.worldCom()).sub(position);
+          segment.body.setLinvel(new THREE.Vector3(x,z,-y).add(spin.clone().cross(offset)),true);
+          segment.body.setAngvel(spin,true);
+        }
         if (vehicleResponse) {
           for (const [handle, carId] of carColliders) {
             const contact = segment.collider.contactCollider(world.getCollider(handle), 0);

@@ -17,7 +17,7 @@ import { walkingPhase } from './walking.js';
 import { buildVegetation } from './vegetation.js';
 import { createChoreography, installArticulations } from './choreography.js';
 import { createDepthPass, createClayPreview } from './depth.js';
-import { simulateFlight, flightStateAt } from './flight.js';
+import { simulateFlight, flightStateAt, flightAnchor } from './flight.js';
 import { contactTime, createSoftContact } from './soft-contact.js';
 
 const TO_RADIANS = Math.PI / 180;
@@ -362,7 +362,7 @@ export function buildScene(spec) {
     // Bézier routes are sampled by arc length in ground-path.js; linear routes keep the original code below.
     const groundCurve = groundRoute?.interpolation === 'bezier' ? groundRoute : undefined;
     let groundTrack = groundRoute && !groundCurve ? groundRoute.keyframes : undefined;
-    if (!(entry.keyframes?.length || groundTrack || groundCurve)) return null;
+    if (!(entry.keyframes?.length || groundTrack || groundCurve || Object.hasOwn(spec.vehicle_resume ?? {}, entry.id))) return null;
     const track = prepareTrack({
       location: entry.location ?? [0, 0, 0],
       rotation_z: entry.rotation_z ?? 0,
@@ -383,7 +383,7 @@ export function buildScene(spec) {
         return { ...point, travelled };
       });
     } else if (axles.length) {
-      let travelled = 0;
+      let travelled = entry.initial_wheel_distance ?? 0;
       track.forEach((pose, index) => {
         const previous = track[index - 1];
         if (previous) {
@@ -610,7 +610,9 @@ export function buildScene(spec) {
     return THREE.MathUtils.lerp(distances[sample.index], distances[sample.next], sample.fraction);
   }
 
+  const wheelTravel = new Map();
   function drawVehicleImpacts(at) {
+
     const active = impactDraft ?? (poseDrafts.size ? undefined : publishedImpacts);
     for (const [id, track] of Object.entries(active?.vehicle_tracks ?? {})) {
       const record = animated.get(id);
@@ -621,7 +623,8 @@ export function buildScene(spec) {
       const incoming = sampleRedirect(record.redirects, track.at)?.distance ?? record.groundAt(track.at)?.travelled
         ?? frameAt(record.track, track.at, record.smooth).travelled ?? 0;
       const offsets = motion.get(id)?.offsets;
-      const distance = incoming + (offsets ? wheelDistanceOffset(offsets, track.at) : 0) + vehicleWheelDistance(track, sample);
+      const distance = (spec.vehicle_resume?.[id]?.wheel_distance ?? 0) + incoming + (offsets ? wheelDistanceOffset(offsets, track.at) : 0) + vehicleWheelDistance(track, sample);
+      wheelTravel.set(id, distance);
       for (const axle of record.axles) axle.group.rotation[axle.axis ?? 'z'] = -distance / (axle.radius * record.object.scale.x);
     }
   }
@@ -694,6 +697,7 @@ export function buildScene(spec) {
   const walkStates = new Map();
   const capturedWalks = [...placed.values()].filter(({entry}) => entry.captured_walk?.length);
   function draw(frame) {
+    wheelTravel.clear();
     const sourceFrame = sourceFrameAt(frame, fps, speedWindows);
     choreography.resetObjects();
     const at = roundSource(sourceFrame);
@@ -718,7 +722,9 @@ export function buildScene(spec) {
         object.position.z = -redirect.position[1];
         object.rotation.y = redirect.yaw;
       }
-      for (const axle of axles) axle.group.rotation[axle.axis ?? 'z'] = -(redirect?.distance ?? ground?.travelled ?? pose.travelled) / (axle.radius * object.scale.x);
+      const distance = redirect?.distance ?? ground?.travelled ?? pose.travelled;
+      if (axles.length) wheelTravel.set(entry.id,distance);
+      for (const axle of axles) axle.group.rotation[axle.axis ?? 'z'] = -distance / (axle.radius * object.scale.x);
       if (walker && !entry.captured_walk?.length) {
         const walkAt = frame => groundCurve ? sampleGroundPath(groundCurve, frame) : frameAt(walkTrack, frame, smooth);
         const walk = groundCurve ? ground : walkAt(objectFrame);
@@ -736,6 +742,7 @@ export function buildScene(spec) {
       if (record?.axles.length) {
         object.rotation.y += motionHeadingOffset(positionAt, offsets, sourceFrame);
         const distance = wheelDistanceOffset(offsets, sourceFrame);
+        wheelTravel.set(id,(wheelTravel.get(id) ?? 0)+distance);
         for (const axle of record.axles) axle.group.rotation[axle.axis ?? 'z'] -= distance / (axle.radius * object.scale.x);
       }
     }
@@ -885,6 +892,7 @@ export function buildScene(spec) {
     getRouteHandover: id => routeTrack(id)?.at,
     getWalkState: id => walkStates.get(id)?.slice(),
     getRouteTrack: routeTrack,
+    getWheelTravel: id => wheelTravel.get(id) ?? 0,
     getRedirectNodeFrames(id) {
       const redirect = animated.get(id)?.redirects.at(-1);
       return redirect ? [redirect.at, ...redirect.segments.map(segment => segment.to.frame)] : [];
@@ -938,7 +946,9 @@ export function buildScene(spec) {
     },
     getDropObject: () => dropObject?.object,
     getSoftContactState: () => softContactState,
-    getFlightState: () => flightState && { ...flightState, touchdown_seconds: flight.touchdown?.seconds },
+    getFlightAnchor: seconds => flightAnchor(flight, seconds),
+    getFlightState: () => flightState && { ...flightState,
+      touchdown_seconds: flight.touchdown ? flight.touchdown.seconds - (flight.offset ?? 0) : undefined },
     inspectCarry: () => carrierRig?.userData.inspectCarry(),
     setDropPreview(track = spec.physics_poses, offset = [0, 0, 0]) {
       dropTrack = track;

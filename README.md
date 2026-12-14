@@ -1,8 +1,24 @@
 # LOW POLY DIRECTOR
 
-**v0.14.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.15.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Continuidade física · 0.15.0
+
+Em cenas com voo, abra **Continuar do quadro…** e escolha **Retomar voo**. Escolha o quadro de partida, inclusive o último, e mantenha o objeto em voo na seleção. Pelo MCP use `continue_low_poly_scene` com `mode="flight"`.
+
+A nova cena parte da posição e da velocidade física do instante escolhido. Vento, gravidade, resistência e sustentação permanecem ativos. A câmera e os demais objetos ficam na pose capturada. A duração e os FPS são os da origem. Câmera lenta, congelamento e reverso determinam o instante de partida, e o novo voo avança a 1×. Para emendar sem repetir o quadro do corte, comece o segundo trecho no quadro 2.
+
+O piloto aceita altura inicial de até 100 m e velocidade de até 40 m/s por eixo. Em `flight-1`, escolha um quadro antes do pouso. Em `flight-2`, a retomada preserva a fase, o rumo, a atitude e o relógio dos comandos, inclusive na corrida, frenagem e parada.
+
+Em cenas com reação física de carros, escolha **Retomar carros** (`mode="vehicles"`) depois do impacto. A nova simulação começa a 1×, inclusive se o corte veio de uma montagem em reverso. Os carros selecionados que já têm uma trilha física retomam a velocidade, o giro e a rotação das rodas. Os outros carros seguem o restante das rotas. Peças físicas com eventos de pose mantêm forma, escala, massa e movimento. A câmera e o restante do cenário ficam fixos. A seleção deve incluir pelo menos um carro com um intervalo físico completo.
+
+Confira `summary.contact_history` na resposta de **Retomar carros**. O valor `replayed` indica que o motor reproduziu o histórico de contatos e conferiu as poses na emenda. Na seleção parcial, o motor mantém a participação de todos até o corte. Depois desativa os corpos excluídos, inclusive as rodas, e grava apenas as trilhas selecionadas. Se um carro removido provocaria outra batida, a trajetória muda a partir desse encontro. Para carros que já passaram ao controle da física, a reprodução também aceita cortes fracionários com estado salvo, inclusive a 25 fps e em câmera lenta. Se ainda houver carros dirigidos ou peças físicas, prefira um corte alinhado aos passos da simulação. O valor `restart` indica que a física recomeçou do estado capturado, como pode ocorrer com uma trilha antiga ou um corte entre passos incompatíveis. Nesse caso, confira também a aterrissagem e os contatos seguintes na prévia. A pose inicial pode coincidir mesmo quando a trajetória posterior muda.
+
+As novas trilhas registram velocidade e giro nos passos de 240 Hz que coincidem com quadros-fonte inteiros e no último passo. Nos cortes fracionários, os carros podem retomar do estado salvo do Rapier e simular os passos até o corte. Se as trilhas tiverem instantes de partida incompatíveis, houver peças com eventos de pose fora da grade ou faltar o estado salvo, o motor usa as velocidades do pivô ou estima o movimento pelo intervalo anterior. O limite de retomada é 150 m/s e 50 rad/s. Durante a colisão as forças podem mudar em poucos milissegundos. Aterrissagens após choques fortes são sensíveis ao ponto de corte. Para manter a sequência de quadros já simulados, prefira **Movimento e câmera**.
+
+Trocar a câmera preserva as trilhas físicas da retomada. Rotas curvas e desvios são convertidos em até 240 keyframes. O primeiro quadro repete o instante do corte. Para manter a duração ao montar, entre no quadro 2 da continuação.
 
 ## Continuar uma cena
 
@@ -397,4 +413,4 @@ Para gerar referências locais, chame `export_low_poly_timeline_guides` com `pro
 
 O MCP expõe `get_low_poly_timeline`, `save_low_poly_timeline` e `export_low_poly_timeline`. A gravação e a exportação exigem a versão lida em `expected_version`. A exportação local grava um MP4 em **montagens** dentro do projeto. Esta etapa admite uma montagem por projeto, até 100 trechos, 1800 quadros no total, resolução e FPS comuns.
 
-Também ficam em aberto a retomada de forças físicas após o último quadro capturado, a transferência de danos permanentes e a continuidade de atuações complexas. A 0.14.0 trabalha com as poses e os movimentos já registrados.
+Continuam em aberto a transferência de danos permanentes e a continuidade de atuações complexas.

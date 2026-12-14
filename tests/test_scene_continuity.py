@@ -205,3 +205,96 @@ def test_simultaneous_continuations_publish_once(workspace, capture):
     assert len({r["scene_id"] for r in results}) == 1
     assert sum(bool(r.get("already")) for r in results) == 1
     assert len(capture[0]) == 1 and len(scenes()) == 2
+
+
+def test_resume_flight_at_last_frame(workspace):
+    src = create("queda", animation=dict(frames=25, fps=24), width=320,height=180,
+                 objects=[dict(id="bola",kind="sphere",location=[0,0,12])],
+                 flight=dict(object_id="bola",velocity=[2,0,0],drag_per_meter=0))
+    args = dict(scene_id=src["scene_id"],base_revision=src["revision"],frame=25,mode="flight")
+    with pytest.raises(Exception,match="Inclua"):
+        call("continue_low_poly_scene",**args,object_ids=[])
+    result = call("continue_low_poly_scene",**args)
+    path = server.revision_path("default",result["scene_id"],result["revision"])
+    scene = SceneSpec.model_validate(server.read_json(path/"scene.json"))
+    assert scene.flight.velocity == pytest.approx([2,0,-9.81])
+    assert scene.objects[0].location == pytest.approx([2,0,7.095])
+    assert scene.animation.frames == 25
+    assert call("audit_low_poly_continuity",scene_id=result["scene_id"])["unchanged"]
+
+
+def test_controlled_flight_chain(workspace):
+    example = Path(__file__).parents[1] / "examples/extreme-voo-controlado.json"
+    src = asyncio.run(server.create_low_poly_scene(SceneSpec.model_validate_json(example.read_text())))
+    for frame, phase in [(9, "runway"), (33, "airborne"), (41, "rollout"), (30, "stopped")]:
+        src = call("continue_low_poly_scene", scene_id=src["scene_id"], base_revision=src["revision"],
+                   frame=frame, mode="flight")
+        path = server.revision_path("default", src["scene_id"], src["revision"])
+        scene = SceneSpec.model_validate(server.read_json(path / "scene.json"))
+        assert scene.flight.resume.phase == phase
+        assert call("audit_low_poly_continuity", scene_id=src["scene_id"])["unchanged"]
+
+
+def test_controlled_resume_rejects_inconsistent_ground_state():
+    example = Path(__file__).parents[1] / "examples/extreme-voo-controlado.json"
+    data = json.loads(example.read_text())
+    flight = data["flight"]
+    flight["resume"] = dict(phase="stopped", pitch=0, bank=0, command_time=3)
+    flight["velocity"] = [2, 0, 0]
+    with pytest.raises(ValueError, match="repouso"):
+        SceneSpec.model_validate(data)
+    flight["resume"]["phase"] = "rollout"
+    flight["velocity"] = [2, 0, 1]
+    with pytest.raises(ValueError, match="vertical"):
+        SceneSpec.model_validate(data)
+
+
+def test_resume_vehicle_at_last_frame(workspace):
+    example = Path(__file__).parents[1] / "examples/fio-de-ariadne.json"
+    src = asyncio.run(server.create_low_poly_scene(SceneSpec.model_validate_json(example.read_text())))
+    args = dict(scene_id=src["scene_id"], base_revision=src["revision"], mode="vehicles")
+    with pytest.raises(Exception, match="após o impacto"):
+        call("continue_low_poly_scene", **args, frame=2)
+    with pytest.raises(Exception, match="Inclua"):
+        call("continue_low_poly_scene", **args, frame=97, object_ids=[])
+    result = call("continue_low_poly_scene", **args, frame=97, object_ids=["azul"])
+    path = server.revision_path("default", result["scene_id"], result["revision"])
+    data = server.read_json(path / "scene.json")
+    assert result["summary"]["contact_history"] == "replayed"
+    assert set(data["vehicle_resume"]) == {"azul"}
+    assert data["vehicle_resume"]["azul"]["velocity"][0] < 0
+    tracks = server.read_json(path / "impact-poses.json")["vehicle_tracks"]
+    assert set(tracks) == {"azul"} and tracks["azul"]["at"] == 1
+    poses = tracks["azul"]["poses"]
+    assert poses[-1][0] < poses[0][0] - .5
+    assert call("audit_low_poly_continuity", scene_id=result["scene_id"])["unchanged"]
+    data["vehicle_impact_response"] = False
+    with pytest.raises(ValueError, match="reação ligada"):
+        SceneSpec.model_validate(data)
+
+
+def test_box_continues_without_second_contact(workspace):
+    src = create("caixa", width=320, height=180, animation=dict(frames=97, fps=24),
+                 vehicle_impact_response=True, objects=[
+                     dict(id="azul", kind="car", variant="sedan", location=[-12,0,0],
+                          keyframes=[dict(frame=97, location=[12,0,0])]),
+                     dict(id="caixa", kind="cube")],
+                 pose_events=dict(caixa=[dict(at=1,location=[0,0,0])]))
+    args = dict(scene_id=src["scene_id"], base_revision=src["revision"], mode="vehicles", frame=40)
+    result = call("continue_low_poly_scene", **args)
+    assert result["summary"]["contact_history"] == "replayed"
+    def load(revision):
+        path = server.revision_path("default",revision["scene_id"],revision["revision"])
+        return server.read_json(path/"impact-poses.json")["tracks"]["caixa"][0]
+    ref, resumed = load(src), load(result)
+    assert resumed["poses"][:200] == ref["poses"][390:590]
+    assert "impact_at" not in resumed
+    changed = call("revise_low_poly_scene",scene_id=result["scene_id"],base_revision=result["revision"],
+                   changes={"camera":{"location":[0,-10,3],"target":[0,0,0]}})
+    assert load(changed) == resumed
+    partial = call("continue_low_poly_scene", **args, object_ids=["azul"])
+    assert partial["summary"]["contact_history"] == "replayed"
+    folder = server.revision_path("default",partial["scene_id"],partial["revision"])
+    impacts = server.read_json(folder/"impact-poses.json")
+    assert impacts["tracks"] == {}
+    assert set(impacts["vehicle_tracks"]) == {"azul"}

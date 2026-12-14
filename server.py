@@ -130,7 +130,7 @@ mcp = MCPServer(
         "material de observação. Use get_low_poly_reference para ler um rascunho. Se a fala corrige "
         "uma cena, informe a cena e a revisão em uso. O plano aceita um brief inteiro ou guia por etapas. "
         "Preencha você os campos que a conversa permite inferir. Responda a discussões e propostas no chat. "
-        "Crie outra cena apenas quando solicitado. Para continuar de um quadro em outra cena, use continue_low_poly_scene com a revisão de origem, timeline video ou scene, mode pose ou motion (até 240 quadros, sem nova simulação). Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
+        "Crie outra cena apenas quando solicitado. Para continuar de um quadro em outra cena, use continue_low_poly_scene com a revisão de origem, timeline video ou scene, mode pose ou motion (até 240 quadros, sem nova simulação). Para retomar carros após o impacto, use mode vehicles. Para retomar flight-1 no ar ou flight-2 inclusive no piso, use mode flight a 1× com câmera fixa. Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
         "Para criar uma cena a partir de uma descrição, use compose_low_poly_scene: o motor escolhe o ambiente, "
         "gera detalhes recorrentes, câmera e prévia, e devolve uma revisão visual. Para um assunto fora dos "
         "modelos internos, envie subjects com o mínimo de identidade e posição; use create_low_poly_scene "
@@ -647,6 +647,8 @@ def vehicle_response_blocker(spec: SceneSpec) -> str | None:
     if spec.preset != "studio":
         return "A reação do carro só vale no cenário Estúdio."
     cars = driven_cars(spec)
+    if spec.vehicle_resume:
+        return None
     if vehicle_pair(spec, cars):
         return ("A cena tem ritmo individual, que não convive com a física de impactos; remova o ritmo "
                 "individual antes de ligar a reação do carro.") if spec.object_speed_windows else None
@@ -721,9 +723,14 @@ def validated_impacts(data: object, spec: SceneSpec) -> dict:
     if not isinstance(vehicles, dict) or (vehicles and not spec.vehicle_impact_response) or not set(vehicles) <= cars:
         raise ValueError("A simulação de impactos devolveu uma reação de carro fora do contrato.")
     last = source_end(spec.animation) + 1e-6
-    if not all(isinstance(track, dict) and isinstance(track.get("at"), (int, float)) and 1 <= track["at"] <= last
-               for track in vehicles.values()):
-        raise ValueError("A reação do carro precisa começar num quadro-fonte dentro do take.")
+    for key, track in vehicles.items():
+        at = track.get("at") if isinstance(track, dict) else None
+        resume = spec.vehicle_resume.get(key)
+        # Only a raw-state track can include the integration steps leading up to frame one.
+        if type(at) not in (int, float) or not (1 <= at <= last or (
+                resume and resume.state and resume.lead_ticks and at < 1
+                and abs(at - (1 - resume.lead_ticks * spec.animation.fps / IMPACT_HZ)) < 1e-6)):
+            raise ValueError("A reação do carro precisa começar num quadro-fonte dentro do take.")
     collisions = data.get("vehicle_collisions", [])
     if not isinstance(collisions, list) or (collisions and not vehicle_pair(spec, cars)):
         raise ValueError("A simulação devolveu colisões entre carros fora do contrato.")
@@ -745,6 +752,14 @@ def validated_impacts(data: object, spec: SceneSpec) -> dict:
         if (not isinstance(segment, dict) or not isinstance(segment.get("at"), (int, float)) or segment.get("hz") != IMPACT_HZ
                 or not isinstance(poses, list) or not poses):
             raise ValueError("A simulação de impactos devolveu um trecho inválido.")
+        for field in ("pivot_motion", "rapier_state"):
+            motion = segment.get(field, {})
+            if not isinstance(motion, dict) or any(
+                    not isinstance(k, str) or not k.isdecimal() or len(k) > 6 or not 0 < int(k) < len(poses)
+                    or not isinstance(v, list) or len(v) != 6
+                    or any(type(x) not in (int, float) or not math.isfinite(x) for x in v)
+                    for k, v in motion.items()):
+                raise ValueError("O registro de velocidade e giro do carro é inválido.")
         total += len(poses)
         for pose in poses:
             if (not isinstance(pose, list) or len(pose) != 7
@@ -839,7 +854,7 @@ def build_revision(
     direction: RecordedDirection | None = None,
     *, require_current: bool = False, appearance_request_id: str | None = None,
     capture_preview: bool = False, allow_choreography_change: bool = False, rebaseline_choreography: bool = False,
-    baked_from: Path | None = None,
+    baked_from: Path | None = None, continued_impacts: dict | None = None,
 ) -> dict:
     # An approved scene takes no new revision; checked again below, under the publication lock.
     scene_catalog.guard(sys.modules[__name__], project, scene_id)
@@ -862,6 +877,14 @@ def build_revision(
         previous_data = read_json(parent_path / "scene.json")
         if previous_data.get("choreography"):
             previous_spec = SceneSpec.model_validate(previous_data)
+        if spec.vehicle_resume and previous_data.get("vehicle_resume"):
+            # Preserve the contact history when only the shot or appearance changes.
+            def physical_inputs(data):
+                fields = ("objects", "vehicle_resume", "prop_resume", "pose_events", "route_redirects",
+                          "motion_offsets", "ground_paths", "vehicle_impact_response", "animation")
+                return {k:data.get(k) for k in fields}
+            if physical_inputs(previous_data) == physical_inputs(spec.model_dump(mode="json")):
+                editorial_base = parent_path
         old_edit = previous_data.get("animation", {}).get("editorial_reverse")
         new_edit = spec.animation.model_dump(mode="json").get("editorial_reverse")
         if old_edit != new_edit:
@@ -898,7 +921,10 @@ def build_revision(
             write_json(stage / "direction.json", record)
         baked = {}
         build_args = []
-        if editorial_base is not None:
+        if continued_impacts is not None:
+            write_json(stage / "impact-poses.json", validated_impacts(continued_impacts, spec))
+            build_args.extend(("--impacts", str(stage / "impact-poses.json")))
+        elif editorial_base is not None:
             for file, option in ((revision_physics_path(editorial_base, required=True) if spec.physics_drop else None, "--physics"),
                                  (revision_impacts_path(editorial_base), "--impacts")):
                 if file is not None:

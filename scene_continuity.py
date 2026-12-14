@@ -27,7 +27,7 @@ KEYS = ("version", "etag", "scenes", "scenes_truncated", "archived_scene_count")
 
 Selection = Annotated[list[Slug], Field(max_length=250)]
 Timeline = Literal["video", "scene"]
-Mode = Literal["pose", "motion"]
+Mode = Literal["pose", "motion", "flight", "vehicles"]
 Frame = Annotated[int, Field(strict=True, ge=1, le=7200)]
 Request = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 
@@ -72,9 +72,15 @@ def _validated(api, result, source: SceneSpec, frame: int, timeline: str, mode: 
     if changed:
         raise api.Refusal(INCOMPATIBLE + " A continuação mudou " + ", ".join(changed) + " da cena de origem.")
     total = source.animation.frames
-    expected = total if mode == "pose" else min(MOTION_MAX_FRAMES, total - frame + 1)
+    expected = total if mode != "motion" else min(MOTION_MAX_FRAMES, total - frame + 1)
+    if mode == "flight":
+        if not source.flight or not continued.flight or continued.flight.model_copy(
+                update={"velocity": source.flight.velocity, "resume": source.flight.resume}) != source.flight or (
+                    continued.flight.model == "flight-2" and not continued.flight.resume):
+            raise api.Refusal(INCOMPATIBLE + " A retomada deve preservar as forças do voo.")
     if continued.animation.frames != expected:
-        raise api.Refusal(INCOMPATIBLE + f" O modo {'pose' if mode == 'pose' else 'movimento'} deve conservar "
+        label = {'pose': 'pose', 'motion': 'movimento', 'flight': 'retomada de voo', 'vehicles': 'retomada dos carros'}[mode]
+        raise api.Refusal(INCOMPATIBLE + f" O modo {label} deve conservar "
                           f"{expected} quadros; a captura trouxe {continued.animation.frames}.")
     summary = result["summary"]
     for key, expected in (("frame", frame), ("timeline", timeline), ("mode", mode)):
@@ -122,6 +128,11 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
             raise api.Refusal("Escolha IDs distintos que existam na revisão de origem.")
         if spec.soft_contact and len(selected.intersection(spec.soft_contact.actors)) == 1:
             raise api.Refusal("Para preservar o contato, selecione os dois atores ou retire ambos.")
+    if mode == "flight":
+        if not spec.flight:
+            raise api.Refusal("Retomar voo exige flight-1 ou flight-2.")
+        if object_ids is not None and spec.flight.object_id not in selected:
+            raise api.Refusal("Inclua o objeto em voo na seleção.")
     total = spec.animation.frames
     if not 1 <= frame <= total:
         raise api.Refusal(f"Escolha um quadro {'do vídeo' if timeline == 'video' else 'da cena'} entre 1 e {total}.")
@@ -140,9 +151,10 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
     with tempfile.TemporaryDirectory(prefix="low-poly-continuity-") as folder:
         spec_file, output = Path(folder) / "scene.json", Path(folder) / "continuity.json"
         spec_file.write_text(json.dumps(drawn, ensure_ascii=False), encoding="utf-8")
+        selection = ("--selected", json.dumps(object_ids)) if mode == "vehicles" and object_ids is not None else ()
         try:
             api.run_node(SCRIPT, "--spec", str(spec_file), "--frame", str(frame), "--timeline", timeline,
-                         "--mode", mode, "--output", str(output), timeout=TIMEOUT)
+                         "--mode", mode, "--output", str(output), *selection, timeout=TIMEOUT)
         except RuntimeError as error:
             raise api.Refusal("A continuidade não pôde ser capturada: " + str(error).strip()[:500]) from error
         try:
@@ -150,6 +162,14 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
         except (OSError, ValueError):
             raise api.Refusal(INCOMPATIBLE + " O arquivo de saída está ausente ou ilegível.") from None
     continued, summary = _validated(api, result, spec, frame, timeline, mode)
+    if mode == "vehicles":
+        tracks = drawn.get("impact_poses", {}).get("vehicle_tracks", {})
+        if not continued.vehicle_resume or continued.vehicle_resume.keys() - tracks.keys():
+            raise api.Refusal(INCOMPATIBLE + " A retomada exige trilhas físicas salvas.")
+        if object_ids is not None:
+            continued.vehicle_resume = {k:v for k,v in continued.vehicle_resume.items() if k in selected}
+            if not continued.vehicle_resume:
+                raise api.Refusal("Inclua um carro com reação física já iniciada no quadro escolhido.")
     if object_ids is not None:
         continued.objects = [obj for obj in continued.objects if obj.id in selected]
         if continued.soft_contact and not selected.intersection(continued.soft_contact.actors):
@@ -159,7 +179,10 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
         continued = SceneSpec.model_validate(continued.model_dump(mode="json"))
     new_id = f"{continued.name[:34]}-{uuid4().hex[:12]}"
     try:
-        described = api.build_revision(project, new_id, continued, capture_preview=True)
+        extra = {}
+        if mode == "vehicles" and result.get("baked_impacts"):
+            extra["continued_impacts"] = api.validated_impacts(result["baked_impacts"], continued)
+        described = api.build_revision(project, new_id, continued, capture_preview=True, **extra)
     except (ValueError, RuntimeError) as error:
         raise api.Refusal("A continuação não pôde ser publicada: " + str(error).splitlines()[0][:300]) from error
     origin = {"kind": "continuation", "scene_id": scene_id, "revision": base_revision, "frame": frame,
@@ -218,6 +241,8 @@ def register(mcp, api):
     ) -> dict:
         """Cria uma cena nova e independente que continua outra a partir de um quadro. A origem não muda.
         timeline=video conta os quadros do vídeo final, depois da montagem; scene, os quadros de tela antes dela.
+        mode=vehicles retoma carros, rotas e peças físicas a 1× após impacto. Leve todos para preservar a cadeia de contatos.
+        mode=flight retoma flight-1 no ar ou flight-2 inclusive no piso com a velocidade física original a 1×, câmera e demais objetos fixos.
         mode=pose começa na pose do quadro e mantém a duração original; motion conserva até 240 quadros de
         movimento a partir dele, inclusive, e não vale no último quadro. object_ids seleciona objetos, [] leva só ambiente e câmera. Omita para todos."""
         return await asyncio.to_thread(continue_scene, api, project, scene_id, base_revision, frame, timeline,

@@ -137,6 +137,7 @@ class ProjectAssetVersion(SceneData):
 
 
 class SceneObject(SceneData):
+    initial_wheel_distance: float = Field(0, ge=-100000, le=100000, exclude_if=lambda value: not value)
     captured_walk: list[tuple[Annotated[float, Field(ge=0)], bool]] | None = Field(
         None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
         description="Passada capturada por quadro local (distância e estado de movimento). Limpe ao substituir a caminhada.")
@@ -269,6 +270,40 @@ class FlightControl(SceneData):
     bank: Annotated[float, Field(ge=-40, le=40)] = 0
 
 
+RapierState = tuple[float, float, float, float, float, float, float, float, float, float, float, float, float]
+
+
+class VehicleResume(SceneData):
+    """World-space pivot velocity (m/s), angular velocity (rad/s), signed wheel travel (m).
+
+    state, when present, is Rapier's own state saved lead_ticks (240 Hz) before the cut, in engine axes (y up):
+    pose x, y, z, qx, qy, qz, qw, then centre-of-mass linvel and angvel. The continuation restarts from it exactly."""
+    velocity: tuple[float, float, float]
+    spin: tuple[float, float, float]
+    wheel_distance: float = Field(0, ge=-100000, le=100000)
+    state: RapierState | None = Field(None, exclude_if=lambda value: value is None)
+    lead_ticks: float = Field(0, ge=0, le=241, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if not math.hypot(*self.velocity) <= 150 or not math.hypot(*self.spin) <= 50:
+            raise ValueError("Escolha outro quadro. A retomada aceita até 150 m/s e 50 rad/s.")
+        if self.state is None and self.lead_ticks:
+            raise ValueError("O avanço da retomada exige o estado salvo da simulação.")
+        if self.state is not None and (abs(math.hypot(*self.state[3:7]) - 1) > 1e-3
+                                       or not math.hypot(*self.state[7:10]) <= 150 or not math.hypot(*self.state[10:]) <= 50):
+            raise ValueError("O estado salvo da retomada é inválido. Capture o corte de novo.")
+        return self
+
+
+class FlightResume(SceneData):
+    tick_fraction: float = Field(0, ge=0, lt=1, exclude_if=lambda value: not value)
+    phase: Literal["runway", "airborne", "rollout", "stopped"]
+    command_time: Annotated[float, Field(ge=0, le=120)]
+    pitch: Annotated[float, Field(ge=-15, le=20)]
+    bank: Annotated[float, Field(ge=-40, le=40)]
+
+
 class Flight(SceneData):
     """Deterministic Studio flight in authored X/Y/Z coordinates."""
 
@@ -279,6 +314,7 @@ class Flight(SceneData):
     gravity: Annotated[float, Field(ge=1, le=20)] = 9.81
     drag_per_meter: Annotated[float, Field(ge=0, le=.10)] = .02
     lift_per_meter: Annotated[float, Field(ge=0, le=.12)] = 0
+    resume: FlightResume | None = Field(None, exclude_if=lambda value: value is None)
     controls: list[FlightControl] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
     thrust: Annotated[float, Field(ge=0, le=20)] | None = Field(None, exclude_if=lambda value: value is None)
     brake: Annotated[float, Field(ge=.5, le=20)] | None = Field(None, exclude_if=lambda value: value is None)
@@ -293,7 +329,7 @@ class Flight(SceneData):
             times = [control.at for control in self.controls]
             if not times or times[0] != 0 or any(a >= b for a, b in zip(times, times[1:])):
                 raise ValueError("Declare comandos em segundos-fonte crescentes, começando em zero.")
-        elif self.controls or self.thrust is not None or self.brake is not None:
+        elif self.resume or self.controls or self.thrust is not None or self.brake is not None:
             raise ValueError("Comandos, propulsão e frenagem exigem o modelo flight-2.")
         return self
 
@@ -580,6 +616,8 @@ class SceneSpec(SceneData):
     depth: "DepthSettings | None" = Field(None, exclude_if=lambda value: value is None)
     physics_drop: Slug | None = Field(None, exclude_if=lambda value: value is None, description="ID da caixa na prova de física em estúdio.")
     physics_carry: PhysicsCarry | None = Field(None, exclude_if=lambda value: value is None)
+    prop_resume: dict[Slug, VehicleResume] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    vehicle_resume: dict[Slug, VehicleResume] = Field(default_factory=dict, exclude_if=lambda value: not value)
     flight: Flight | None = Field(None, exclude_if=lambda value: value is None)
     soft_contact: SoftContact | None = Field(None, exclude_if=lambda value: value is None)
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] = Field(
@@ -627,6 +665,30 @@ class SceneSpec(SceneData):
         if sum(len(part.vertices) for obj in self.objects for part in obj.parts) > 64_000:
             raise ValueError("Use até 64.000 vértices somando todas as malhas autorais da cena.")
         objects_by_id = {obj.id: obj for obj in self.objects}
+        for key in self.prop_resume:
+            obj = objects_by_id.get(key)
+            events = self.pose_events.get(key)
+            if (not self.vehicle_resume or not obj or obj.kind not in IMPACT_SOLIDS
+                    or not events or events[0].at != 1):
+                raise ValueError("A peça retomada exige um evento físico no primeiro quadro e um carro retomado.")
+        if self.vehicle_resume:
+            if (self.preset != "studio" or not self.vehicle_impact_response or self.choreography
+                    or self.physics_drop or self.physics_carry or self.flight):
+                raise ValueError("Retomar carros exige Estúdio com reação ligada e sem outra simulação.")
+            for key in self.vehicle_resume:
+                car = objects_by_id.get(key)
+                if (not car or car.kind != "car" or car.keyframes or object_path_key(key) in self.ground_paths
+                        or key in self.motion_offsets or key in self.route_redirects):
+                    raise ValueError("O carro retomado precisa existir sem rota, ajustes ou keyframes.")
+                if state := self.vehicle_resume[key].state:
+                    # The saved pose, advanced by the lead, is where the car stands in this scene (engine axes: y up).
+                    if self.vehicle_resume[key].lead_ticks > 240 / self.animation.fps + 1:
+                        raise ValueError("O estado salvo da retomada está mais de um quadro antes do corte.")
+                    lead = self.vehicle_resume[key].lead_ticks / 240
+                    # Coarse gate (the impact simulation checks frame 1 exactly): speed, spin and up to 200 g over the lead.
+                    reach = (math.hypot(*state[7:10]) + 10 * math.hypot(*state[10:])) * lead + 1000 * lead ** 2 + .05
+                    if math.dist((state[0], -state[2], state[1]), car.location) > reach:
+                        raise ValueError("O estado salvo da retomada não confere com a posição do carro. Capture o corte de novo.")
         if contact := self.soft_contact:
             self.validate_soft_contact(contact, objects_by_id)
         if flight := self.flight:
@@ -641,7 +703,13 @@ class SceneSpec(SceneData):
             height = body.location[2]
             if body.pitch or body.roll or not 0 <= height <= 100 or (height == 0 and not controlled):
                 raise ValueError("O voo começa nivelado até 100 m. Apenas flight-2 pode começar no piso.")
-            if height == 0 and any(flight.velocity):
+            if resume := flight.resume:
+                if resume.phase != "airborne" and (height or flight.velocity[2] or resume.pitch or resume.bank):
+                    raise ValueError("A retomada no piso exige altura, velocidade vertical e inclinações nulas.")
+                if ((resume.phase == "stopped" and any(flight.velocity))
+                        or (resume.phase == "rollout" and not any(flight.velocity))):
+                    raise ValueError("Confira a velocidade de frenagem ou repouso.")
+            elif height == 0 and any(flight.velocity):
                 raise ValueError("A corrida de decolagem começa em repouso no piso.")
             if body.parts and min(part.vertices[index][2] for part in body.parts for face in part.faces for index in face) != 0:
                 raise ValueError("A base da malha de voo precisa ficar no Z local igual a zero.")
@@ -1050,7 +1118,7 @@ def impact_bodies(spec: SceneSpec) -> set[str]:
 
 
 def driven_cars(spec: SceneSpec) -> set[str]:
-    return {obj.id for obj in spec.objects if obj.kind == "car" and _travels(spec, obj)}
+    return {obj.id for obj in spec.objects if obj.kind == "car" and (obj.id in spec.vehicle_resume or _travels(spec, obj))}
 
 
 def vehicle_pair(spec: SceneSpec, cars: set[str]) -> bool:
@@ -1061,7 +1129,7 @@ def vehicle_pair(spec: SceneSpec, cars: set[str]) -> bool:
 def impact_pair(spec: SceneSpec) -> bool:
     """Physical impacts between a driven car and an edited solid, or between two opted-in cars in Studio."""
     cars = driven_cars(spec)
-    return ((spec.preset == "studio" and bool(cars) and bool(impact_bodies(spec)))
+    return bool(spec.vehicle_resume) or ((spec.preset == "studio" and bool(cars) and bool(impact_bodies(spec)))
             or (spec.vehicle_impact_response and vehicle_pair(spec, cars)))
 
 

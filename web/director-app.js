@@ -1151,6 +1151,27 @@ function describeContinuation() {
   const picking = panel['continue-selection'].value === 'some';
   panel['continue-objects'].hidden = !picking;
   panel['continue-objects'].required = picking;
+  if (panel['continue-mode'].value === 'vehicles') {
+    const included = panel['continue-selection'].value === 'all' || (picking &&
+      Array.from(panel['continue-objects'].selectedOptions).some(o => sceneSpec.impact_poses?.vehicle_tracks?.[o.value]));
+    panel['continue-submit'].disabled = !included;
+    panel['continue-note'].textContent = included
+      ? 'Após a colisão, carros e peças físicas continuam a 1× com câmera fixa. Leve todos para preservar a cadeia de impactos. Se retirar objetos ou cortar entre passos físicos, a trajetória pode mudar.'
+      : 'Inclua um carro com reação física.';
+    return;
+  }
+  if (panel['continue-mode'].value === 'flight') {
+    const selection = panel['continue-selection'].value;
+    const included = selection === 'all' || (picking && Array.from(panel['continue-objects'].selectedOptions)
+      .some(o => o.value === sceneSpec.flight?.object_id));
+    panel['continue-submit'].disabled = !included;
+    panel['continue-note'].textContent = included
+      ? sceneSpec.flight.model === 'flight-2'
+        ? 'A corrida, o voo ou a frenagem continuam a 1×. Câmera e demais objetos ficam fixos.'
+        : 'Escolha um quadro antes do pouso. O voo segue a 1× com a velocidade física, mesmo em reverso ou câmera lenta. Câmera e demais objetos ficam fixos.'
+      : 'Inclua o objeto em voo na seleção.';
+    return;
+  }
   panel['continue-submit'].disabled = motion && remaining < 2;
   panel['continue-note'].textContent = motion
     ? remaining < 2 ? 'Escolha um quadro anterior para manter o movimento.'
@@ -1163,6 +1184,10 @@ panel['continue-scene'].onclick = () => {
   pause();
   continuationSource = {project, sceneId, revision, frames, scope};
   panel['continue-form'].reset();
+  panel['continue-mode'].querySelector('[value="vehicles"]').hidden =
+    !Object.keys(sceneSpec.impact_poses?.vehicle_tracks ?? {}).length;
+  panel['continue-mode'].querySelector('[value="flight"]').hidden =
+    !sceneSpec.flight;
   panel['continue-source'].textContent = sceneManager.titleFor(sceneId, sceneSpec?.name) + ' · ' + frames + ' quadros';
   panel['continue-objects'].replaceChildren(...sceneSpec.objects.map(obj => new Option(obj.id, obj.id)));
   panel['continue-frame'].max = frames;

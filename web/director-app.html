@@ -122,6 +122,8 @@
         <label>Quadro inicial<input type="number" required min="1" step="1" id="continue-frame"></label>
         <label>Conteúdo<select id="continue-mode">
           <option value="pose">Pose fixa e câmera</option>
+          <option value="vehicles" hidden>Retomar carros · física a 1×</option>
+          <option value="flight" hidden>Retomar voo · física a 1×</option>
           <option value="motion">Movimento e câmera · até 240 quadros</option>
         </select></label>
         <label>Levar para a continuação<select id="continue-selection">

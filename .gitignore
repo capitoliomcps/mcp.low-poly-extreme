@@ -1,8 +1,8 @@
 .env
 .env.*
 !.env.example
-.venv/
-node_modules/
+.venv
+node_modules
 __pycache__/
 output/
 projects/

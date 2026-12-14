@@ -1,4 +1,11 @@
-# LOW-POLY Extreme v0.14.0
+# LOW-POLY Extreme v0.15.0
+
+- Use **Continuar do quadro** para retomar o voo livre ou controlado em outra cena, com velocidade, vento e comandos preservados.
+- Retome carros após o impacto, inclusive em colisões em cadeia. A seleção parcial preserva o histórico até o corte e isola os corpos retirados.
+- Confira no monitor a continuação, monte o MP4 e exporte a guia Clay com os eventos da nova sequência.
+- O MCP informa `replayed` quando consegue reproduzir o histórico e `restart` quando precisa reiniciar a física. Em reinícios de impactos extremos, confira a trajetória após o corte. O movimento pode divergir, especialmente na aterrissagem.
+
+## Versão anterior · v0.14.0
 
 - Monte trechos de cenas com revisões fixas, ajuste os limites em quadros e reordene as miniaturas. A montagem aceita até 100 trechos e 1800 quadros com resolução e FPS comuns.
 - Compare até quatro câmeras sincronizadas e corte no quadro exibido. Escolha corte seco, fusão ou passagem pelo preto ou branco.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { engine } from '../scripts/node-scene.mjs';
-import { capture } from '../scripts/capture-continuity.mjs';
+import { capture, replayEncounter } from '../scripts/capture-continuity.mjs';
 const runtime = await engine();
 const spec = {
   name:'sample',preset:'studio', animation:{fps:24,frames:300,
@@ -82,5 +82,194 @@ test('walk and run keep the skeletal phase, including a cut mid-stride',async()=
     a.draw(i+1); b.draw(i<16?20-i:6+i);
     const expected=bones(b);
     assert.ok(bones(a).every((x,j)=>Math.abs(x-expected[j])<1e-7));
+  }
+});
+
+test('flight resumes source velocity through slow motion and reverse, then advances in real time', async () => {
+  const src = structuredClone(spec);
+  src.objects = [{id:'ball',kind:'sphere',location:[0,0,12]}];
+  src.flight = {object_id:'ball',velocity:[3,1,0],wind:[2,-1],drag_per_meter:.02,lift_per_meter:.01};
+  const {scene,summary} = await capture(src,5,'video','flight',runtime);
+  assert.equal(summary.scene_frame,21);
+  assert.equal(summary.source_frame,11);
+  const a = runtime.buildScene(src), b = runtime.buildScene(scene);
+  a.draw(21);
+  b.draw(1);
+  assert.deepEqual(a.getFlightState().velocity,b.getFlightState().velocity);
+  assert.deepEqual(a.getFlightState().position,b.getFlightState().position);
+  const reference = runtime.buildScene({...src,animation:{frames:300,fps:24}});
+  for (let i=0;i<36;i++) {
+    reference.draw(11+i);
+    b.draw(1+i);
+    const p = reference.getFlightState().position;
+    assert.ok(b.getFlightState().position.every((v,j)=>Math.abs(v-p[j])<1e-8));
+  }
+  await assert.rejects(capture(src,300,'scene','flight',runtime),/antes do toque/);
+  await assert.rejects(capture(spec,1,'scene','flight',runtime),/flight-1/);
+});
+
+test('controlled flight resumes runway, turn, braking and rest without restarting commands', async()=>{
+  const src = JSON.parse(await readFile(new URL('../examples/extreme-voo-controlado.json',import.meta.url)));
+  const original = runtime.buildScene(src);
+  for(const [cut,phase] of [[9,'runway'],[41,'airborne'],[81,'rollout'],[110,'stopped']]){
+    const {scene} = await capture(src,cut,'scene','flight',runtime);
+    assert.equal(scene.flight.resume.phase,phase);
+    const resumed = runtime.buildScene(scene);
+    for(let f=cut; f<=121; f++){
+      original.draw(f); resumed.draw(f-cut+1);
+      const a=original.getFlightState(), b=resumed.getFlightState();
+      assert.equal(b.phase,a.phase);
+      for(const key of ['position','velocity'])
+        assert.ok(a[key].every((v,i)=>Math.abs(v-b[key][i])<1e-8),phase+' '+key+' '+f);
+      const id = src.flight.object_id;
+      assert.ok(1-Math.abs(original.getSceneObject(id).quaternion.dot(resumed.getSceneObject(id).quaternion))<1e-8);
+    }
+  }
+});
+
+test('controlled flight uses the source clock for a fractional cut in reverse',async()=>{
+  const src = JSON.parse(await readFile(new URL('../examples/extreme-voo-controlado.json',import.meta.url)));
+  src.animation.speed_windows = [{start:0,end:4,rate:.73}];
+  src.animation.editorial_reverse = {start_frame:20,end_frame:60};
+  const {scene} = await capture(src,29,'video','flight',runtime);
+  const original=runtime.buildScene(src), resumed=runtime.buildScene(scene);
+  original.draw(51);
+  resumed.draw(1);
+  assert.deepEqual(original.getFlightState().position,resumed.getFlightState().position);
+  assert.deepEqual(original.getFlightState().velocity,resumed.getFlightState().velocity);
+  assert.equal(scene.flight.resume.command_time,50*.73/16);
+  assert.equal(scene.animation.speed_windows,undefined);
+});
+
+test('vehicle cut preserves rebound, yaw, wheel phase and damping in the next second',async()=>{
+  const {simulateImpacts} = await import('../scripts/simulate-impacts.mjs');
+  for (const offset of [0,1.3]) {
+    const src=JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+    src.objects[1].location[1]=src.objects[1].keyframes[0].location[1]=offset;
+    src.impact_poses=await simulateImpacts(src);
+    // Older revisions contain only the sampled poses.
+    if (!offset) for (const track of Object.values(src.impact_poses.vehicle_tracks)) delete track.pivot_motion;
+    src.animation.editorial_reverse={start_frame:30,end_frame:70};
+    const {scene}=await capture(src,55,'video','vehicles',runtime);
+    const state=scene.vehicle_resume.azul;
+    if(offset) assert.ok(state.spin[2]>.4);
+    else assert.ok(state.velocity[0]<-1);
+    assert.ok(state.wheel_distance>5);
+    scene.impact_poses=await simulateImpacts(scene);
+    const a=runtime.buildScene(src), b=runtime.buildScene(scene);
+    for(let i=0;i<=24;i++){
+      a.draw(45+i); b.draw(1+i);
+      for(const id of ['azul','coral']){
+        const x=a.getSceneObject(id),y=b.getSceneObject(id);
+        assert.ok(x.position.distanceTo(y.position)<(i ? .002 : 1e-7));
+        assert.ok(x.quaternion.angleTo(y.quaternion)<.002);
+        assert.ok(Math.abs(a.getWheelTravel(id)-b.getWheelTravel(id))<.002);
+      }
+    }
+    const pose=await capture(scene,10,'scene','pose',runtime);
+    assert.equal(pose.scene.vehicle_resume,undefined);
+  }
+});
+
+test('stress: 36 cuts across speeds, lateral offsets and rebound phases',async()=>{
+  const {simulateImpacts} = await import('../scripts/simulate-impacts.mjs');
+  const fixture = await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url));
+  for (const speed of [3,6,12,25]) for (const offset of [0,.5,1.3]) {
+    const src = JSON.parse(fixture);
+    src.animation.frames=121;
+    src.objects[1].location[1]=src.objects[1].keyframes[0].location[1]=offset;
+    for (const car of src.objects)
+      car.keyframes[0].location[0]=car.location[0]-Math.sign(car.location[0])*4*speed;
+    src.impact_poses=await simulateImpacts(src);
+    const a=runtime.buildScene(src);
+    const at=src.impact_poses.vehicle_tracks.azul.at;
+    for(const delta of [1,4,16]){
+      const cut=Math.ceil(at)+delta;
+      const {scene}=await capture(src,cut,'scene','vehicles',runtime);
+      scene.impact_poses=await simulateImpacts(scene);
+      const b=runtime.buildScene(scene);
+      for(let i=0;i<=24;i++){
+        a.draw(cut+i); b.draw(i+1);
+        for (const id of ['azul','coral']){
+          const x=a.getSceneObject(id), y=b.getSceneObject(id);
+          const info=JSON.stringify({id,speed,offset,delta,i});
+          assert.ok(x.position.distanceTo(y.position)<.01,info);
+          assert.ok(x.quaternion.angleTo(y.quaternion)<.01,info);
+        }
+      }
+    }
+  }
+});
+
+test('mixed collisions preserve a third driver and moving solid with contact history',async()=>{
+  const {simulateImpacts}=await import('../scripts/simulate-impacts.mjs');
+  const src=JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+  src.objects.push({...src.objects[0],id:'verde',location:[-22,0,0],keyframes:[{frame:97,location:[-2,0,0],rotation_z:0}]});
+  src.impact_poses=await simulateImpacts(src);
+  assert.ok(src.impact_poses.vehicle_tracks.verde.at>46);
+  const continued = await capture(src,46,'scene','vehicles',runtime);
+  const impacts=await simulateImpacts(continued.scene);
+  assert.ok(impacts.vehicle_collisions.some(e=>e.b==='verde' && Math.abs(e.at-24.9)<.2));
+  const baked = await replayEncounter(src,continued);
+  assert.equal(baked.vehicle_collisions[0].at,24.9);
+  assert.equal(baked.vehicle_collisions.length,1);
+  await capture(src,46,'scene','vehicles',runtime,['azul','coral']);
+  await capture(src,85,'scene','vehicles',runtime);
+  src.objects=[{...src.objects[0],location:[-12,0,0],keyframes:[{frame:97,location:[12,0,0],rotation_z:0}]},
+    {id:'caixa',kind:'cube',location:[0,0,0]}];
+  src.pose_events={caixa:[{at:1,location:[0,0,0],rotation_z:0}]};
+  src.impact_poses=await simulateImpacts(src);
+  for(const cut of [40,46]){
+    const result=await capture(src,cut,'scene','vehicles',runtime);
+    const live=await simulateImpacts(result.scene);
+    assert.ok(live.tracks.caixa[0].poses[50][0]>live.tracks.caixa[0].poses[0][0]+.25);
+    const replay=await replayEncounter(src,result);
+    assert.deepEqual(replay.tracks.caixa[0].poses.slice(0,50),src.impact_poses.tracks.caixa[0].poses.slice((cut-1)*10,(cut-1)*10+50));
+    assert.equal(replay.tracks.caixa[0].impact_at,undefined);
+  }
+  await capture(src,46,'scene','vehicles',runtime,['azul']);
+});
+
+test('25 fps runway cuts preserve departure and wind-driven glide on the original integration grid',async()=>{
+  const src=JSON.parse(await readFile(new URL('../examples/extreme-voo-controlado.json',import.meta.url)));
+  src.animation={fps:25,frames:251};
+  Object.assign(src.flight,{wind:[-10,5],lift_per_meter:.12});
+  const ref=runtime.buildScene(src);
+  let current=src;
+  for (let cut=1;cut<=3;cut++) {
+    current=(await capture(current,2,'scene','flight',runtime)).scene;
+    const view=runtime.buildScene(current);
+    for(let i=1;i<=251-cut;i++){
+      ref.draw(i+cut); view.draw(i);
+      const a=ref.getFlightState(), b=view.getFlightState();
+      assert.equal(a.phase,b.phase);
+      assert.ok(a.position.every((x,k)=>Math.abs(x-b.position[k])<1e-8));
+      assert.ok(Math.abs(a.attitude.pitch-b.attitude.pitch)<1e-8);
+    }
+  }
+});
+
+test('full history preserves both cars through an off-centre landing at 35 m/s', async () => {
+  const {simulateImpacts} = await import('../scripts/simulate-impacts.mjs');
+  const src = JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json', import.meta.url)));
+  for (const [i, car] of src.objects.entries()) {
+    const x = i ? 70 : -70;
+    car.location = [x, i * .5, 0];
+    car.keyframes[0].location = [-x, i * .5, 0];
+  }
+  src.impact_poses = await simulateImpacts(src);
+  const result = await capture(src, 55, 'scene', 'vehicles', runtime);
+  result.scene.impact_poses = await replayEncounter(src, result);
+  assert.ok(result.scene.impact_poses);
+  const original = runtime.buildScene(src);
+  const resumed = runtime.buildScene(result.scene);
+  for (let frame = 55; frame <= src.animation.frames; frame++) {
+    original.draw(frame);
+    resumed.draw(frame - 54);
+    for (const {id} of src.objects) {
+      const a = original.getSceneObject(id), b = resumed.getSceneObject(id);
+      assert.ok(a.position.distanceTo(b.position) < 1e-6, id + ' position ' + frame);
+      assert.ok(a.quaternion.angleTo(b.quaternion) < 1e-6, id + ' rotation ' + frame);
+    }
   }
 });
