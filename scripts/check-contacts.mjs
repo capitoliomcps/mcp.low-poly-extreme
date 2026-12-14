@@ -1,3 +1,4 @@
+import { loadPairTrack } from './load-pair-track.mjs';
 // Contact check: which scene objects pass through each other, and when.
 // Authored paths can overlap. The studio pilot also reads the revision’s simulated poses.
 // Compare oriented boxes using the same scene evaluator as the panel and exporter.
@@ -177,6 +178,7 @@ async function main() {
   if (!values.spec) throw new Error('Uso: node scripts/check-contacts.mjs --spec scene.json [--clearance 0.3]');
   const clearance = Math.max(0, Math.min(5, Number(values.clearance) || 0));
   const spec = JSON.parse(await readFile(values.spec, 'utf8'));
+  loadPairTrack(spec, values.spec);
   if (values.physics) spec.physics_poses = JSON.parse(await readFile(values.physics, 'utf8'));
   if (values.impacts) spec.impact_poses = JSON.parse(await readFile(values.impacts, 'utf8'));
   const carry = spec.physics_carry;
@@ -225,6 +227,8 @@ async function main() {
   const pairs = [];
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
+      // A directed pair is audited from physical contacts, not overlapping actor envelopes.
+      if (spec.body_interaction) continue;
       if (items[i].moving || items[j].moving) pairs.push([items[i], items[j], [], [], { volume: 0, frame: 0 }]);
     }
   }
@@ -372,6 +376,10 @@ async function main() {
     return Math.max(0, ...samples.map(({actual, expected}) =>
       Math.hypot(...actual.map((value, axis) => value - expected[axis]))));
   }
+  const interaction = spec.body_interaction && {
+    actors:spec.body_interaction.actors, samples:0, peak_force_n:0, peak_impulse_ns:0,
+    max_penetration_m:0, floor_m:[0,0], phases:[[],[]], contact_frames:0,
+  };
   const floor = {samples:0, max_penetration_m:0, max_compression_m:0, supported_frames:0};
   const palms = { contact_frames: 0, max_palm_gap_m: 0, max_palm_lateral_offset_m: 0,
     max_axial_overlap_m: 0, peak_compression: 0 };
@@ -379,6 +387,19 @@ async function main() {
     view.draw(frame);
     updatePose();
     const seconds = (view.getCameraPose().source_frame - 1) / fps;
+    if (interaction) {
+      const state = view.getPairState();
+      if (!state) throw Error('A interação ainda não possui trilhas. Publique a cena no MCP.');
+      interaction.samples++;
+      interaction.peak_force_n = Math.max(interaction.peak_force_n, state.force_n);
+      interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, state.impulse_ns);
+      interaction.max_penetration_m = Math.max(interaction.max_penetration_m, state.penetration_m);
+      interaction.contact_frames += Number(state.force_n > 0);
+      for (let i=0; i<2; i++) {
+        interaction.floor_m[i] = Math.max(interaction.floor_m[i], state.floor_m[i]);
+        if (interaction.phases[i].at(-1) !== state.phases[i]) interaction.phases[i].push(state.phases[i]);
+      }
+    }
     const fall=view.getFallState();
     if(fall && fall.phase!=='gait'){
       floor.samples++;
@@ -492,6 +513,22 @@ async function main() {
         ...(inside ? { worst_frame: worst.frame, worst_seconds: +((worst.frame - 1) / fps).toFixed(3), overlap_m: worst.depth } : {}) });
     }
     for (const run of intervals(near, fps)) report.near_misses.push({ a: a.id, b: b.id, ...run });
+  }
+  if (interaction) {
+    // A pressure peak can fall entirely between video frames. Include the
+    // source samples only for the full take, never events outside a cut.
+    const pair = spec.body_interaction;
+    if (!pair.captured_seconds) {
+      const metrics = pair.track.metrics ?? {};
+      interaction.max_joint_drift_m = metrics.max_joint_drift_m ?? 0;
+      interaction.max_penetration_m = Math.max(interaction.max_penetration_m, metrics.max_penetration_m ?? 0);
+      for (const sample of pair.track.samples) {
+        interaction.peak_force_n = Math.max(interaction.peak_force_n, sample.force_n);
+        interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, sample.impulse_ns);
+        interaction.max_penetration_m = Math.max(interaction.max_penetration_m, sample.penetration_m);
+      }
+    }
+    report.body_interaction = interaction;
   }
   if(spec.fall) report.floor_contact=floor;
   if (anchors) report.carry_anchors = anchors;

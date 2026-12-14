@@ -24,6 +24,20 @@ def timing(animation, first, last):
     return [x for _,x in frames],runs
 
 
+def pair_phases(pair, clock, fps):
+    """Sample the visible order, including retimed cuts and reverse playback."""
+    times = pair.captured_seconds
+    for frame in clock:
+        if times:
+            i = max(0, min(frame - 1, len(times) - 1))
+            k = int(i)
+            seconds = times[k] + (i-k)*(times[min(k+1, len(times)-1)]-times[k])
+        else:
+            seconds = (frame-1)/fps
+        index = min(len(pair.track.samples)-1, max(0, int((seconds-pair.at)*60+1e-7)))
+        yield pair.track.samples[index].phases
+
+
 def write_guides(api, plan, out, model, look):
     tools = runpy.run_path(str(Path(__file__).parent/"scripts/video-guide.py"))
     label = tools["PROVIDERS"][model][0].format(n=1)
@@ -62,6 +76,8 @@ def write_guides(api, plan, out, model, look):
         action += ". Follow the visible framing and action frame by frame."
         if subjects:
             action += " Scene elements: "+subjects+"."
+        if spec.body_interaction:
+            action += " Preserve both actors, visible contacts, balance and momentum. Do not repeat the interaction at a cut."
         if spec.fall:
             action += " Match the visible body motion, momentum and floor contacts. Do not restart a fall at a cut."
         if contact := spec.soft_contact:
@@ -86,6 +102,15 @@ def write_guides(api, plan, out, model, look):
                          "Freeze the full image" if not rate else
                          f"Play {'backward' if rate<0 else 'forward'} at {abs(rate):g}×")
             cue(run["first"]-1,f"{direction} for {(run['last']-run['first'])/fps:.3f} s.")
+        if spec.body_interaction and spec.body_interaction.track:
+            pair = spec.body_interaction
+            previous = None
+            for j, phases in enumerate(pair_phases(pair, clock, fps)):
+                if previous is not None and previous != phases:
+                    changes = [f"{actor} ({phase})" for actor, old, phase in zip(pair.actors, previous, phases)
+                               if phase != old]
+                    cue(j, "Follow the visible change of support for " + ", ".join(changes) + ".")
+                previous = phases
         if impacts := api.revision_impacts_path(path):
             saved = api.read_json(impacts)
             hits = list(saved.get("vehicle_collisions",[]))

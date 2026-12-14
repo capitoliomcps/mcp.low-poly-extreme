@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pairView } from './pair-view.js';
 import { floorContact } from './floor-contact.js';
 import { SEGMENTS, applySegmentPoses } from './body-segments.js';
 import { captureBodyState, restoreBodyState } from './body-state.js';
@@ -511,6 +512,8 @@ export function buildScene(spec) {
     rotateObject(object, entry);
   }
   const applySoftContact = createSoftContact(spec.soft_contact, placed);
+  const drawPair = pairView(spec.body_interaction, placed, fps);
+  let pairState;
   const fall = spec.fall;
   const falling = fall?.track && placed.get(fall.actor).object;
   const restBody = falling && captureBodyState(falling);
@@ -802,6 +805,7 @@ export function buildScene(spec) {
     }
     if (applySoftContact) softContactState = applySoftContact(contactTime(spec.soft_contact, sourceFrame, fps));
     choreography.applyObjects(sourceFrame);
+    if (drawPair) pairState = drawPair(sourceFrame);
     if(falling) drawFall(sourceFrame);
     for (const { entry, object } of placed.values()) {
       const action = entry.actor?.seated_action;
@@ -917,6 +921,7 @@ export function buildScene(spec) {
   return { scene, camera, draw, setGroundPath, cameraKey, width, height, fps, frames,
     getSceneObject: id => placed.get(id)?.object,
     getRouteHandover: id => routeTrack(id)?.at,
+    getPairState: () => pairState,
     getFallState: () => fallState,
     getWalkState: id => walkStates.get(id)?.slice(),
     getRouteTrack: routeTrack,

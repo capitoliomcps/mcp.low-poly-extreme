@@ -126,6 +126,8 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
         selected = set(object_ids)
         if len(selected) != len(object_ids) or selected - {obj.id for obj in spec.objects}:
             raise api.Refusal("Escolha IDs distintos que existam na revisão de origem.")
+        if spec.body_interaction and set(spec.body_interaction.actors) != selected:
+            raise api.Refusal("Selecione os dois atores para preservar a interação corporal.")
         if spec.soft_contact and len(selected.intersection(spec.soft_contact.actors)) == 1:
             raise api.Refusal("Para preservar o contato, selecione os dois atores ou retire ambos.")
     if mode == "flight":
@@ -180,6 +182,8 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
     new_id = f"{continued.name[:34]}-{uuid4().hex[:12]}"
     try:
         extra = {}
+        if spec.body_interaction:
+            extra["pair_source"] = spec.model_dump(mode="json")
         if mode == "vehicles" and result.get("baked_impacts"):
             extra["continued_impacts"] = api.validated_impacts(result["baked_impacts"], continued)
         described = api.build_revision(project, new_id, continued, capture_preview=True, **extra)

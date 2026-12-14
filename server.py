@@ -72,6 +72,7 @@ DIRECTOR_UI = {
     "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
 }
 EXAMPLES = {
+    "apoio-em-dupla": "Dois manequins compartilham o apoio e reagem à pressão no Estúdio.",
     "tropeco": "Corrida e perda de apoio no Estúdio.",
     "cidade-em-movimento": "Rua facetada com moto, piloto, tráfego, andaime e câmera contínua.",
     "observatorio-das-mares": "Arquitetura costeira desenhada com planos facetados e materiais próprios.",
@@ -418,7 +419,7 @@ def validated_scene(data: dict) -> SceneSpec:
     except ValidationError as error:
         animation = data.get("animation")
         has_edit = isinstance(animation, dict) and animation.get("editorial_reverse")
-        if not data.get("object_speed_windows") and not has_edit and not data.get("flight") and not data.get("fall"):
+        if not data.get("object_speed_windows") and not has_edit and not data.get("flight") and not data.get("fall") and not data.get("body_interaction"):
             raise
         messages = [item["msg"].removeprefix("Value error, ") for item in error.errors()]
         raise Refusal(" ".join(dict.fromkeys(messages))) from error
@@ -876,16 +877,59 @@ def describe_revision(path: Path) -> dict:
     return result
 
 
+def pair_inputs(scene: dict) -> dict:
+    # Camera, materials and editorial timing never affect the source simulation.
+    return {
+        "controls": {k: v for k, v in scene["body_interaction"].items() if k not in ("track", "captured_seconds")},
+        "rigs": [(o["id"], o["actor"]["model"], o["location"], o["rotation_z"]) for o in scene["objects"]],
+    }
+
+
+def bake_pair(spec: SceneSpec, file: Path, source: dict | None = None) -> SceneSpec:
+    data = spec.model_dump(mode="json")
+    config = data["body_interaction"]
+    previous = (source or {}).get("body_interaction")
+    same = previous and pair_inputs(data) == pair_inputs(source)
+    if config.get("captured_seconds"):
+        if not same or config.get("track") != previous.get("track"):
+            raise Refusal("A interação capturada exige o par e a trilha originais. Edite a física na cena de origem.")
+        return spec
+    if (same and previous.get("track") and not previous.get("captured_seconds")
+            and all(data["animation"][k] == source["animation"][k] for k in ("frames", "fps"))):
+        config["track"] = previous["track"]
+    else:
+        config.pop("track", None)
+        write_json(file, data)
+        try:
+            config["track"] = json.loads(run_node("simulate-pair.mjs", str(file), timeout=120))
+        except (ValueError, RuntimeError) as error:
+            raise Refusal(f"Falha ao calcular a interação corporal. {str(error)[:360]}") from error
+    result = validated_scene(data)
+    expected = math.ceil(((spec.animation.frames - 1) / spec.animation.fps - spec.body_interaction.at) * 60) + 1
+    track = result.body_interaction.track
+    if track is None:
+        raise Refusal("O motor não devolveu a trilha conjunta.")
+    payload = track.model_dump(mode="json", exclude={"digest"})
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    if track.digest and track.digest != digest:
+        raise Refusal("A trilha da dupla mudou. Recalcule a interação na origem.")
+    track.digest = digest
+    if len(track.samples) != expected:
+        raise Refusal("A trilha da dupla não cobre a duração da cena.")
+    return result
+
+
 def build_revision(
     project: str, scene_id: str, spec: SceneSpec, parent: str | None = None,
     direction: RecordedDirection | None = None,
     *, require_current: bool = False, appearance_request_id: str | None = None,
     capture_preview: bool = False, allow_choreography_change: bool = False, rebaseline_choreography: bool = False,
+    pair_source: dict | None = None,
     baked_from: Path | None = None, continued_impacts: dict | None = None,
 ) -> dict:
     # An approved scene takes no new revision; checked again below, under the publication lock.
     scene_catalog.guard(sys.modules[__name__], project, scene_id)
-    if spec.flight or spec.fall:
+    if spec.flight or spec.fall or spec.body_interaction:
         spec = validated_scene(spec.model_dump(mode="json"))
     if spec.animation.editorial_reverse and spec.choreography:
         raise Refusal("A cena tem coreografia protegida. Aplique o reverso em uma cena sem esse contrato.")
@@ -941,6 +985,12 @@ def build_revision(
     with tempfile.TemporaryDirectory(prefix=".building-", dir=path.parent) as staging:
         stage = Path(staging)
         write_json(stage / "scene.json", spec.model_dump(mode="json"))
+        if spec.body_interaction:
+            source = previous_data if parent else pair_source
+            if baked_from is not None:
+                source = read_json(baked_from / "scene.json")
+            spec = bake_pair(spec, stage / "scene.json", source)
+            write_json(stage / "scene.json", spec.model_dump(mode="json"))
         if spec.fall and not spec.fall.captured_seconds:
             data = spec.model_dump(mode="json")
             data["fall"]["track"] = json.loads(run_node("simulate-fall.mjs", str(stage / "scene.json"), timeout=90))
@@ -1787,6 +1837,12 @@ async def revise_low_poly_scene(
     data = read_json(base / "scene.json")
     previous_ids = {obj["id"] for obj in data["objects"]}
     updates = changes.model_dump(mode="json", exclude_unset=True) if changes else {}
+    if changes and changes.body_interaction is not None:
+        previous_pair = data.get("body_interaction") or {}
+        if previous_pair.get("captured_seconds"):
+            raise Refusal("Altere a interação na origem. A continuação preserva os dois corpos gravados.")
+        updates["body_interaction"] = {**previous_pair, **updates["body_interaction"]}
+        updates["body_interaction"].pop("track", None)
     if changes and changes.animation is not None:
         patch = updates["animation"]
         if "editorial_reverse" in changes.animation.model_fields_set and changes.animation.editorial_reverse is None:
@@ -2982,6 +3038,8 @@ def draft_contact_report(scene: dict, clearance: float, impacts: dict | None = N
     """The same check and the same wording for a draft scene that was never published."""
     with tempfile.TemporaryDirectory(prefix="low-poly-draft-") as temporary:
         spec = Path(temporary) / "scene.json"
+        if scene.get("body_interaction") and not scene["body_interaction"].get("track"):
+            scene = bake_pair(validated_scene(scene), spec).model_dump(mode="json")
         spec.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")
         extra = []
         if impacts:
@@ -3102,6 +3160,18 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
         )
         if not palms_ok:
             report["summary"].append("Contato dirigido fora da tolerância. Confira a duração do toque e aproxime os atores ou ajuste o ponto de contato.")
+    if pair := report.get("body_interaction"):
+        palms_ok = (palms_ok and pair["samples"] > 0 and pair["max_penetration_m"] <= .005
+                    and pair.get("max_joint_drift_m", 0) < .002 and max(pair["floor_m"]) <= .003)
+        report["summary"] = [
+            f"Interação de {pair['actors'][0]} e {pair['actors'][1]} em {pair['samples']} quadros. "
+            f"Força máxima de {pair['peak_force_n']:.2f} N. Penetração entre atores de "
+            f"{1000*pair['max_penetration_m']:.2f} mm e no piso de {1000*max(pair['floor_m']):.2f} mm."
+        ]
+        if "max_joint_drift_m" in pair:
+            report["summary"].append(f"Desvio máximo das articulações de {1000*pair['max_joint_drift_m']:.2f} mm (limite de 2 mm).")
+        if not palms_ok:
+            report["summary"].append("Interação fora da tolerância. Revise a pressão e o apoio.")
     if floor := report.get("floor_contact"):
         palms_ok = palms_ok and floor["max_penetration_m"] <= .003
         report["summary"].append(f"Queda com {floor['samples']} quadros físicos. Penetração máxima no piso de {1000*floor['max_penetration_m']:.2f} mm.")
@@ -3110,6 +3180,9 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
     report["method"] = ("Caixas aproximadas: a caixa orientada de cada objeto e a caixa alinhada aos eixos precisam se "
                         "sobrepor no mesmo quadro. Formas côncavas, terreno em malha e peças articuladas podem acusar "
                         "contato sem toque real; confira o quadro indicado antes de afirmar.")
+    if pair:
+        report["method"] = ("Interação corporal por quadro da cena. Trilha conjunta para os dois atores e "
+                            "distância residual ao piso por ator. Limites de 5 mm entre corpos e 3 mm no piso.")
     if hz := report.get("between_frames_sample_hz"):
         report["method"] += (f" Entre quadros, as poses são amostradas a até {hz} Hz no tempo-fonte. "
                              "A varredura das caixas estima contato em trechos de translação. "
@@ -3687,6 +3760,8 @@ async def export_low_poly_scene(
             result["contacts"]["between_frames"] = contacts.get("between_frames", [])
             if "carry_anchors" in contacts:
                 result["contacts"]["carry_anchors"] = contacts["carry_anchors"]
+            if "body_interaction" in contacts:
+                result["contacts"]["body_interaction"] = contacts["body_interaction"]
             if "floor_contact" in contacts:
                 result["contacts"]["floor_contact"] = contacts["floor_contact"]
             if "soft_contact" in contacts:

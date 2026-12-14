@@ -1,8 +1,18 @@
 # LOW-POLY Extreme
 
-**v0.17.2** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.18.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Apoio em dupla · 0.18.0
+
+Carregue `apoio-em-dupla` com `get_low_poly_example`. Publique com `create_low_poly_scene` e abra a revisão no monitor. Os campos de `body_interaction` definem os dois atores em ordem, o início em segundos-fonte (`at`), a ativação individual (`activation`, de 0 a 1), a permissão de passo (`allow_step`), o esforço do primeiro ator em newtons (`push`, de 0 a 450) e o atrito (`friction`, de 0,1 a 2). Parta da disposição do exemplo no piso plano do Estúdio. A cena aceita até 12 segundos e apenas os dois manequins originais.
+
+Com a ativação do exemplo `[1, 0.5]` e atrito 0,8, use 100 N para apoio, 300 N para passo com `allow_step: [false, true]` ou 450 N para queda com `allow_step: [false, false]`. A força aplicada à pelve do primeiro ator dura 0,4 s e respeita o limite de atrito. Os pés ficam ancorados enquanto há apoio. O passo guia uma perna por cinemática inversa e pode alterar o momento total. A compressão local das palmas é visual e o impulso informado considera a componente normal do contato.
+
+A publicação calcula as duas trilhas juntas a 960 Hz. O monitor lê as poses a 60 Hz. Para comparar a direção, altere um controle por vez na origem, publique outra revisão e consulte `check_low_poly_contacts`. A auditoria verifica os limites de 5 mm entre atores e 3 mm no piso por ator. Confira os quadros próximos do pico de esforço e da soltura.
+
+Em `continue_low_poly_scene`, selecione os dois personagens. `pose` mantém o quadro e `motion` copia até 240 quadros do trecho escolhido. Alterações físicas exigem uma nova simulação na origem. As versões anteriores de `fall` e `soft_contact` continuam disponíveis separadamente.
 
 ## Queda articulada · 0.17.0
 

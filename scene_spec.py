@@ -650,6 +650,57 @@ class BodyFall(SceneData):
     captured_seconds: list[Annotated[float, Field(ge=0, le=12)]] | None = Field(None,min_length=1,max_length=240)
 
 
+class PairPoses(SceneData):
+    model: Literal["male", "female"] | None = Field(None, exclude_if=lambda v: v is None)
+    frames: list[Annotated[list[Annotated[float, Field(ge=-2000, le=2000)]],
+                           Field(min_length=119, max_length=119)]] = Field(min_length=2, max_length=721)
+
+    @model_validator(mode="after")
+    def check_rotations(self):
+        for row in self.frames:
+            for i in range(3, 119, 7):
+                if abs(math.hypot(*row[i:i+4]) - 1) > .001:
+                    raise ValueError("Orientação inválida na interação corporal.")
+        return self
+
+
+class PairSample(SceneData):
+    floor_m: tuple[float, float] = (0, 0)
+    palm_force_n: float = Field(0, ge=0)
+    palm_m: tuple[Annotated[float, Field(ge=0, le=.004)], Annotated[float, Field(ge=0, le=.004)]] = (0, 0)
+    phases: tuple[Literal["support", "step", "fall"], Literal["support", "step", "fall"]]
+    force_n: float = Field(ge=0)
+    impulse_ns: float  # Signed projection along the pair axis.
+    penetration_m: float = Field(ge=0)
+
+
+class PairTrack(SceneData):
+    model_config = ConfigDict(serialize_by_alias=True)
+    schema_version: Literal[1] = Field(1, alias="schema")
+    at: float | None = Field(None, exclude_if=lambda v: v is None)
+    push_profile: dict[str, float] = Field(default_factory=dict)
+    tick_hz: Literal[240, 480, 960] = 240
+    sample_hz: Literal[60] = 60
+    point: tuple[float, float, float] = (0, 0, 1.32)
+    axis: tuple[float, float, float] = (1, 0, 0)
+    tracks: dict[Slug, PairPoses] = Field(min_length=2, max_length=2)
+    samples: list[PairSample] = Field(min_length=2, max_length=721)
+    metrics: dict = Field(default_factory=dict)
+    digest: str = ""
+
+
+class BodyInteraction(SceneData):
+    actors: tuple[Slug, Slug]
+    at: float = Field(default=1, gt=0, lt=12)
+    activation: tuple[UnitInterval, UnitInterval] = (1, .5)
+    allow_step: tuple[bool, bool] = (False, True)
+    push: float = Field(default=100, ge=0, le=450)
+    friction: float = Field(default=.8, ge=.1, le=2)
+    captured_seconds: list[Annotated[float, Field(ge=0, le=12)]] | None = Field(
+        None, min_length=1, max_length=240, exclude_if=lambda value: value is None)
+    track: PairTrack | None = Field(None, exclude_if=lambda value: value is None)
+
+
 class SceneSpec(SceneData):
     name: Slug
     seed: Annotated[int, Field(ge=0, le=4_294_967_295, strict=True)] = 1
@@ -680,6 +731,7 @@ class SceneSpec(SceneData):
     vehicle_resume: dict[Slug, VehicleResume] = Field(default_factory=dict, exclude_if=lambda value: not value)
     flight: Flight | None = Field(None, exclude_if=lambda value: value is None)
     soft_contact: SoftContact | None = Field(None, exclude_if=lambda value: value is None)
+    body_interaction: BodyInteraction | None = Field(None, exclude_if=lambda value: value is None)
     fall: BodyFall | None = Field(None, exclude_if=lambda value: value is None)
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value, max_length=64,
@@ -750,6 +802,40 @@ class SceneSpec(SceneData):
                     reach = (math.hypot(*state[7:10]) + 10 * math.hypot(*state[10:])) * lead + 1000 * lead ** 2 + .05
                     if math.dist((state[0], -state[2], state[1]), car.location) > reach:
                         raise ValueError("O estado salvo da retomada não confere com a posição do carro. Capture o corte de novo.")
+        if pair := self.body_interaction:
+            if (self.preset != "studio" or len(self.objects) != 2 or set(pair.actors) != set(objects_by_id)
+                    or len(set(pair.actors)) != 2 or self.soft_contact or self.fall or self.flight
+                    or self.physics_drop or self.physics_carry or self.choreography or self.object_speed_windows
+                    or self.architecture or self.crowds or self.pose_events or self.motion_offsets or self.route_redirects):
+                raise ValueError("A interação corporal exige dois atores distintos no Estúdio, sem outras simulações.")
+            for actor_id in pair.actors:
+                obj = objects_by_id[actor_id]
+                if (obj.kind != "actor" or not obj.actor or obj.actor.model not in {"male", "female"}
+                        or obj.actor.pose != "standing" or obj.actor.motion or obj.actor.seated_action
+                        or obj.captured_walk or obj.keyframes or object_path_key(actor_id) in self.ground_paths
+                        or obj.pitch or obj.roll or obj.location[2] or obj.scale != (1, 1, 1)):
+                    raise ValueError("Use dois manequins originais em pé no piso, sem rotas ou animações individuais.")
+            a, b = (objects_by_id[key] for key in pair.actors)
+            if (a.rotation_z % 360 or b.rotation_z % 360 != 180 or a.location[1] != b.location[1]
+                    or abs(b.location[0] - a.location[0] - .72) > 1e-6):
+                raise ValueError("Posicione o par frente a frente em X, a 0,72 m, com rotações 0 e 180 graus.")
+            duration = (self.animation.frames - 1) / self.animation.fps
+            if pair.track and (
+                    pair.track.at is not None and pair.track.at != pair.at
+                    or any(t.model and t.model != objects_by_id[key].actor.model
+                           for key,t in pair.track.tracks.items() if key in pair.actors)):
+                raise ValueError("A trilha da dupla precisa corresponder aos modelos e ao início da interação.")
+            if pair.push > .9 * pair.friction * 70 * 9.81:
+                raise ValueError("A pressão excede o atrito disponível. Reduza push ou aumente friction.")
+            if pair.captured_seconds:
+                if (not pair.track or len(pair.captured_seconds) not in (1, self.animation.frames)
+                        or max(pair.captured_seconds) > pair.at + (len(pair.track.samples)-1)/60 + 1e-6):
+                    raise ValueError("A continuação exige os tempos e as duas trilhas originais.")
+            elif not pair.at < duration <= 12:
+                raise ValueError("Inicie a interação antes do último quadro. A duração máxima é de 12 segundos.")
+            if pair.track and (set(pair.track.tracks) != set(pair.actors) or any(
+                    len(t.frames) != len(pair.track.samples) for t in pair.track.tracks.values())):
+                raise ValueError("As duas trilhas e os contatos precisam estar sincronizados.")
         if fall := self.fall:
             body = objects_by_id.get(fall.actor)
             if (self.preset != "studio" or len(self.objects)!=1 or self.soft_contact or self.flight
@@ -948,6 +1034,16 @@ class SceneSpec(SceneData):
             raise ValueError("Alinhe os atores no eixo X e marque o contato acima do piso entre eles.")
 
 
+class PairChanges(SceneData):
+    """Only author controls can be edited. Stored poses are managed by the server."""
+    actors: tuple[Slug, Slug] | None = None
+    at: float | None = Field(None, gt=0, lt=12)
+    activation: tuple[UnitInterval, UnitInterval] | None = None
+    allow_step: tuple[bool, bool] | None = None
+    push: float | None = Field(None, ge=0, le=450)
+    friction: float | None = Field(None, ge=.1, le=2)
+
+
 class SceneChanges(SceneData):
     name: Slug | None = None
     seed: Annotated[int, Field(ge=0, le=4_294_967_295, strict=True)] | None = None
@@ -976,6 +1072,7 @@ class SceneChanges(SceneData):
     physics_carry: PhysicsCarry | None = None
     flight: Flight | None = None
     soft_contact: SoftContact | None = None
+    body_interaction: PairChanges | None = None
     fall: BodyFall | None = None
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] | None = Field(
         default=None, max_length=64)
@@ -1229,7 +1326,7 @@ def object_speed_blockers(scene: SceneSpec) -> dict[str, str]:
     no claim about physics under several clocks."""
     if scene.world_profile == "realistic":
         return {obj.id: realistic_speed_rule([]) for obj in scene.objects}
-    if scene.physics_drop or scene.physics_carry or scene.flight:
+    if scene.physics_drop or scene.physics_carry or scene.flight or scene.body_interaction:
         reason = "Cenas de física usam o relógio global; não há ritmo individual."
         return {obj.id: reason for obj in scene.objects}
     if scene.choreography:

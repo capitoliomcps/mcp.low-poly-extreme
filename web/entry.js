@@ -93,7 +93,8 @@ async function start() {
     const flight = viewer.getFlightState();
     const softContact = viewer.getSoftContactState();
     return { frame: current, objects, visible_count: objects.filter((entry) => entry.visible).length,
-      ...(carry && { carry }), ...(flight && { flight }), ...(softContact && { soft_contact: softContact }) };
+      ...(carry && { carry }), ...(flight && { flight }), ...(softContact && { soft_contact: softContact }),
+      ...(viewer.getPairState() && {body_interaction: viewer.getPairState()}) };
   };
   window.lowPolyReady = true;
 }

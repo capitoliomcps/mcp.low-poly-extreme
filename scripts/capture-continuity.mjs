@@ -61,6 +61,8 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   if (!Number.isInteger(frame) || frame < 1 || frame > frames ||
       !['video','scene'].includes(timeline) || !['pose','motion','flight','vehicles'].includes(mode))
     throw Error('Confira o quadro, a montagem e o modo de continuação.');
+  if (spec.body_interaction && selectedIds && !spec.body_interaction.actors.every(id=>selectedIds.includes(id)))
+    throw Error('Selecione os dois atores da interação corporal.');
   if (mode === 'flight' && !spec.flight)
     throw Error('Retomar voo exige flight-1 ou flight-2.');
   const count = mode === 'motion' ? Math.min(240, frames-frame+1) : 1;
@@ -77,6 +79,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   const tracks = new Map(scene.objects.map(o => [o.id, []]));
   const walks = new Map();
   const camera = [];
+  if (scene.body_interaction) scene.body_interaction.captured_seconds = [];
   if (scene.fall) scene.fall.captured_seconds = [];
   if (scene.soft_contact) scene.soft_contact.captured_seconds = [];
   const authored = f => timeline === 'video' ? editorialFrameAt(f, editorial_reverse) : f;
@@ -85,6 +88,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
     const {focus, blur} = view.draw(authored(frame+i));
     const {source_frame, ...shot} = view.getCameraPose();
     sourceFrame ??= source_frame;
+    scene.body_interaction?.captured_seconds.push(contactTime(spec.body_interaction,source_frame,fps));
     scene.fall?.captured_seconds.push(contactTime(spec.fall,source_frame,fps));
     scene.soft_contact?.captured_seconds.push(contactTime(spec.soft_contact,source_frame,fps));
     camera.push({...shot, frame:i+1, focus_distance:focus > 210 ? 0 : focus, depth_of_field:blur});
@@ -105,6 +109,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   const velocities = {};
   for (const obj of scene.objects) {
     const track = tracks.get(obj.id);
+    if (scene.body_interaction) continue; // Fixed rig roots, both skeletons live in the shared track.
     Object.assign(obj, compact(track));
     delete obj.initial_wheel_distance;
     if (walks.has(obj.id)) obj.captured_walk = walks.get(obj.id);

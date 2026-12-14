@@ -1,4 +1,10 @@
-# LOW-POLY Extreme v0.17.2
+# LOW-POLY Extreme v0.18.0
+
+- Experimente o apoio entre dois personagens no Estúdio com o exemplo `apoio-em-dupla`.
+- Confira a resposta de cada ator no monitor e os contatos na auditoria.
+- Continue as duas trilhas em conjunto e preserve a ação na montagem e nas guias Clay.
+
+## Versão anterior · v0.17.2
 
 - No monitor com servidor nativo macOS, use **Adicionar pasta pelo Finder…** ao criar projetos. A escolha acontece no Mac servidor e fica salva para o conector.
 - Autorizar uma pasta permite que os usuários desse conector acessem suas subpastas pelo seletor. Cada instalação precisa autorizar seus próprios locais.

@@ -307,3 +307,40 @@ test('monitor follows a baked fall and reopens the cut',async t=>{
   assert.ok(audit.floor_contact.supported_frames>0);
   assert.deepEqual(errors,[]);
 });
+
+test('shared interaction stays synchronized in the monitor, MP4 cut and Clay guide', async t => {
+  const {call,client} = await connect(t);
+  const scene = await call('get_low_poly_example',{name:'apoio-em-dupla'});
+  Object.assign(scene,{width:320,height:180});
+  const origin = await call('create_low_poly_scene',{scene});
+  const {f,errors,page} = await monitor(t,client);
+  const badge = f.locator('#soft-contact-state');
+  await badge.filter({hasText:'Apoio / Apoio'}).waitFor();
+  await f.locator('#scrubber').evaluate(el=>{
+    el.value='22';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  assert.match(await badge.getAttribute('title'), /body-kun.*body-chan/);
+  assert.ok(await badge.evaluate(el=>document.documentElement.scrollWidth<=innerWidth));
+  if (process.env.PAIR_SCREENSHOT) {
+    await badge.scrollIntoViewIfNeeded();
+    await page.screenshot({path:process.env.PAIR_SCREENSHOT});
+  }
+  await f.locator('#continue-scene').click();
+  await f.locator('#continue-frame').fill('22');
+  await f.locator('#continue-mode').selectOption('motion');
+  await f.locator('#continue-selection').selectOption('all');
+  await f.locator('#continue-submit').click();
+  await f.locator('#scene-origin').filter({hasText:'q22'}).waitFor();
+  const next = await call('get_low_poly_director_state',{scene_id:await f.locator('#scene-select').inputValue()});
+  const pair = next.scene.body_interaction;
+  assert.deepEqual(Object.keys(pair.track.tracks).sort(),[...pair.actors].sort());
+  assert.equal(pair.captured_seconds[0],21/16);
+  const audit = await call('check_low_poly_contacts',{scene_id:next.scene_id,revision:next.revision,clearance:0});
+  assert.equal(audit.body_interaction.samples,44);
+  await compareCut(call,origin,origin,next,10);
+  const pack = await call('export_low_poly_timeline_guides',{expected_version:2});
+  assert.match(await readFile(join(pack.folder,'scene-motion.txt'),'utf8'),/Preserve both actors/);
+  assert.ok(audit.ok, JSON.stringify(audit.summary));
+  assert.deepEqual(errors,[]);
+});

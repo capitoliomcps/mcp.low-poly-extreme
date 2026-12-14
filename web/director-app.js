@@ -750,7 +750,14 @@ function updateTransportReadout() {
   const contactOut = panel['soft-contact-state'];
   const contact = viewer?.getSoftContactState();
   const fall = viewer?.getFallState?.();
-  contactOut.hidden = !contact && !fall;
+  const pair = viewer?.getPairState?.();
+  contactOut.hidden = !contact && !fall && !pair;
+  if (pair) {
+    const labels = {support:'Apoio', step:'Passo', fall:'Queda'};
+    contactOut.value = pair.phases.map(p=>labels[p]).join(' / ') + ' · ' + pair.force_n.toFixed(1) + ' N';
+    contactOut.title = pair.actors.map((actor,i)=>actor+' · '+labels[pair.phases[i]]+
+      ' · piso '+(pair.floor_m[i]*1000).toFixed(2)+' mm').join(' / ');
+  } else contactOut.removeAttribute('title');
   if (fall) contactOut.value = fall.phase==='gait' ? 'Marcha dirigida' : fall.phase==='step' ? 'Passo assistido' : 'Queda articulada · '+fall.seconds.toFixed(2)+' s';
   if (contact) {
     const label = { idle: 'Mãos em repouso', approach: 'Aproximação', contact: 'Contato', separate: 'Separação' };

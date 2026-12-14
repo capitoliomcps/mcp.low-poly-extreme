@@ -1,3 +1,4 @@
+import { loadPairTrack } from './load-pair-track.mjs';
 import { build } from "esbuild";
 import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -62,6 +63,7 @@ async function main() {
   }
 
   const scene = JSON.parse(await readFile(values.spec, "utf8"));
+  loadPairTrack(scene, values.spec);
   await mkdir(values.out, { recursive: true });
   if (scene.physics_drop) {
     scene.physics_poses = values.physics
