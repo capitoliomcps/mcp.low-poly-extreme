@@ -1,4 +1,8 @@
-# LOW-POLY Extreme v0.17.0
+# LOW-POLY Extreme v0.17.1
+
+- O contato bilateral agora limita o recuo de cada tronco conforme o alcance do braço. Isso evita que as palmas se separem perto do limite de extensão.
+
+## Versão anterior · v0.17.0
 
 - Experimente a queda articulada em `tropeco`, com 17 segmentos, pressão local no piso e continuidade de pose e movimento.
 - Compare a ativação dos dois troncos no piloto de contato bilateral entre palmas.

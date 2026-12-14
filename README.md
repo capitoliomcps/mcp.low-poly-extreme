@@ -1,10 +1,10 @@
 # LOW-POLY Extreme
 
-**v0.17.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.17.1** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
-## Queda articulada · 0.17.0
+## Queda articulada · 0.17.1
 
 Carregue `tropeco` por nome e publique com `create_low_poly_scene`. O campo `fall` seleciona o ator, o instante em segundos-fonte (`at`), o pé temporariamente retido (`foot`, L ou R), a ativação global (0 a 1) e o atrito (0 a 2). Use um único manequim original no Estúdio em piso plano por até 12 s. O MCP gera a trilha na publicação. Prévia avulsa sem trilha mostra só a marcha. O monitor, o MP4 e a continuação de pose ou movimento leem a mesma trilha a 60 Hz calculada a 240 Hz. A retomada reproduz a tomada gravada. Para mudar a física, revise a origem.
 
