@@ -16,7 +16,7 @@ const host = `
   export class App {
     constructor() { window.appInstance = this; }
     async connect() {
-      if (window.scenario !== 'idle') this.ontoolresult({ structuredContent: { project_setup: true } });
+      if (window.scenario === 'context') this.ontoolresult({ structuredContent: { project_setup: true } });
     }
     async callServerTool({ name, arguments: args }) {
       if (name === 'list_low_poly_projects') {
@@ -31,6 +31,7 @@ const host = `
         await new Promise(resolve => { window.release = resolve; });
       }
       if (window.failPolls === 'error') throw new Error('MCP sandbox RPC timed out.');
+      if (window.failPolls === 'expired') throw new Error('That approval request is no longer active.');
       if (window.failPolls === 'lost') throw new Error('{"detail":"Widget state not found"}');
       const state = structuredClone(window.hostState);
       state.project = args.project;
@@ -211,12 +212,13 @@ test('a context rejected while a poll is in flight is not overwritten by that po
   const view = await monitor(browser, 'race');
   const frame = view.page.frameLocator('iframe');
   await view.run(5);
-  await frame.locator('#resume-project').waitFor({ state: 'visible' });
-  // Reopening the project already shown keeps the same poll scope.
-  await frame.locator('#existing-project').selectOption('default');
   await view.read('window.holdNext = true; window.rejectContext = true');
   await view.run(1000);
   assert.equal((await view.calls()).length, 2, 'the second poll is waiting for the host');
+  await view.read('document.getElementById("project").click()');
+  await frame.locator('#resume-project').waitFor({ state: 'visible' });
+  // Reopening the project already shown keeps the same poll scope.
+  await frame.locator('#existing-project').selectOption('default');
   await frame.locator('#resume-project').click();
   await frame.locator('#project-start').waitFor({ state: 'hidden' });
   await view.run(5);
@@ -228,4 +230,20 @@ test('a context rejected while a poll is in flight is not overwritten by that po
   await view.run(60000);
   assert.equal((await view.calls()).length, count);
   assert.deepEqual(view.errors, []);
+});
+
+test('project selection pauses reads and expired approvals never retry automatically', async t => {
+  const browser = await launch(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const view = await monitor(browser, 'idle');
+  await view.run(5);
+  const count = (await view.calls()).length;
+  await view.read('document.getElementById("project").click()');
+  await view.run(30000);
+  assert.equal(await view.connection(), 'Escolha o projeto');
+  assert.equal((await view.calls()).length, count);
+  await view.read('window.failPolls = "expired"; document.getElementById("project").click()');
+  await view.run(60000);
+  assert.equal((await view.calls()).length, count + 1);
+  assert.equal(await view.connection(), 'Aprovação expirada · reabra o monitor');
 });

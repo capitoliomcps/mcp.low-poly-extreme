@@ -1,4 +1,10 @@
-# LOW-POLY Extreme v0.19.0
+# LOW-POLY Extreme v0.19.1
+
+- O monitor pausa as consultas automáticas durante a escolha do projeto e interrompe as tentativas quando o ChatGPT informa que a aprovação expirou.
+- O painel identifica o Extreme separadamente do Director. Se um painel antigo continuar aberto, recarregue a conversa.
+- A composição de cenas mantém a classificação de escrita local sem destruição de dados. As permissões do ChatGPT continuam em vigor.
+
+## Versão anterior · v0.19.0
 
 - Experimente o multicontato no Estúdio com `apoio-multiplo`.
 - Confira os contatos simultâneos e o deslizamento no monitor e na auditoria.

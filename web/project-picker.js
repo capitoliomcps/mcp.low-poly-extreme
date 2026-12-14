@@ -1,4 +1,4 @@
-export function attachProjectPicker({ panel, call, currentProject, onOpen, onChange }) {
+export function attachProjectPicker({ panel, call, currentProject, onOpen, onChange, onSetupChange }) {
   let location;
   let selectedParent;
   let selectedDisplay;
@@ -43,6 +43,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     panel.project.setAttribute('aria-expanded', 'true');
     panel['project-start'].hidden = false;
     panel['project-form'].hidden = true;
+    onSetupChange?.();
     existing.disabled = panel['resume-project'].disabled = true;
     existing.replaceChildren();
     startStatus('Carregando projetos…');
@@ -182,6 +183,7 @@ export function attachProjectPicker({ panel, call, currentProject, onOpen, onCha
     panel['project-start'].hidden = true;
     panel['project-form'].hidden = true;
     panel.project.setAttribute('aria-expanded', 'false');
+    onSetupChange?.();
   }
 
   panel.project.addEventListener('click', () => {

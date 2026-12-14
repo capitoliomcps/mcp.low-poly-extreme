@@ -94,7 +94,7 @@ apps = Apps()
 apps.add_resource(FunctionResource(
     uri=DIRECTOR_URI,
     name="low-poly-director-panel",
-    title="LOW POLY DIRECTOR",
+    title="LOW-POLY Extreme · Monitor",
     fn=director_html,
     meta={"ui": {"prefersBorder": False}, "openai/ui": {
         "availableDisplayModes": ["inline", "fullscreen"],
@@ -1806,7 +1806,7 @@ async def generate_low_poly_crowd(
             "crowd": plan, "next_step": "Inspecione os momentos inicial, central e final e use check_low_poly_contacts para o restante da cena."}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def compose_low_poly_scene(
     request: RequestText, project: Slug = "default", name: Slug | None = None,
     setting: Setting = "auto", subjects: list[SceneSubject] | None = None,
@@ -2289,7 +2289,7 @@ async def resolve_low_poly_appearance(
 
 
 @mcp.tool(
-    title="LOW POLY DIRECTOR",
+    title="LOW-POLY Extreme · Monitor",
     meta=DIRECTOR_UI,
     annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
 )

@@ -24,7 +24,7 @@ import { sourceFrameAt } from './motion-offsets.js';
 import { describeTransportClock, editorialFrameAt } from './transport-clock.js';
 import { version } from '../package.json';
 
-const app = new App({ name: 'Low Poly Director', version });
+const app = new App({ name: 'LOW-POLY Extreme', version });
 const panel = Object.fromEntries(
   [...document.querySelectorAll('[id]')].map((element) => [element.id, element]),
 );
@@ -36,6 +36,7 @@ const POLL_IDLE = 5000;
 const POLL_OFFSCREEN = 30000;
 const POLL_ERROR = 30000;
 // The host lost this widget's conversation: polling cannot recover it, only reopening the monitor can.
+const EXPIRED_APPROVAL = /approval request is no longer active/i;
 const LOST_HOST_STATE = /widget state not found|conversation state not found|could not persist the model context/i;
 const contextReferences = new Map();
 const thumbnails = new Map();
@@ -92,6 +93,10 @@ let rehearsal = { key: undefined, path: null, clear: false, view: 'plan', swappe
 let exportedVideo;
 let exportedPrompt;
 const projectPicker = attachProjectPicker({
+  onSetupChange: () => {
+    if (connected && !hostLost && !stopped && choosingProject()) status('Escolha o projeto', true);
+    wakePoll();
+  },
   panel, currentProject: () => project,
   call: async (name, args) => structured(await callTool(name, args, 30000)),
   async onOpen(name, location) {
@@ -1352,10 +1357,14 @@ function structured(result) {
 }
 
 async function callTool(name, args, timeout = 10000) {
-  const result = await app.callServerTool({ name, arguments: args }, { timeout });
+  const result = await app.callServerTool({ name, arguments: args }, { timeout }).catch(error => {
+    if (EXPIRED_APPROVAL.test(error?.message ?? String(error))) loseHost(error);
+    throw error;
+  });
   if (result.isError) {
     const raw = result.content?.find((item) => item.type === 'text')?.text;
     const detail = raw ? raw.replace(/^Error executing tool \S+:\s*/, '') : '';
+    if (EXPIRED_APPROVAL.test(detail)) loseHost(detail);
     throw new Error(detail || 'A operação não pôde ser concluída.');
   }
   return result;
@@ -1546,8 +1555,12 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
   }
 }
 
+function choosingProject() {
+  return !panel['project-start'].hidden || !panel['project-form'].hidden;
+}
+
 function pollPaused() {
-  return stopped || hostLost || !connected || !project || document.visibilityState === 'hidden';
+  return stopped || hostLost || !connected || !project || choosingProject() || document.visibilityState === 'hidden';
 }
 
 function schedulePoll(delay = pollDelay) {
@@ -1564,11 +1577,13 @@ function wakePoll(delay = POLL_FAST) {
 }
 
 function loseHost(error) {
-  if (!LOST_HOST_STATE.test(error?.message ?? String(error))) return false;
+  const reason = error?.message ?? String(error);
+  const expired = EXPIRED_APPROVAL.test(reason);
+  if (!expired && !LOST_HOST_STATE.test(reason)) return false;
   hostLost = true;
   clearTimeout(pollTimer);
   pollTimer = undefined;
-  status('Painel desatualizado · reabra o monitor');
+  status(expired ? 'Aprovação expirada · reabra o monitor' : 'Painel desatualizado · reabra o monitor');
   return true;
 }
 
@@ -1583,7 +1598,7 @@ async function poll() {
   if (seenRevision) args.after_revision = seenRevision;
   try {
     const state = structured(await callTool('get_low_poly_director_state', args));
-    if (scope === currentScope && !stopped) {
+    if (scope === currentScope && !stopped && !hostLost && !choosingProject()) {
       const fingerprint = JSON.stringify(state);
       pollDelay = fingerprint === pollFingerprint ? Math.min(Math.round(pollDelay * 1.6), POLL_IDLE) : POLL_FAST;
       pollFingerprint = fingerprint;
@@ -1935,6 +1950,7 @@ if (window.parent === window) {
 } else {
   app.connect().then(() => {
     connected = true;
+    if (choosingProject() && !hostLost) status('Escolha o projeto', true);
     if (!project) setProject('default', undefined);
     updateControls();
     wakePoll(0);
