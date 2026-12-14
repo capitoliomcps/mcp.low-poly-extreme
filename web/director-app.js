@@ -759,7 +759,20 @@ function updateTransportReadout() {
         ? `Contato fora da tolerância · ${formatClockNumber(Math.max(error, contact.axial_overlap_m) * 100)} cm`
         : `Contato · compressão ${formatClockNumber(contact.compression * 100)}%`;
     }
+    const load = contact.response;
     contactOut.title = 'Compressão da mão na direção do contato. Tempo-fonte da cena.';
+    if (load?.step) {
+      contactOut.value = {shift:'Transferência de peso',back:'Passo de recuo',
+        brace:'Apoio recuperado',return:'Retorno do pé'}[load.step.phase];
+      contactOut.title = 'Recuo assistido do pé direito. Pé esquerdo apoiado.';
+    } else if (load && contact.phase === 'contact') {
+      const stats = contact.palms.map(p=>p.stance).filter(Boolean);
+      if (load.missed) contactOut.value = 'Palmas fora de alcance';
+      else if (stats.some(s=>s.margin_m<0)) contactOut.value = 'Pressão fora da base';
+      else if (Math.max(contact.palm_gap_m,contact.palm_lateral_offset_m)<=.005 && contact.axial_overlap_m<=.002) contactOut.value = 'Pressão · '+formatClockNumber(load.force_n)+' N';
+      contactOut.title = 'Força estimada. '+stats.map((s,i)=>
+        'Ator '+(i+1)+' · carga E/D '+s.foot_share.map(x=>Math.round(x*100)+'%').join('/')).join(' · ');
+    }
   }
   const flightOut = panel['flight-state'];
   const flight = viewer?.getFlightState();

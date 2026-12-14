@@ -1,8 +1,8 @@
-name: low-poly-director
+name: low-poly-extreme
 services:
   low-poly:
     build: .
-    image: low-poly-director:0.15.0
+    image: low-poly-extreme:0.16.0
     init: true
     stdin_open: true
     tmpfs:
@@ -32,7 +32,7 @@ services:
   chat-http:
     profiles: [chat]
     build: .
-    image: low-poly-director:0.15.0
+    image: low-poly-extreme:0.16.0
     init: true
     restart: unless-stopped
     entrypoint: ["python3", "/app/chat_http.py"]
@@ -75,7 +75,7 @@ services:
     profiles: [chat]
     build:
       context: ./.docker-work/tunnel-runtime
-    image: low-poly-director-tunnel:local
+    image: low-poly-extreme-tunnel:local
     init: true
     restart: unless-stopped
     depends_on:
@@ -103,7 +103,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.github
-    image: low-poly-director-github:local
+    image: low-poly-extreme-github:local
     init: true
     environment:
       GH_TOKEN: ${GITHUB_TOKEN:-}

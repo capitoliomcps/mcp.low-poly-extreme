@@ -1,4 +1,12 @@
-# LOW-POLY Extreme v0.15.0
+# LOW-POLY Extreme v0.16.0
+
+- Abra o exemplo **apoio-articulado** no Estúdio. As palmas direitas se comprimem localmente, os braços cedem e o tronco reage.
+- Escolha uma resposta com pés fixos ou recuperação assistida. Pressão suficiente permite um passo de recuo do pé direito após a soltura.
+- Confira força estimada e apoio no monitor. A auditoria detecta alcance insuficiente, limites articulares, margem de apoio e erro dos pés.
+- Continue o gesto em outra cena, inclusive durante a recuperação. As guias Clay acompanham o movimento visível.
+- Os parâmetros são artísticos. O piloto cobre os dois modelos originais em pé, alinhados frente a frente em piso plano. Cenas anteriores preservam o comportamento original.
+
+## Versão anterior · v0.15.0
 
 - Use **Continuar do quadro** para retomar o voo livre ou controlado em outra cena, com velocidade, vento e comandos preservados.
 - Retome carros após o impacto, inclusive em colisões em cadeia. A seleção parcial preserva o histórico até o corte e isola os corpos retirados.

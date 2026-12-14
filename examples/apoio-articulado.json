@@ -1,0 +1,124 @@
+{
+  "name": "apoio-articulado",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 480,
+  "height": 270,
+  "lighting": "clay",
+  "palette": {
+    "terrain": "#aaa7a0"
+  },
+  "animation": {
+    "fps": 16,
+    "frames": 113
+  },
+  "camera": {
+    "location": [
+      0.08,
+      -3.9,
+      1.75
+    ],
+    "target": [
+      0.0,
+      0.0,
+      1.03
+    ],
+    "lens": 36,
+    "keyframes": [
+      {
+        "frame": 33,
+        "location": [
+          0.23,
+          -2.6,
+          1.4
+        ],
+        "target": [
+          0,
+          0,
+          1.26
+        ],
+        "lens": 45
+      },
+      {
+        "frame": 51,
+        "location": [
+          -0.17,
+          -2.6,
+          1.4
+        ],
+        "target": [
+          0,
+          0,
+          1.26
+        ],
+        "lens": 55
+      },
+      {
+        "frame": 72,
+        "location": [
+          0.45,
+          -4.35,
+          1.15
+        ],
+        "target": [
+          0,
+          0,
+          0.9
+        ],
+        "lens": 35
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "body-kun",
+      "kind": "actor",
+      "location": [
+        -0.36,
+        0,
+        0
+      ],
+      "actor": {
+        "model": "male",
+        "color": "#e5a64f"
+      }
+    },
+    {
+      "id": "body-chan",
+      "kind": "actor",
+      "location": [
+        0.36,
+        0,
+        0
+      ],
+      "rotation_z": 180,
+      "actor": {
+        "model": "female",
+        "color": "#389ac9"
+      }
+    }
+  ],
+  "soft_contact": {
+    "actors": [
+      "body-kun",
+      "body-chan"
+    ],
+    "point": [
+      0,
+      0,
+      1.32
+    ],
+    "start": 0.5,
+    "touch": 2,
+    "release": 4,
+    "end": 5.5,
+    "compression": 0.35,
+    "palm_stiffness": [
+      12000,
+      12000
+    ],
+    "arm_response": "spring",
+    "body_response": "recovery"
+  }
+}

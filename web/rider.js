@@ -1,3 +1,6 @@
+import { recoveryRig } from './recovery.js';
+import { stanceEstimator } from './stance.js';
+import { palmSurface } from './palm-contact.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -450,7 +453,44 @@ export function buildSeatedActor(model, color = '#52627a', driving = false, acti
   return group;
 }
 
-function prepareContactPalm(group, bones, rightFingers, open) {
+// Rotate about the line through both hip sockets. Counter-rotate each
+// thigh in world space so both feet keep their authored ground transforms.
+function supportedPose(bones) {
+  const [pelvis, left, right, spine, chest] =
+    ['pelvis','thighL','thighR','spine01','chest'].map(name=>bones.get(name));
+  const rest = [pelvis,left,right,spine,chest].map(b=>[b,b.quaternion.clone()]);
+  const base = pelvis.position.clone();
+  return (direction, requested, height) => {
+    for (const [b,q] of rest) b.quaternion.copy(q);
+    pelvis.position.copy(base);
+    pelvis.updateWorldMatrix(true,true);
+    const pivot = position(left).lerp(position(right),.5);
+    const angle = direction * .065 * Math.tanh(requested*Math.max(0,height-pivot.y)/.065);
+    if (!angle) return 0;
+    const axis = position(right).sub(position(left)).normalize();
+    if (axis.z < 0) axis.negate();
+    const legs = [worldRotation(left),worldRotation(right)];
+    const turn = (bone, fraction) => {
+      const delta = new THREE.Quaternion().setFromAxisAngle(axis, angle*fraction);
+      if (bone === pelvis) {
+        const p = position(pelvis).sub(pivot).applyQuaternion(delta).add(pivot);
+        pelvis.position.copy(pelvis.parent.worldToLocal(p));
+      }
+      setRotation(bone,delta.multiply(worldRotation(bone)));
+    };
+    turn(pelvis,.45);
+    setRotation(left,legs[0]);
+    setRotation(right,legs[1]);
+    turn(spine,.35);
+    turn(chest,.20);
+    return angle;
+  };
+}
+
+function prepareContactPalm(group, bones, rightFingers, open, local, supported) {
+  const balance = supported && supportedPose(bones);
+  const recover = supported === 'recovery' && recoveryRig(group,bones);
+  const stance = (supported === 'balanced' || recover) && stanceEstimator(group,bones);
   const arm = ['upper_armR', 'elbowR', 'forearmR', 'handR'];
   const hand = bones.get('handR');
   const joints = [...arm.map(name => bones.get(name)), ...rightFingers];
@@ -484,7 +524,7 @@ function prepareContactPalm(group, bones, rightFingers, open) {
       if (!support || local.z > support.point.z) support = { mesh, index: i, point: local.clone() };
       const isPalm = palmWeight >= .5;
       if (isPalm) { palmCenter.add(local); palmCount++; }
-      points.push([mesh, i, isPalm]);
+      points.push([mesh, i, isPalm, local.clone()]);
     }
   });
   joints.forEach((bone, i) => bone.quaternion.copy(rest[i]));
@@ -493,7 +533,15 @@ function prepareContactPalm(group, bones, rightFingers, open) {
   // Align the anatomical palm in the contact plane. Limit depth by the full hand, including fingers.
   const alignment = palmCenter.clone();
   alignment.z = support.point.z;
-  return (target, direction, approach, compression) => {
+  const surfacePatch = local ? palmSurface(points, alignment, hand) : null;
+  return (target, direction, approach, compression, response, index) => {
+    const tilt = balance && balance(direction, response?.tilt_per_m ?? 0, target.y);
+    const step = recover && recover(response.step,direction);
+    if (stance && response.correction) {
+      const spine = bones.get('spine01');
+      const delta = new THREE.Quaternion().setFromEuler(new THREE.Euler(...response.correction[index]));
+      setRotation(spine, delta.multiply(worldRotation(spine)));
+    }
     joints.forEach((bone, i) => bone.quaternion.copy(rest[i]));
     rightFingers.forEach((bone, i) => bone.quaternion.slerp(open[i], approach));
     hand.scale.copy(scaleAtRest);
@@ -504,29 +552,43 @@ function prepareContactPalm(group, bones, rightFingers, open) {
       point([0, 0, -direction]), axisY, normal));
     const scale = hand.getWorldScale(new THREE.Vector3());
     const pad = alignment.clone().multiply(scale);
-    pad.z *= 1 - compression;
+    // Leave half a micrometre per side for float32 skinning, including at release.
+    const skinMargin = 5e-7;
+    if (response) pad.z -= response.wrist_advance_m - skinMargin;
+    else pad.z *= 1 - compression;
     const wrist = target.clone().sub(pad.applyQuaternion(orientation));
     const restOrientation = worldRotation(hand);
     const bend = point([-.25, -.8, .35]).applyQuaternion(worldRotation(group));
     if (approach > 0) {
-      reach(bones, arm, group.localToWorld(wristAtRest.clone()).lerp(wrist, approach), bend);
+      const goal = group.localToWorld(wristAtRest.clone()).lerp(wrist, approach);
+      if (response?.arm) {
+        const axis = goal.clone().sub(position(joints[0])).normalize();
+        bend.applyAxisAngle(axis, -response.arm.swivel_rad * approach);
+      }
+      reach(bones, arm, goal, bend);
       setRotation(hand, restOrientation.slerp(orientation, approach));
-      hand.scale.z *= 1 - compression;
+      // At zero travel the IK pole and authored elbow need not coincide.
+      if (local && approach < .15) {
+        const mix = THREE.MathUtils.smoothstep(approach, 0, .15);
+        for (let i=0; i<arm.length; i++) joints[i].quaternion.slerp(rest[i], 1-mix);
+      }
+      if (!response) hand.scale.z *= 1 - compression;
     }
     // SkinnedMesh refreshes its attached bind inverse in updateMatrixWorld.
     group.updateMatrixWorld(true);
+    const deformation = surfacePatch?.(target.x + response.plane_offset_m - direction*skinMargin, direction, response.depths_m[index], approach);
     let surface = -Infinity, palmSurface = -Infinity;
     const center = new THREE.Vector3();
-    for (const [mesh, index, isPalm] of points) {
+    for (const [mesh, index, isPalm,, rise] of points) {
       mesh.localToWorld(mesh.getVertexPosition(index, vertex));
       surface = Math.max(surface, direction * vertex.x);
       if (isPalm) {
         palmSurface = Math.max(palmSurface, direction * vertex.x);
-        center.add(vertex);
+        if (!rise) center.add(vertex);
       }
     }
     center.divideScalar(palmCount);
-    return { surface_x: direction * surface, palm_surface_x: direction * palmSurface,
+    return { ...(step ? {step} : stance && {stance:stance(direction,response.force_n,target.y)}), ...(balance && {tilt_rad:tilt, wrist_error_m:position(hand).distanceTo(wrist)}), ...(deformation && {deformation, elbow: position(bones.get("elbowR")).toArray()}), surface_x: direction * surface, palm_surface_x: direction * palmSurface,
       palm_center: center.toArray(), wrist: position(hand).toArray() };
   };
 }
@@ -544,7 +606,7 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
     grip(bones, side, 0.24);
   }
   group.updateMatrixWorld(true);
-  group.userData.prepareContactPalm = () => prepareContactPalm(group, bones, rightFingers, open);
+  group.userData.prepareContactPalm = (local,supported) => prepareContactPalm(group, bones, rightFingers, open, local,supported);
   // Reuse the original 63-bone rig. Cache each sagittal axis in its bone's rest frame, not an assumed bone roll.
   const names = ['thighL', 'thighR', 'kneeL', 'kneeR', 'footL', 'footR',
     'upper_armL', 'upper_armR', 'elbowL', 'elbowR', 'pelvis', 'spine01', 'chest', 'neck'];

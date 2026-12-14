@@ -62,6 +62,12 @@ def write_guides(api, plan, out, model, look):
         action += ". Follow the visible framing and action frame by frame."
         if subjects:
             action += " Scene elements: "+subjects+"."
+        if contact := spec.soft_contact:
+            action += (" Match both right palms frame by frame. Preserve local pressure, release and "
+                       "elbow motion as shown. Never repeat a gesture across a cut.")
+            if contact.body_response == "recovery":
+                action += (" Follow the visible right-foot recovery and weight shift exactly. "
+                           "Keep the left feet planted. Do not add steps.")
         if spec.object_speed_windows:
             action += " Preserve independent subject speeds as shown."
         offset = clip["start_frame"]-1

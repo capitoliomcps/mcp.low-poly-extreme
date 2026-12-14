@@ -74,6 +74,8 @@ DIRECTOR_UI = {
 EXAMPLES = {
     "cidade-em-movimento": "Rua facetada com moto, piloto, tráfego, andaime e câmera contínua.",
     "observatorio-das-mares": "Arquitetura costeira desenhada com planos facetados e materiais próprios.",
+    "contato-palmas": "Aproximação, pressão e soltura das palmas no Estúdio.",
+    "apoio-articulado": "Pressão localizada e passo assistido com os dois atores do Estúdio.",
     "urban-take": "Exemplo compacto de trajetória com objetos e câmera animados.",
     "coreografia-porta": "Plano contínuo com porta de vão real, folha articulada, entrada de câmera e folgas declaradas.",
     "coreografia-produto": "Ensaio de produto com evento causal, identidade protegida, velocidade e leitura no quadro.",
@@ -3026,6 +3028,36 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
     palms = report.get("soft_contact")
     palms_ok = not palms or ((palms["contact_frames"] > 0 or palms.get("contact_expected") is False) and palms["max_palm_gap_m"] <= .005
                              and palms["max_palm_lateral_offset_m"] <= .005 and palms["max_axial_overlap_m"] <= .002)
+    if palms and (step := palms.get("recovery")):
+        palms_ok = palms_ok and step["max_error_m"] <= .002
+        report["summary"].append(
+            f"Recuperação em {step['frames']} quadros. Recuo de até {100*step['max_back_m']:.1f} cm. "
+            f"Erro máximo dos pés de {1000*step['max_error_m']:.2f} mm.")
+    if palms and (response := palms.get("articulated")):
+        palms_ok = palms_ok and not response["missed_frames"]
+        if response.get("incomplete_frames"):
+            palms_ok = False
+            report["summary"].append(f"Apoio incompleto das palmas em {response['incomplete_frames']} quadros.")
+        if response.get("limited_frames"):
+            report["summary"].append(f"Giro dos cotovelos suavizado em {response['limited_frames']} quadros de contato.")
+        left, right = response["max_displacement_m"]
+        report["summary"].append(
+            f"Apoio articulado com força estimada de até {response['peak_force_n']:.2f} N. "
+            f"Deslocamentos máximos de {left*1000:.2f} e {right*1000:.2f} mm. "
+            f"Alvo fora de alcance em {response['missed_frames']} quadros.")
+        if balance := response.get("balance"):
+            palms_ok = palms_ok and not balance["outside_frames"]
+            report["summary"].append(
+                f"Pressão estimada fora da base em {balance['outside_frames']} quadros de contato.")
+            for actor_id, stats in balance["actors"].items():
+                l_share, r_share = stats["peak_share"]
+                report["summary"].append(
+                    f"{actor_id} teve margem mínima de {stats['min_margin_m']*1000:.1f} mm "
+                    f"e picos de carga de {l_share:.1%} no pé esquerdo e {r_share:.1%} no direito.")
+        if "peak_tilt_rad" in response:
+            report["summary"].append(
+                f"Inclinação máxima do tronco de {math.degrees(response['peak_tilt_rad']):.2f}°. "
+                f"Recuo limitado pelo alcance em {response['reach_limited_frames']} quadros.")
     if palms:
         report["summary"].append(
             f"Palmas dirigidas: {palms['contact_frames']} quadros na fase de contato, "

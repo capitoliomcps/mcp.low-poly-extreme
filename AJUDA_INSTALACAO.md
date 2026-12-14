@@ -1,6 +1,6 @@
 # Instalar e começar
 
-O LOW POLY DIRECTOR usa um modelo de IA conectado por MCP para criar cenas 3D, acompanhar a direção no painel e exportar referências para IAs de vídeo.
+O LOW-POLY Extreme usa um modelo de IA conectado por MCP para criar cenas 3D, acompanhar a direção no painel e exportar referências para IAs de vídeo.
 
 ## Instalação local em macOS e Linux
 
@@ -17,7 +17,7 @@ sh scripts/run-local.sh --doctor
 Use [mcp.local.example.json](mcp.local.example.json) no cliente MCP ou cadastre no Codex.
 
 ```sh
-codex mcp add low-poly-director -- /bin/sh '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme/scripts/run-local.sh'
+codex mcp add low-poly-extreme -- /bin/sh '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme/scripts/run-local.sh'
 ```
 
 O servidor usa `.venv` por padrão. Se necessário, indique os binários com `LOW_POLY_PYTHON`, `LOW_POLY_NODE`, `LOW_POLY_CHROMIUM_PATH` e `LOW_POLY_FFMPEG`. Use `LOW_POLY_WORKSPACE_DIR` para escolher onde salvar. O lançamento local funciona sem Docker ou Colima.
@@ -46,12 +46,12 @@ Para usar sua biblioteca de natureza, veículos e movimentos Pro, coloque os pac
 
 ### Conectar ao cliente usando Docker
 
-Abra [mcp.docker.example.json](mcp.docker.example.json), substitua `/CAMINHO/ABSOLUTO/LOW-POLY` pelo caminho da pasta clonada e adicione a configuração ao cliente que oferece suporte a servidores MCP por stdio. No Windows, use o caminho absoluto aceito pelo Docker e barras escapadas no JSON.
+Abra [mcp.docker.example.json](mcp.docker.example.json), substitua `/CAMINHO/ABSOLUTO/mcp.low-poly-extreme` pelo caminho da pasta clonada e adicione a configuração ao cliente que oferece suporte a servidores MCP por stdio. No Windows, use o caminho absoluto aceito pelo Docker e barras escapadas no JSON.
 
 No Codex, também pode cadastrar pelo terminal.
 
 ```sh
-codex mcp add low-poly-director -- docker compose --project-directory '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme' --env-file '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme/.env' run --rm --no-deps -T low-poly
+codex mcp add low-poly-extreme -- docker compose --project-directory '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme' --env-file '/CAMINHO/ABSOLUTO/mcp.low-poly-extreme/.env' run --rm --no-deps -T low-poly
 ```
 
 O Docker CLI respeita o contexto ativo. Confira-o com `docker context show` e verifique a conexão com o daemon com `docker info`.
@@ -62,13 +62,13 @@ No Claude Desktop, adicione a entrada do JSON pelo mecanismo de configuração M
 
 Depois de cadastrar, abra uma conversa e peça.
 
-> Confira a instalação do LOW POLY DIRECTOR e me mostre como começar.
+> Confira a instalação do LOW-POLY Extreme e me mostre como começar.
 
 O agente consulta `get_low_poly_status` e `get_low_poly_help`. O diagnóstico verifica os componentes locais e apresenta os passos para corrigir uma dependência ausente.
 
 ## Primeiro trabalho
 
-> Comece um projeto novo no LOW POLY DIRECTOR.
+> Comece um projeto novo no LOW-POLY Extreme.
 
 Em **Novo projeto**, escolha a pasta de trabalho e depois informe o nome. Clique em **Começar projeto** ou pressione Enter. O MCP cria uma subpasta com o nome escolhido e abre o monitor vazio. Se já existe um projeto em andamento, selecione-o em **Abrir projeto existente**. O monitor volta à pasta original e à revisão mais recente.
 
@@ -86,7 +86,7 @@ Também pode anexar um esboço em **Referências → Trajetória**, com uma lege
 
 ## Resolver problemas
 
-O MCP verifica atualizações ao conectar. Quando uma versão nova estiver disponível, o agente informa as versões e pergunta **“Tem atualização, posso instalar?”**. Peça **“O que mudou?”** para ver as notas antes de decidir. Para consultar a qualquer momento, peça **“Confira se há atualização do LOW POLY DIRECTOR”**.
+O MCP verifica atualizações ao conectar. Quando uma versão nova estiver disponível, o agente informa as versões e pergunta **“Tem atualização, posso instalar?”**. Peça **“O que mudou?”** para ver as notas antes de decidir. Para consultar a qualquer momento, peça **“Confira se há atualização do LOW-POLY Extreme”**.
 
 A consulta pública ao GitHub usa um tempo curto de espera e cache de 15 minutos. Se a rede estiver indisponível, o trabalho continua com a versão instalada. Use `LOW_POLY_UPDATE_CHECK=0` no `.env` para desativar essa consulta.
 
@@ -122,10 +122,10 @@ LOW_POLY_COMPACT_HISTORY=1 .venv/bin/python -m unittest discover -s tests -p tes
 Em Linux ou no terminal WSL 2, o mesmo teste pode rodar dentro da imagem construída pelo projeto.
 
 ```sh
-docker build --tag low-poly-director:teste-local .
+docker build --tag low-poly-extreme:teste-local .
 docker run --rm --network none -e LOW_POLY_COMPACT_HISTORY=1 \
   --mount "type=bind,src=$PWD/tests/test_local_launch.py,dst=/app/tests/test_local_launch.py,readonly" \
-  --entrypoint python3 low-poly-director:teste-local -m unittest discover -s tests -p test_local_launch.py
+  --entrypoint python3 low-poly-extreme:teste-local -m unittest discover -s tests -p test_local_launch.py
 ```
 
 ## Publicar uma atualização
@@ -137,7 +137,7 @@ Depois de revisar os arquivos, criar o commit e a tag, publique a branch e a tag
 ```sh
 docker compose --env-file ../.env --profile tools build github
 docker compose --env-file ../.env --profile tools run --rm -T github status
-docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.15.0
+docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.16.0
 ```
 
-Para criar a página da versão, use `github release --tag v0.15.0 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
+Para criar a página da versão, use `github release --tag v0.16.0 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.

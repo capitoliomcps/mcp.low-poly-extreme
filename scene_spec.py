@@ -334,10 +334,23 @@ class Flight(SceneData):
         return self
 
 
+PalmStiffness = Annotated[float, Field(ge=250, le=12000)]
+
+
 class SoftContact(SceneData):
     """Palmas opostas com compressão dirigida no relógio-fonte."""
 
     actors: tuple[Slug, Slug] = Field(description="IDs dos atores à esquerda e à direita, nessa ordem.")
+    body_response: Literal["supported", "balanced", "recovery"] | None = Field(
+        None, exclude_if=lambda value: value is None,
+        description="Reação amortecida do quadril, coluna e ombros com apoio. balanced estima a carga por pé. recovery permite um passo assistido após a soltura. Requer arm_response spring.")
+    arm_response: Literal["spring"] | None = Field(
+        None, exclude_if=lambda value: value is None,
+        description="Reação angular amortecida dos braços à pressão. Requer palm_stiffness.")
+    palm_stiffness: tuple[PalmStiffness, PalmStiffness] | None = Field(
+        None, exclude_if=lambda value: value is None,
+        description="Piloto de apoio articulado. Rigidez das palmas em N/m, na ordem dos atores. "
+                    "Com este campo, compression controla o avanço dirigido de cada braço em frações de 20 mm.")
     captured_seconds: list[Annotated[float, Field(ge=0, le=7200)]] | None = Field(
         None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
         description="Instantes originais das mãos por quadro-fonte da continuação. Uma amostra congela a pose.")
@@ -351,6 +364,15 @@ class SoftContact(SceneData):
 
     @model_validator(mode="after")
     def directed_contact(self):
+        if self.body_response == "recovery" and self.end-self.release < 1.2-1e-9:
+            raise ValueError("Reserve ao menos 1,2 s entre a soltura e o fim para o passo de recuperação.")
+        if self.body_response and not self.arm_response:
+            raise ValueError("Use arm_response spring para ativar a reação do tronco.")
+        if self.arm_response:
+            if not self.palm_stiffness:
+                raise ValueError("Informe palm_stiffness para ativar a reação dos braços.")
+            if self.release - self.touch > 120:
+                raise ValueError("Limite a pressão dinâmica a 120 segundos-fonte.")
         if self.actors[0] == self.actors[1]:
             raise ValueError("Escolha dois atores distintos para o contato entre palmas.")
         if not self.start < self.touch < self.release < self.end:

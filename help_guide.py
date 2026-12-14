@@ -4,9 +4,22 @@ from copy import deepcopy
 from typing import Literal
 
 
-HelpTopic = Literal["start", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "video-guide", "updates", "troubleshooting"]
+HelpTopic = Literal["start", "contact", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "video-guide", "updates", "troubleshooting"]
 
 _TOPICS = {
+    "contact": {
+        "title": "Dirigir um contato entre palmas",
+        "summary": "Dois manequins originais em pé pressionam as mãos direitas no Estúdio.",
+        "steps": [
+            "Carregue apoio-articulado com get_low_poly_example e crie a cena no projeto selecionado.",
+            "Ajuste palm_stiffness na ordem dos atores e use arm_response spring. Escolha supported para inclinação ou balanced para estimar a carga nos pés.",
+            "Para um passo assistido após pressão forte, use recovery e deixe ao menos 1,2 s entre a soltura e o fim.",
+            "Confira alcance, deformação e apoio com check_low_poly_contacts. Para continuar o gesto, mantenha os dois atores no corte em motion.",
+        ],
+        "examples": ["Confira o contato no quadro 49 e continue a recuperação a partir do quadro 73."],
+        "tools": ["get_low_poly_example", "create_low_poly_scene", "check_low_poly_contacts", "continue_low_poly_scene"],
+        "next": {"topic": "export", "action": "Exporte a tomada e confira a soltura."},
+    },
     "video-guide": {
         "title": "Preparar uma maquete para IA de vídeo",
         "summary": "Use um MP4 para câmera e ação e referências de aparência para a direção de arte.",

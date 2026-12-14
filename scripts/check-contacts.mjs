@@ -379,8 +379,49 @@ async function main() {
     updatePose();
     const seconds = (view.getCameraPose().source_frame - 1) / fps;
     const palmState = view.getSoftContactState();
+    if (palmState?.response?.step) {
+      const step = palms.recovery ??= {frames:0, max_back_m:0, max_lift_m:0, max_error_m:0};
+      step.frames++;
+      for (const {step:s} of palmState.palms) {
+        step.max_back_m = Math.max(step.max_back_m,s.back_m);
+        step.max_lift_m = Math.max(step.max_lift_m,s.lift_m);
+        step.max_error_m = Math.max(step.max_error_m,s.support_error_m,s.swing_error_m);
+      }
+    }
     if (palmState?.phase === 'contact') {
       palms.contact_frames++;
+      if (palmState.response) {
+        const info = palms.articulated ??= {peak_force_n:0, max_displacement_m:[0,0], missed_frames:0};
+        if (palmState.response.missed) info.missed_frames++;
+        const incomplete = palmState.response.force_n > .12 &&
+          palmState.palms.some(p=>p.deformation.pad_vertices !== 3);
+        info.incomplete_frames = (info.incomplete_frames ?? 0) + Number(incomplete);
+        if (spec.soft_contact.body_response) {
+          info.reach_limited_frames = (info.reach_limited_frames ?? 0) + Number(!!palmState.response.reach_limited);
+          info.peak_tilt_rad = Math.max(info.peak_tilt_rad ?? 0,...palmState.palms.map((p,i)=>
+            Math.hypot(p.tilt_rad+(palmState.response.correction?.[i][2] ?? 0),palmState.response.correction?.[i][0] ?? 0)));
+        }
+        if (['balanced','recovery'].includes(spec.soft_contact.body_response)) {
+          const stance = info.balance ??= {outside_frames:0, actors:Object.create(null)};
+          if (palmState.palms.some(p=>p.stance.margin_m<0)) stance.outside_frames++;
+          palmState.palms.forEach(({stance:s},i)=>{
+            const id = spec.soft_contact.actors[i];
+            const stats = stance.actors[id] ??= {min_margin_m:s.margin_m, peak_share:[0,0]};
+            stats.min_margin_m = Math.min(stats.min_margin_m,s.margin_m);
+            stats.peak_share = s.foot_share.map((v,j)=>Math.max(v,stats.peak_share[j]));
+          });
+        }
+        const arm = palmState.response.arm;
+        if (arm) {
+          info.limited_frames = (info.limited_frames ?? 0) + Number(arm.limited);
+          info.peak_swivel_rad = Math.max(info.peak_swivel_rad ?? 0, Math.abs(arm.swivel_rad));
+          info.max_impulse_ns = Math.max(info.max_impulse_ns ?? 0, arm.impulse_x_ns[1]);
+        }
+        info.peak_force_n = Math.max(info.peak_force_n,palmState.response.force_n);
+        palmState.palms.forEach((p,i) => {
+          info.max_displacement_m[i] = Math.max(info.max_displacement_m[i],p.deformation.max_displacement_m);
+        });
+      }
       palms.max_palm_gap_m = Math.max(palms.max_palm_gap_m, palmState.palm_gap_m);
       palms.max_palm_lateral_offset_m = Math.max(palms.max_palm_lateral_offset_m, palmState.palm_lateral_offset_m);
       palms.max_axial_overlap_m = Math.max(palms.max_axial_overlap_m, palmState.axial_overlap_m);
@@ -441,6 +482,12 @@ async function main() {
   if (spec.soft_contact) {
     const {captured_seconds, touch, release} = spec.soft_contact;
     if (captured_seconds) palms.contact_expected = captured_seconds.some(t => t >= touch && t <= release);
+    if (spec.soft_contact.palm_stiffness) {
+      const {start, end} = spec.soft_contact;
+      palms.short_phases = [];
+      if (touch-start < .25) palms.short_phases.push('approach');
+      if (end-release < .25) palms.short_phases.push('separate');
+    }
     report.soft_contact = palms;
   }
   report.contacts.sort((x, y) => x.start_frame - y.start_frame);

@@ -1,8 +1,30 @@
-# LOW POLY DIRECTOR
+# LOW-POLY Extreme
 
-**v0.15.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.16.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Contato articulado · 0.16.0
+
+Abra [apoio-articulado](examples/apoio-articulado.json) pelo nome com `get_low_poly_example`. Consulte `get_low_poly_help(topic="contact")` para reproduzir e auditar o gesto.
+
+No Estúdio, acrescente `"palm_stiffness": [2400, 1200]` ao bloco `soft_contact` de uma cena com os dois modelos originais em pé e as mãos direitas frente a frente. A ordem é a de `actors`. Se o campo estiver ausente, a cena mantém o comportamento da 0.15.0.
+
+O piloto usa duas molas de 250 a 12.000 N/m e braços assistidos de 6.000 N/m. São parâmetros artísticos. Cada punho recebe um avanço dirigido de até `compression × 20 mm`. A resistência das superfícies reduz o avanço e ajusta a flexão dos cotovelos por cinemática inversa. O limite de deslocamento é 4 mm por lado. O contato é aproximado por um plano comum, com deformação local dos vértices que passam desse plano. O modelo é quase estático e não simula o equilíbrio do corpo inteiro.
+
+Para ativar também a reação dos braços, acrescente `"arm_response": "spring"` junto com `palm_stiffness`. A força estimada alimenta uma mola angular amortecida a 240 Hz no tempo-fonte. O plano de flexão de cada cotovelo gira até 15° ao redor do eixo entre ombro e punho. A mão segue o alvo. O gesto admite até 120 segundos de pressão. O integrador recompõe o movimento pelo tempo original durante cortes e buscas. A auditoria registra a maior rotação em radianos e o impulso estimado por mão em N·s nos quadros de contato observados. O impulso é uma estimativa para inspeção. O tronco e os pés continuam fixos e não recebem esse impulso. A resposta suaviza o giro a partir de 12°. A auditoria conta esses quadros em `articulated.limited_frames` e lista em `short_phases` as aproximações e separações inferiores a 0,25 s. Restaurar apenas os ossos não restaura a superfície pressionada. Para recuperá-la, redesenhe o quadro com o tempo de contato original, como na continuação da cena.
+
+Com `"arm_response": "spring"`, acrescente `"body_response": "supported"` para transmitir a carga ao tronco. A altura das mãos em relação ao quadril define o braço de alavanca. Uma mola angular amortecida distribui o giro pela pelve, coluna e tórax, com recuo limitado pelo alcance das mãos. As pernas compensam o giro para manter o apoio. Este modo simula inclinação e recuperação com base fixa. O braço de alavanca é zero para contatos abaixo do quadril. O teste inicial de alcance usa a postura ereta.
+
+Para estimar a distribuição de peso, troque para `"body_response": "balanced"`. O motor estima o centro de massa pelos segmentos do rig e aplica uma correção proporcional na coluna antes de reposicionar a mão. A estimativa quase estática usa massa nominal de 70 kg por ator, força horizontal na altura da palma e solas aproximadas pelos 25 mm inferiores da malha em escala original. Os parâmetros são artísticos. A base conservadora considera a faixa longitudinal comum às duas solas e a distância lateral entre os centros dos pés.
+
+Em cada quadro, `stance.foot_share` traz as frações de carga esquerda e direita. A auditoria resume os picos individuais, que podem ocorrer em instantes diferentes, e a menor margem de apoio. Margem negativa durante o contato reprova a auditoria. O modo balanced mantém os pés fixos.
+
+Com `"body_response": "recovery"`, reserve ao menos 1,2 s entre `release` e `end`. Quando a carga de pico multiplicada pela altura e dividida pelo peso nominal indica deslocamento superior a 25 mm, o pé direito recua até 11 cm e volta. O esquerdo permanece apoiado. É um gesto assistido em piso plano, sem queda livre. A auditoria mede o erro dos pés durante a recuperação e os picos de braço e tronco durante o contato.
+
+Cada palma recebe uma pequena superfície triangular na cópia da malha. A auditoria verifica seus três vértices acima de 0,12 N de carga estimada e sinaliza apoio incompleto em `incomplete_frames`.
+
+A auditoria informa a força estimada, o maior deslocamento de cada lado e os quadros em que o alvo ficou fora de alcance. A continuidade de movimento reproduz o tempo das mãos. Os modelos GLB originais permanecem intactos.
 
 ## Continuidade física · 0.15.0
 
@@ -309,7 +331,7 @@ npx playwright install chromium
 Confira as dependências com `sh scripts/run-local.sh --doctor`. Cadastre uma vez no Codex com o caminho absoluto ou use [mcp.local.example.json](mcp.local.example.json) em outro cliente MCP. Se necessário, passe `LOW_POLY_PYTHON`, `LOW_POLY_NODE` ou `LOW_POLY_FFMPEG` no ambiente do servidor. No Codex, use `--env NOME=valor` antes de `--`.
 
 ```sh
-codex mcp add low-poly-director -- /bin/sh '/CAMINHO/LOW-POLY/scripts/run-local.sh'
+codex mcp add low-poly-extreme -- /bin/sh '/CAMINHO/mcp.low-poly-extreme/scripts/run-local.sh'
 ```
 
 Esse caminho funciona por stdio em macOS e Linux, sem Docker ou Colima. O exportador prefere o Chromium do Playwright. Também aceita o navegador indicado em `LOW_POLY_CHROMIUM_PATH`. Na instalação local, o servidor grava em `LOW-POLY/output`. Use `LOW_POLY_WORKSPACE_DIR` para escolher outro local.

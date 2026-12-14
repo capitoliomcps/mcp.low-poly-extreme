@@ -309,6 +309,8 @@ def scene_story_prompt(scene,physical=None):
                      + ("no quadro capturado." if len(times) == 1 else "conforme o movimento capturado quadro a quadro."))
         if any(contact.touch <= t <= contact.release for t in times):
             lines.append("Preserve a compressão visível das palmas sem acrescentar outro toque.")
+        if contact.body_response == "recovery":
+            lines.append("Continue o apoio e a recuperação como aparecem no trecho, sem reiniciar a passada.")
     elif contact:
         left, right = contact.actors
         fps = scene.animation.fps
@@ -319,10 +321,23 @@ def scene_story_prompt(scene,physical=None):
         lines.append("CONTATO ENTRE PALMAS")
         lines.append(f"- {left} e {right} aproximam as mãos direitas em {palm_time(contact.start)}, "
                      f"com as palmas frente a frente e dedos para cima. Alvo XYZ em metros: {list(contact.point)}.")
+        cue = (f"com pressão localizada das palmas e ajuste dos cotovelos" if contact.palm_stiffness
+               else f"com compressão de {contact.compression:.0%}")
         lines.append(f"- Contato de {palm_time(contact.touch)} a {palm_time(contact.release)}, "
-                     f"com compressão de {contact.compression:.0%} no pico em {palm_time(peak)}.")
+                     f"{cue} no pico em {palm_time(peak)}.")
         lines.append(f"- A espessura se recupera antes da separação, que termina em {palm_time(contact.end)}.")
-        lines.append("A deformação é dirigida pela pose. O roteiro e o MP4 descrevem a mesma ação, sem simulação de forças nos corpos.")
+        if contact.palm_stiffness:
+            if contact.body_response == "balanced":
+                lines.append("Compense a pressão com a coluna e redistribua o peso entre os pés sem dar passos.")
+            if contact.body_response == "recovery":
+                lines.append("Após a soltura, preserve o passo de recuo do pé direito e o retorno se visíveis. Mantenha o pé esquerdo no piso.")
+            elif contact.body_response:
+                lines.append("A pressão inclina o quadril e a coluna com os pés apoiados. Recupere a postura após a soltura.")
+            if contact.arm_response:
+                lines.append("Os cotovelos cedem à pressão e retornam com amortecimento após a soltura.")
+            lines.append("Preserve a compressão local das superfícies. Mantenha o tamanho das mãos e dos dedos.")
+        else:
+            lines.append("A deformação é dirigida pela pose. O roteiro e o MP4 descrevem a mesma ação, sem simulação de forças nos corpos.")
     if scene.object_speed_windows:
         fps=scene.animation.fps
         clock = "na cena antes da montagem" if edit else "no vídeo"

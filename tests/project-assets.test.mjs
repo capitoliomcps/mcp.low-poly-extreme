@@ -258,3 +258,32 @@ test('monitor resumes a pile-up and exports the next hit once in the MP4 and Cla
   assert.equal(raw.length,25*320*180);
   assert.deepEqual(errors,[]);
 });
+
+test('monitor shows load and foot recovery, then a motion cut keeps the gesture in MP4 and Clay', async t => {
+  const {call,client} = await connect(t);
+  const scene = await call('get_low_poly_example',{name:'apoio-articulado'});
+  Object.assign(scene,{width:320,height:180});
+  const origin = await call('create_low_poly_scene',{scene});
+  const {f,errors} = await monitor(t,client);
+  const badge = f.locator('#soft-contact-state');
+  await badge.waitFor();
+  for (const [frame,label] of [[49,/28.*N/],[73,/Passo de recuo/],[77,/Apoio recuperado/],[84,/Retorno do pé/]]) {
+    await f.locator('#scrubber').evaluate((el,value)=>{
+      el.value=String(value);
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    },frame);
+    await badge.filter({hasText:label}).waitFor({timeout:5000});
+  }
+  await f.locator('#continue-scene').click();
+  await f.locator('#continue-frame').fill('73');
+  await f.locator('#continue-mode').selectOption('motion');
+  await f.locator('#continue-submit').click();
+  await f.locator('#scene-origin').filter({hasText:'q73'}).waitFor();
+  const next = await call('get_low_poly_director_state',{scene_id:await f.locator('#scene-select').inputValue()});
+  assert.equal(next.scene.soft_contact.captured_seconds[0],4.5);
+  await compareCut(call,origin,origin,next,61);
+  const pack = await call('export_low_poly_timeline_guides',{expected_version:2});
+  const text = await readFile(join(pack.folder,'scene-motion.txt'),'utf8');
+  assert.match(text,/right-foot recovery/);
+  assert.deepEqual(errors,[]);
+});
