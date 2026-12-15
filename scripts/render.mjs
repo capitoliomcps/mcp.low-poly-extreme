@@ -1,5 +1,5 @@
 import { composite } from "../web/transition.js";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile, access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -54,7 +54,56 @@ function validateMetadata({ width, height, frames, fps }, video) {
   }
 }
 
-async function capture(input, staging, video, selectedFrame, mode, clip = null) {
+function outputArgs(staging) {
+  return ["-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
+    "-movflags", "+faststart", join(staging, "scene.mp4")];
+}
+
+// Send only one PNG at a time. The write callback provides backpressure even
+// when the encoder is slower than the browser. Never publish a partial movie.
+async function streamVideo(page, staging, { frames, fps, width, height }) {
+  const ff = spawn(process.env.LOW_POLY_FFMPEG || "ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2pipe",
+    "-framerate", String(fps), "-vcodec", "png", "-i", "pipe:0", ...outputArgs(staging),
+  ], { stdio: ["pipe", "ignore", "pipe"] });
+  let log = "", failure;
+  ff.stderr.on("data", chunk => { log = (log + chunk).slice(-2000); });
+  ff.on("error", error => { failure = error; });
+  ff.stdin.on("error", error => { failure ??= error; });
+  const closed = new Promise(resolve => ff.once("close", resolve));
+  try {
+    for (let frame = 1; frame <= frames; frame++) {
+      if (failure) throw failure;
+      const png = await page.evaluate(async ({frame, width, height}) => {
+        await window.lowPolyDrawFrame(frame);
+        const canvas = document.querySelector("#viewport");
+        if (canvas.width !== width || canvas.height !== height) throw Error("Dimensão do canvas incompatível.");
+        const url = canvas.toDataURL("image/png");
+        if (!url.startsWith("data:image/png;base64,")) throw Error("Falha ao capturar o canvas.");
+        return url.slice(22);
+      }, { frame, width, height });
+      const bytes = Buffer.from(png, "base64");
+      if (frame === 1) {
+        const inspection = await page.evaluate(() => window.lowPolyInspectFrame?.() ?? null);
+        await writeFile(join(staging, "preview.png"), bytes);
+        await writeFile(join(staging, "inspection.json"), JSON.stringify(inspection));
+      }
+      await new Promise((resolve, reject) => ff.stdin.write(bytes, err => err ? reject(err) : resolve()));
+      await progress({phase: "rendering", frame, total_frames: frames, percent: 90 * frame / frames});
+    }
+    ff.stdin.end();
+    await progress({ phase: "encoding", frame: frames, total_frames: frames, percent: 95 });
+    if (await closed !== 0 || failure) throw failure ?? Error("Falha de codificação.");
+  } catch (error) {
+    ff.stdin.destroy();
+    if (ff.exitCode === null) ff.kill();
+    await closed;
+    if (failure?.code === "ENOENT") throw Error("FFmpeg indisponível. Instale-o ou configure LOW_POLY_FFMPEG.");
+    throw Error("Falha na exportação em fluxo: " + (log.trim() || error.message));
+  }
+}
+
+async function capture(input, staging, video, selectedFrame, mode, clip = null, stream = false) {
   const browser = await startBrowser();
   try {
     const context = await browser.newContext({ deviceScaleFactor: 1, offline: true });
@@ -77,6 +126,10 @@ async function capture(input, staging, video, selectedFrame, mode, clip = null) 
     }, mode);
 
     await page.setViewportSize({ width: metadata.width, height: metadata.height });
+    if (stream) {
+      await streamVideo(page, staging, metadata);
+      return metadata;
+    }
     const viewport = page.locator("#viewport");
     const lastFrame = clip?.last ?? (video ? metadata.frames : selectedFrame);
     const first = clip?.first ?? (video ? 1 : selectedFrame);
@@ -129,8 +182,7 @@ async function encode(staging, { fps }) {
     await run(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-nostdin",
       "-framerate", String(fps), "-start_number", "1", "-i", join(staging, "frame-%06d.png"),
-      "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
-      "-movflags", "+faststart", join(staging, "scene.mp4"),
+      ...outputArgs(staging),
     ]);
   } catch (error) {
     if (error.code === "ENOENT") throw new Error("FFmpeg indisponível. Instale-o ou configure LOW_POLY_FFMPEG.");
@@ -140,11 +192,12 @@ async function encode(staging, { fps }) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { shots: {type:"boolean"}, sequence: {type:"string"}, input: { type: "string" }, out: { type: "string" }, video: { type: "boolean" }, frame: { type: 'string', default: '1' }, mode: { type: 'string', default: 'color' }, progress: { type: 'string' } },
+    options: { transport: {type:"string", default: process.env.LOW_POLY_RENDER_TRANSPORT || "stream"}, shots: {type:"boolean"}, sequence: {type:"string"}, input: { type: "string" }, out: { type: "string" }, video: { type: "boolean" }, frame: { type: 'string', default: '1' }, mode: { type: 'string', default: 'color' }, progress: { type: 'string' } },
   });
   if ((!values.sequence && !values.input) || !values.out) {
-    throw new Error("Uso: node scripts/render.mjs --input scene.html --out DIRETÓRIO [--video]");
+    throw new Error("Uso: node scripts/render.mjs --input scene.html --out DIRETÓRIO [--video] [--transport stream|disk]");
   }
+  if (values.video && !values.sequence && !["disk","stream"].includes(values.transport)) throw Error("Transporte inválido. Use disk ou stream.");
   const frame = Number(values.frame);
   if (!Number.isSafeInteger(frame) || frame < 1 || !['color', 'clay'].includes(values.mode)) throw new Error('Quadro ou modo de prévia inválido.');
   progressFile = values.progress;
@@ -170,10 +223,13 @@ async function main() {
       await rename(join(staging,"scene.mp4"),join(values.out,"scene.mp4"));
       return;
     }
-    const metadata = await capture(values.input, staging, values.video, frame, values.mode);
+    const stream = values.video && values.transport === "stream";
+    const metadata = await capture(values.input, staging, values.video, frame, values.mode, null, stream);
     if (values.video) {
-      await progress({ phase: 'encoding', frame: metadata.frames, total_frames: metadata.frames, percent: 95 });
-      await encode(staging, metadata);
+      if (!stream) {
+        await progress({ phase: 'encoding', frame: metadata.frames, total_frames: metadata.frames, percent: 95 });
+        await encode(staging, metadata);
+      }
       await rename(join(staging, "scene.mp4"), join(values.out, "scene.mp4"));
     }
     await rename(join(staging, "preview.png"), join(values.out, "preview.png"));

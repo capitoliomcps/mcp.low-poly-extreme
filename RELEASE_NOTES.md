@@ -1,4 +1,11 @@
-# LOW-POLY Extreme v0.19.1
+# LOW-POLY Extreme v0.19.2
+
+- No multicontato, as mãos recuam antes de os braços baixarem. Isso evita um segundo empurrão ao soltar o apoio.
+- A simulação inicializa a massa já no primeiro instante e desconta a sobreposição natural dos volumes de colisão dos braços em repouso. Durante a queda, a colisão rígida volta a atuar após a separação.
+- Vídeos de cena em cores e Clay enviam os quadros diretamente ao FFmpeg, reduzindo o uso de disco. Para usar o fluxo anterior, defina `LOW_POLY_RENDER_TRANSPORT=disk`.
+- As revisões gravadas conservam a simulação original. Montagens, imagens avulsas e exportações de profundidade mantêm o fluxo anterior.
+
+## Versão anterior · v0.19.1
 
 - O monitor pausa as consultas automáticas durante a escolha do projeto e interrompe as tentativas quando o ChatGPT informa que a aprovação expirou.
 - O painel identifica o Extreme separadamente do Director. Se um painel antigo continuar aberto, recarregue a conversa.

@@ -192,6 +192,9 @@ function buildActor(world, id, state, points, activation, allowStep, friction, a
       collider.setCollisionGroups(skin ? GROUPS.core : GROUPS.rigid);
       if (skin) part.skin = world.createCollider(R.ColliderDesc.convexHull(points[k]).setDensity(0).setFriction(friction).setCollisionGroups(GROUPS.skin), body);
       Object.assign(part, padShape(points[k]));
+      // Rapier applies additional mass properties at the next step: until then mass, inertia and centre of mass read
+      // zero and impulses are lost, so the pads would see infinite inverse masses on tick 0. (0.18 keeps its tick 0.)
+      body.recomputeMassPropertiesFromColliders();
     }
     if (foot) {
       // The sole: the hull points within 15 mm of the lowest one, as drawn at the transition.
@@ -580,6 +583,12 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   const poseAt = (seconds) => { view.draw(1 + seconds * view.fps); support(); };
   const states = objects.map((object) => segmentTransition(object, poseAt, config.at));
   const points = objects.map((object, a) => hullPoints(object, states[a].segments));
+  let retreat;
+  if (mc?.release != null) {
+    // Clear the opposing fingers before turning the wrists toward rest.
+    support(.10);
+    retreat = objects.map(object => captureSegments(object).segments);
+  }
 
   await R.init();
   // Without floor or gravity (the momentum check) nothing anchors the feet and there is nothing to balance on.
@@ -599,7 +608,8 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
 
   // Multicontact: the pad layer, its events (with the joints', the gesture's and the phases'), both hands, and each
   // joint's standing pose for the ligament stop and for letting go.
-  const contacts = mc && createContacts({ actors, settings: mc, dt, excluded, key: (p, q) => key(p.handle, q.handle), colliderOf: (part) => part.collider });
+  const contacts = mc && createContacts({ actors, settings: mc, dt, excluded, key: (p, q) => key(p.handle, q.handle), colliderOf: (part) => part.collider,
+    rest: rest.map((state) => state.segments) });
   const events = contacts?.events;
   const hands = new Set(actors.flatMap((actor) => ['handL', 'handR'].map((name) => actor.parts[INDEX.get(name)].collider.handle)));
   const letGoAt = mc?.release == null ? Infinity : mc.release - config.at;
@@ -607,14 +617,23 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   if (mc) {
     if (ground) ground.setCollisionGroups(GROUPS.floor);
     const restHolds = standing ? rest.map((state) => staticHolds(state, gravity)) : [];
+    const away = actors.map(() => ({ L: 0, R: 0 }));
     actors.forEach((actor, a) => actor.parts.forEach((part, k) => {
       if (!part.parent) return;
       const segments = rest[a].segments;
       const pose = new THREE.Quaternion(...segments[INDEX.get(part.parent.name)].quaternion).invert().multiply(new THREE.Quaternion(...segments[k].quaternion));
       const start = rotationVector(pose.clone().invert().multiply(part.target)).length();
       part.guard = { rest: pose, limit: Math.max(LIMITS_DEG[part.kind] * Math.PI / 180, start + LIMIT_MARGIN), on: false };
-      if (letGoAt < Infinity && ARMS.has(part.kind)) part.letGo = { from: part.target.clone(), to: pose, hold: [part.hold, restHolds[a]?.[k]] };
+      if (ARMS.has(part.kind)) away[a][part.name.slice(-1)] = Math.max(away[a][part.name.slice(-1)], start);
+      if (retreat && ARMS.has(part.kind)) {
+        const back = new THREE.Quaternion(...retreat[a][INDEX.get(part.parent.name)].quaternion).invert()
+          .multiply(new THREE.Quaternion(...retreat[a][k].quaternion));
+        part.letGo = { from: part.target.clone(), back, to: pose, hold: [part.hold, restHolds[a]?.[k]] };
+      }
     }));
+    // An arm that takes no part in the support (the left one in 'palms') holds the standing pose from the start: the
+    // same joint rotations as there, to rounding.
+    away.forEach((sides, a) => Object.entries(sides).forEach(([side, angle]) => { if (angle < 1e-6) contacts.rest(a, side); }));
   }
 
   const tracks = Object.fromEntries(actors.map((actor, a) => [actor.id, { model: states[a].model, frames: [] }]));
@@ -646,11 +665,18 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     const report = (id, kind) => events.push({ tick, seconds: round(t), id, kind });
     if (letGo !== 'done' && t >= letGoAt) {
       // Letting go: the arms blend back to the standing pose, targets and static holds; then the body holds what it has.
-      if (letGo === 'holding') report('pair', 'gesture_release');
-      const s = smooth(t, letGoAt, letGoAt + LET_GO_SECONDS);
+      if (letGo === 'holding') {
+        report('pair', 'gesture_release');
+        actors.forEach((actor, a) => ['L', 'R'].forEach((side) => contacts.rest(a, side)));
+      }
+      // Overlap withdrawal and lowering by 50 ms. Ease the last part of
+      // the descent so the forearms settle without bouncing off the hips.
+      const withdraw = smooth(t, letGoAt, letGoAt + .14);
+      const u = smooth(t, letGoAt + .09, letGoAt + LET_GO_SECONDS);
+      const s = u + .6 * u * (1 - u);
       for (const part of actors.flatMap((actor) => actor.parts)) {
         if (!part.letGo) continue;
-        part.target = part.letGo.from.clone().slerp(part.letGo.to, s);
+        part.target = part.letGo.from.clone().slerp(part.letGo.back, withdraw).slerp(part.letGo.to, s);
         const [from, to] = part.letGo.hold;
         if (from && to) part.hold = from.clone().lerp(to, s);
       }

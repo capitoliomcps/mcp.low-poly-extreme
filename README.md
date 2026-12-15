@@ -1,6 +1,6 @@
 # LOW-POLY Extreme
 
-**v0.19.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.19.2** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
@@ -11,6 +11,8 @@ Comece pelo exemplo `apoio-multiplo`. O bloco opcional `body_interaction.multico
 Confira as superfícies e o deslizamento com `check_low_poly_contacts`. Uma continuação preserva os dois atores juntos. A câmera pode mudar sem repetir a simulação. Para transportar a revisão, mantenha `pair-poses.json` ao lado de `scene.json`. O ZIP inclui os dois e a abertura confere o SHA-256 da trilha.
 
 O gesto `palms` começa com as palmas direitas em apoio. Em `brace`, a mão direita de cada ator encontra a esquerda do outro. Cada manequim tem oito regiões com compressão local. O curso chega a 4 mm nas palmas, 6 mm nos antebraços, 8 mm nos ombros e 5 mm nos pés. Os outros nove segmentos permanecem rígidos. A deformação do piso tem orçamento próprio de 3 mm.
+
+Na 0.19.2, a soltura começa com um recuo das palmas antes de os punhos girarem e os braços baixarem. O gesto mantém a duração de meio segundo. A simulação desconta a sobreposição natural dos volumes de colisão quando o braço volta à pose de repouso. Ao cair, o personagem recupera a colisão rígida desse par assim que as superfícies se separam. A métrica `metrics.contacts.max_standing_overrun_m` mede o excesso acima do curso da almofada enquanto esse ajuste está ativo. As revisões já gravadas mantêm a física original.
 
 Use **Marcar contatos** para ver as forças no monitor. Os marcadores ficam fora das capturas e do MP4. O detalhe do indicador identifica os dois segmentos, o estado de atrito e a compressão de cada lado. Uma mesma região pode participar de vários contatos no mesmo quadro. O desenho limita a soma dos deslocamentos ao curso da região.
 
@@ -384,6 +386,10 @@ O Docker CLI usa o contexto configurado no computador. Rode `docker context show
 ## Histórico compacto em teste
 
 Para criar um projeto novo com histórico SQLite, passe `LOW_POLY_COMPACT_HISTORY=1` no ambiente do servidor. A gravação mantém cenas e poses pequenas no banco e compartilha o código do visor. O projeto reconhece seu banco nas próximas sessões. Os MP4s, prompts e ZIPs solicitados mantêm seus caminhos no projeto. O render lê os arquivos de origem em uma área temporária e os downloads podem ler o conteúdo diretamente do banco.
+
+Na exportação de uma cena em MP4 (cor ou Clay), o renderizador envia cada quadro PNG diretamente ao FFmpeg e salva o primeiro como prévia. Para comparar com o caminho anterior, defina `LOW_POLY_RENDER_TRANSPORT=disk` no processo do servidor ou use `--transport disk` em `scripts/render.mjs`. A opção de linha de comando tem prioridade. O padrão é `stream`. Montagens continuam usando quadros temporários em disco para compor transições. A exportação de profundidade e as imagens avulsas seguem o fluxo anterior.
+
+Para comparar os dois modos, execute `node scripts/benchmark-render.mjs scene.html 3 color` com uma prévia local já construída. O teste alterna a ordem de execução, compara os hashes do MP4 e da inspeção e informa os tempos medianos, incluindo a inicialização do Chromium. Use `clay` no último argumento para medir a guia.
 
 Para reutilizar entradas de render, passe `LOW_POLY_RENDER_CACHE_MIB=64` para reservar até 64 MiB por projeto. O padrão é `0`, que usa entradas temporárias. A limpeza do cache considera tamanho e idade e respeita arquivos em uso. A opção abrange somente as entradas regeneráveis em `.history/derived-cache`. O HTML com veículos da biblioteca local usa a pasta temporária.
 

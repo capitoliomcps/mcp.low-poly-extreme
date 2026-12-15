@@ -72,7 +72,9 @@ export function pairSupport(objects, point, gesture = 'palms') {
   const target = new THREE.Vector3(point[0], point[2], -point[1]);
   // +1 when the actor stands on the -X side of the contact point, so its palm faces +X.
   const sides = objects.map((object) => (object.position.x < target.x ? 1 : -1));
-  if (gesture === 'palms') return () => poses.map((pose, i) => pose(target, sides[i], 1, 0, null, i));
+  // Retreat toward each actor while keeping the palms facing each other.
+  const retreat = (p, i, distance) => distance ? p.clone().setX(p.x - sides[i] * distance) : p;
+  if (gesture === 'palms') return (distance = 0) => poses.map((pose, i) => pose(retreat(target, i, distance), sides[i], 1, 0, null, i));
   // Both palms: the contact points sit half a shoulder width (the mean of both actors) to each side of the point.
   const mirrors = objects.map(mirrorArm);
   const half = objects.map((object) => {
@@ -84,10 +86,10 @@ export function pairSupport(objects, point, gesture = 'palms') {
     const right = new THREE.Vector3(0, 0, 1).applyQuaternion(object.getWorldQuaternion(new THREE.Quaternion()));
     return { right: target.clone().addScaledVector(right, width), left: target.clone().addScaledVector(right, -width) };
   });
-  return () => poses.map((pose, i) => {
-    pose(mirrors[i].point(targets[i].left), sides[i], 1, 0, null, i);
+  return (distance = 0) => poses.map((pose, i) => {
+    pose(mirrors[i].point(retreat(targets[i].left, i, distance)), sides[i], 1, 0, null, i);
     const rights = mirrors[i].capture();
-    const result = pose(targets[i].right, sides[i], 1, 0, null, i);
+    const result = pose(retreat(targets[i].right, i, distance), sides[i], 1, 0, null, i);
     mirrors[i].apply(rights);
     return result;
   });

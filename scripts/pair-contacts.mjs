@@ -6,7 +6,8 @@
 // the contacts' effective masses, and applied as equal and opposite impulses at one world point, so momentum and
 // angular momentum are kept. A region over a joint (the shoulder) shares its impulse with the bone beneath (the
 // thorax), at the same point. Contacts between segments of one actor use the same layer; pairs that interpenetrate in
-// the authored pose stay out (here and in Rapier) until they separate.
+// the pose at the transition stay out (here and in Rapier) until they separate; an arm that holds the authored
+// standing pose measures its self contacts from the overlap it has there (rest()).
 import R from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 
@@ -19,6 +20,8 @@ export const REGIONS = {
   foot: { region: 'foot', thickness: .005, factor: 4 },
 };
 const SWEEPS = 4;
+// Arm segments: once an arm holds the authored standing pose, its self pairs take their overlap there as zero.
+const ARM = new Set(['upper_arm', 'forearm', 'hand']);
 // Authored overlaps rejoin once this far apart (checked every 16 ticks); a contact ends after RELEASE_TICKS apart; a
 // new state is reported once it has held SETTLE_TICKS; bounding spheres closer than MARGIN are tested exactly.
 const SEPARATE = .005, RELEASE_TICKS = 2, SETTLE_TICKS = 5, MARGIN = .01;
@@ -81,12 +84,13 @@ export function padLaw(sides, depth) {
 
 // actors: [{id, parts: [{name, kind, body, parent?, shape, sphere}]}] in actor order. settings: the multicontact block.
 // excluded: the Rapier filter's set of excluded pairs, key(colliderA, colliderB) its key and colliderOf(part) the
-// part's Rapier collider, so authored overlaps leave both layers together.
-export function createContacts({ actors, settings, dt, excluded, key, colliderOf }) {
+// part's Rapier collider, so authored overlaps leave both layers together. rest (optional): per actor, the segments
+// ({position, quaternion}) of the authored standing pose, in part order.
+export function createContacts({ actors, settings, dt, excluded, key, colliderOf, rest }) {
   const { stiffness, damping, static_friction: stick, dynamic_friction: slide } = settings;
-  const items = actors.flatMap((actor, a) => actor.parts.map((part) => {
+  const items = actors.flatMap((actor, a) => actor.parts.map((part, index) => {
     const spec = REGIONS[part.kind] ?? null, region = regionName(part.name);
-    return { a, part, spec, region, name: `${actor.id}/${region}`,
+    return { a, index, part, spec, region, name: `${actor.id}/${region}`,
       share: spec?.share ? actor.parts.find((other) => other.name === spec.share) : null,
       k: spec ? stiffness[a] * spec.factor : Infinity, t: spec ? spec.thickness : 0 };
   }));
@@ -119,9 +123,34 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
     }
     pairs.push(pair);
   }));
+  // The authored standing pose is free of contact force: there the hulls of a hanging arm overlap those of its own
+  // body (forearm and hand in hip and thigh by 7 to 37 mm, shoulder in abdomen by 0.25 mm in apoio-multiplo) while
+  // the meshes stay 0 to 1.7 mm apart. Once an arm holds that pose (it takes no part in the support, or the actors let
+  // go, see rest()), each self pair of that arm measures compression past its overlap there; Rapier leaves out the
+  // pairs whose cores already overlap there. Other pairs, and the arm while it supports, are unchanged.
+  if (rest) {
+    const at = (item) => {
+      const { position: [x, y, z], quaternion: [qx, qy, qz, qw] } = rest[item.a][item.index];
+      return [{ x, y, z }, { x: qx, y: qy, z: qz, w: qw }];
+    };
+    for (const item of items) {
+      const [position, rotation] = at(item);
+      item.surface.setTranslation(position);
+      item.surface.setRotation(rotation);
+    }
+    for (const pair of pairs) {
+      const sides = [pair.x, pair.y].filter((item) => ARM.has(item.part.kind)).map((item) => item.part.name.slice(-1));
+      const contact = pair.self && sides.length ? query(pair, 0) : null;
+      if (!contact || contact.distance >= 0) continue;
+      const core = colliderOf(pair.x.part).shape.contactShape(...at(pair.x), colliderOf(pair.y.part).shape, ...at(pair.y), 0);
+      pair.standing = { sides, overlap: -contact.distance, core: !!core && core.distance < 0 };
+    }
+    items.forEach(pose);
+  }
+  const resting = new Set();
 
   const events = [], stats = { touches: 0, self: 0, peak: {}, pad: 0, cone: 0, stiffness: 0, damping: 0 };
-  let tick = 0, active = [];
+  let tick = 0, active = [], maxOverrun = 0;
   const emit = (id, kind, extra) => events.push({ tick, seconds: round(tick * dt), id, kind, ...extra });
   // One side of a contact: its bodies and weights. A shoulder hands part of the load to the thorax near the joint.
   const sideOf = (item, point) => {
@@ -148,6 +177,20 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
 
   return {
     dispose: () => geometry.free(),
+    // The arm on `side` ('L' or 'R') of actor `a` holds the authored standing pose from now on: its self pairs that
+    // overlap there measure compression past that overlap, and those whose cores overlap there leave Rapier. A pair
+    // of both arms waits for both. The baseline replaces the hold of an overlap at the transition.
+    rest(a, side) {
+      resting.add(`${a}${side}`);
+      for (const pair of pairs) {
+        const standing = pair.standing;
+        if (!standing || pair.x.a !== a || pair.baseline !== undefined || !standing.sides.every((s) => resting.has(`${a}${s}`))) continue;
+        pair.baseline = standing.overlap;
+        if (standing.core) excluded.add(pair.rapier);
+        else if (pair.held) excluded.delete(pair.rapier);
+        pair.held = false;
+      }
+    },
     events,
     // Before the Rapier step: find the contacts, solve pads and friction, apply the impulses.
     solve(t) {
@@ -165,14 +208,24 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
       for (const pair of pairs) {
         const { x, y } = pair;
         const near = !pair.held && x.c.distanceTo(y.c) < x.part.sphere.radius + y.part.sphere.radius + MARGIN;
+        // Once a falling arm clears its authored overlap, restore the
+        // physical core for the rest of the fall, without a release impulse.
+        if (pair.baseline !== undefined && actors[x.a].phase === 'fall' && !query(pair, SEPARATE)) {
+          if (pair.standing.core) excluded.delete(pair.rapier);
+          pair.baseline = undefined;
+          pair.standing = null;
+        }
         const contact = near ? query(pair, 0) : null;
-        if (!contact || contact.distance >= 0) {
+        const depth = contact ? -contact.distance - (pair.baseline ?? 0) : 0;
+        if (!(depth > 0)) {
           if (pair.anchor && ++pair.apart >= RELEASE_TICKS) {
             emit(pair.id, 'release');
             Object.assign(pair, { anchor: null, state: null, pending: null });
           }
           continue;
         }
+        const overrun = pair.baseline !== undefined && pair.standing.core ? depth - x.t - y.t : null;
+        if (overrun !== null) maxOverrun = Math.max(maxOverrun, overrun);
         pair.apart = 0;
         const normal = v3(contact.normal1).normalize(), point = v3(contact.point1).add(v3(contact.point2)).multiplyScalar(.5);
         const sides = [sideOf(x, point), sideOf(y, point)];
@@ -188,7 +241,7 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
         }
         const stretch = world(x, pair.anchor[0]).sub(world(y, pair.anchor[1]));
         stretch.addScaledVector(normal, -stretch.dot(normal));
-        active.push({ pair, normal, point, sides, inverse, c, stretch, law: padLaw([x, y], -contact.distance),
+        active.push({ pair, overrun, normal, point, sides, inverse, c, stretch, law: padLaw([x, y], depth),
           normalImpulse: 0, friction: new THREE.Vector3(), slipping: false, stop: 0 });
       }
       // Gauss-Seidel: each contact sees the velocities the impulses before it left. Normal: the load at the end of
@@ -202,7 +255,15 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
           }
           const gain = law.slope * dt + c;
           const approach = velocityAt(sides[0], point).sub(velocityAt(sides[1], point)).dot(normal);
-          const total = Math.max(0, contact.normalImpulse + (dt * law.force + dt * gain * approach - contact.normalImpulse) / (1 + dt * gain * inverse));
+          // A core overlapping at rest has no Rapier stop. Project its closing
+          // velocity at the shifted pad limit, correcting drift gradually.
+          // Take the larger impulse, never add a second contact force.
+          let stop = 0;
+          if (contact.overrun !== null) {
+            const bias = contact.overrun <= 0 ? contact.overrun / dt : Math.min(1, .25 * contact.overrun / dt);
+            stop = contact.normalImpulse + (approach + bias) / inverse;
+          }
+          const total = Math.max(0, stop, contact.normalImpulse + (dt * law.force + dt * gain * approach - contact.normalImpulse) / (1 + dt * gain * inverse));
           const change = total - contact.normalImpulse;
           contact.normalImpulse = total;
           if (change) {
@@ -285,7 +346,12 @@ export function createContacts({ actors, settings, dt, excluded, key, colliderOf
     },
     transmitted() { return this.exchange().impulse; },
     report: () => ({
-      pairs: pairs.length, touches: stats.touches, self_touches: stats.self, max_pad_m: round(stats.pad), cone_excess: stats.cone,
+      pairs: pairs.length,
+      max_standing_overrun_m: round(maxOverrun),
+      standing: { pairs: pairs.filter((pair) => pair.baseline !== undefined).length,
+        rapier_excluded: pairs.filter((pair) => pair.baseline !== undefined && pair.standing.core).length,
+        max_baseline_m: round(Math.max(0, ...pairs.map((pair) => pair.baseline ?? 0))) },
+      touches: stats.touches, self_touches: stats.self, max_pad_m: round(stats.pad), cone_excess: stats.cone,
       stability: { k_dt2_m: round(stats.stiffness), c_dt_m: round(stats.damping) },
       peak_force_n: Object.fromEntries(Object.entries(stats.peak).sort().map(([id, force]) => [id, round(force)])),
     }),
