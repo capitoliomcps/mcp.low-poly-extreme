@@ -1,3 +1,4 @@
+import { inspectionPasses } from './inspection-passes.js';
 import * as THREE from 'three';
 import { pairView } from './pair-view.js';
 import { floorContact } from './floor-contact.js';
@@ -990,9 +991,9 @@ export function buildScene(spec) {
     getCameraPose: () => structuredClone(cameraPose) };
 }
 
-export function createScene(canvas, spec) {
+export function createScene(canvas, spec, {mask=false, profile=false}={}) {
   const view = buildScene(spec);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mask, preserveDrawingBuffer: true });
   renderer.setSize(view.width, view.height, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -1003,6 +1004,8 @@ export function createScene(canvas, spec) {
   let bokeh;
   let output;
   const depthPass = createDepthPass(renderer, view.scene, view.camera, view.width, view.height, spec.depth ?? {});
+  const passes = inspectionPasses(view,spec,renderer);
+  let legend;
   const clayPreview = createClayPreview(view.scene);
   let mode = 'color', currentFrame = 1;
   let selection;
@@ -1045,21 +1048,25 @@ export function createScene(canvas, spec) {
   }
   function draw(frame) {
     currentFrame = frame;
+    const begin = profile && performance.now();
     const options = view.draw(frame);
+    if (profile) window.lowPolyTiming = {evaluation:performance.now()-begin};
+    legend = undefined;
     if (selection) {
       selection.visible = Boolean(selectedObject) && mode !== 'depth';
       if (selection.visible) selection.update();
     }
     if (mode === 'depth') depthPass.render();
     else if (mode === 'clay') clayPreview.render(() => renderBeauty(options));
-    else renderBeauty(options);
+    else if (mode === 'color') renderBeauty(options);
+    else legend = passes.render(mode, () => renderBeauty(options));
   }
   draw(1);
   function dispose() {
     bokeh?.dispose();
     output?.dispose();
     composer?.dispose();
-    depthPass.dispose(); clayPreview.dispose();
+    depthPass.dispose(); clayPreview.dispose(); passes.dispose();
     if (selection) {
       selection.removeFromParent();
       selection.dispose();
@@ -1068,7 +1075,8 @@ export function createScene(canvas, spec) {
   }
   // pose(frame) moves the scene without rendering, for the path editor's plan view.
   return { ...view, pose: view.draw, renderer, draw, dispose, setPropSelection, setMotionGuide,
-    setViewMode(value) { if (!['color', 'clay', 'depth'].includes(value)) throw new TypeError('Use color, clay ou depth.'); mode = value; draw(currentFrame); return mode; },
+    getLegend: () => legend,
+    setViewMode(value) { if (!['color','clay','depth','ids','regions','wire','clean'].includes(value)) throw new TypeError('Passe inválido.'); mode = value; draw(currentFrame); return mode; },
     getViewMode: () => mode,
     setDepthSettings(value) { const settings = depthPass.setSettings(value); if (mode === 'depth') draw(currentFrame); return settings; },
     getDepthSettings: depthPass.getSettings,

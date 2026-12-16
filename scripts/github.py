@@ -36,7 +36,7 @@ def git(*args, env=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Publicação do LOW POLY DIRECTOR pelo .env do Docker.")
+    parser = argparse.ArgumentParser(description="Publicação do LOW-POLY Extreme pelo .env do Docker.")
     parser.add_argument("action", choices=["status", "push", "release"], nargs="?", default="status")
     parser.add_argument("--branch", default="main")
     parser.add_argument("--tag")
@@ -79,7 +79,7 @@ def main():
         if not args.notes or not args.notes.is_file():
             raise RuntimeError("Indique as notas de versão com --notes ARQUIVO.")
         published = api("repos/" + repo + "/releases", token, {
-            "tag_name": args.tag, "name": "LOW POLY DIRECTOR " + args.tag,
+            "tag_name": args.tag, "name": "LOW-POLY Extreme " + args.tag,
             "body": args.notes.read_text(encoding="utf-8"), "draft": False, "prerelease": False,
         })
         print(json.dumps({"release": published["html_url"], "tag": published["tag_name"]}))

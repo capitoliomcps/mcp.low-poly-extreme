@@ -1,6 +1,6 @@
 # LOW-POLY Extreme
 
-**v0.19.2** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.19.3** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
@@ -382,6 +382,26 @@ docker compose --env-file .env build low-poly
 ```
 
 O Docker CLI usa o contexto configurado no computador. Rode `docker context show` para identificá-lo e `docker info` para conferir a conexão com o daemon.
+
+## Renderização acelerada no Mac
+
+Para vídeos de uma cena, o padrão é SwiftShader com libx264 em fluxo. No macOS, escolha o desenho por ANGLE Metal e a codificação H.264 por VideoToolbox juntos ou separadamente. No servidor, use `LOW_POLY_RENDER_BACKEND=metal` e/ou `LOW_POLY_RENDER_ENCODER=videotoolbox`. Reinicie o processo depois de mudar o ambiente. O desenho continua no Three.js do Chromium. O servidor conserva os vídeos de revisões já exportadas. Para comparar configurações, use o job do Chat ou diretórios de saída distintos na CLI.
+
+```sh
+node scripts/render.mjs --input scene.html --out previa --video \
+  --backend metal --encoder videotoolbox --transport stream \
+  --start 20 --frames 7 --report previa/perfil.json
+
+node scripts/render.mjs --input scene.html --out mascara --frame 21 --mode regions
+node scripts/benchmark-acceleration.mjs scene.html 5 color
+```
+
+- `--backend swiftshader|metal` e `--encoder libx264|videotoolbox` têm prioridade sobre o ambiente. A captura confere o renderizador WebGL efetivo. O FFmpeg usa `h264_videotoolbox -allow_sw 0 -q:v 75` para exigir hardware. Se a tentativa acelerada falhar, a cena recomeça do primeiro quadro solicitado em SwiftShader e libx264. O relatório registra a tentativa, a causa e o caminho final. Se ambas falharem, os arquivos temporários são descartados.
+- `--start` começa em 1 e `--frames` indica quantos quadros de tela exportar. Sem contagem, o trecho segue até o fim. A prévia e a inspeção correspondem ao primeiro quadro do trecho. No MCP, use `start_low_poly_render` com `first_frame=20` e `last_frame=26` inclusivos, mantendo `frame=1`. O resultado informa o renderizador e se houve recuperação.
+- `--cache PASTA` reutiliza saídas completas mediante SHA-256 do HTML autocontido (inclui câmera, efeitos, revisão visual e relógio), código do exportador e parâmetros. A leitura confere os hashes dos arquivos. A pasta da CLI é administrada pelo usuário. Limpe-a depois de atualizar drivers ou substituir os executáveis no mesmo caminho.
+- `preview_low_poly_scene` aceita `mode` e o job aceita `output` com os passes `ids` (uma cor por objeto), `regions` (17 segmentos nos manequins originais, cor do objeto nos demais), `wire` (malha) e `clean` (ambiente sem objetos da cena). Na CLI, use `--mode`. Para máscaras, use o PNG sem suavização e a legenda RGB de `inspection.json` ou da resposta MCP. Preto identifica ambiente ou fundo. O MP4 com perdas serve apenas para inspeção visual. Reconstrua os visores antigos para usar os novos passes.
+- `--report` grava JSON. Em fluxo, `open_ms` inclui o lançamento e a carga, `draw_ms` inclui `eval_ms` nos visores novos, `transfer_ms` inclui espera pela GPU, PNG e transporte, `write_ms` inclui a espera pelo FFmpeg e `drain_ms` mede a finalização. Esses tempos se sobrepõem à codificação. Em acertos de cache, as etapas descrevem a geração original e `total_ms` mede a consulta atual.
+- O comparador requer FFmpeg e FFprobe. Ele alterna a ordem, conta os quadros decodificados e mede SSIM do Metal contra SwiftShader com libx264, depois do VideoToolbox contra libx264 com Metal. Interrompe se houver recuperação. O resultado varia por cena e equipamento. Para profundidade métrica, montagens e transições, permanece o caminho de referência.
 
 ## Histórico compacto em teste
 

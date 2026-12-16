@@ -21,7 +21,7 @@ async function start() {
   seek.disabled = toggle.disabled = frames === 1;
 
   await preloadRiders(spec);
-  const viewer = createScene(canvas, spec);
+  const viewer = createScene(canvas, spec, {mask:capture && window.lowPolyMask, profile:capture});
   let current = 1;
   let playback;
 
@@ -92,7 +92,7 @@ async function start() {
     const carry = viewer.inspectCarry();
     const flight = viewer.getFlightState();
     const softContact = viewer.getSoftContactState();
-    return { frame: current, objects, visible_count: objects.filter((entry) => entry.visible).length,
+    return { frame: current, ...(viewer.getLegend() && {legend:viewer.getLegend()}), objects, visible_count: objects.filter((entry) => entry.visible).length,
       ...(carry && { carry }), ...(flight && { flight }), ...(softContact && { soft_contact: softContact }),
       ...(viewer.getPairState() && {body_interaction: viewer.getPairState()}) };
   };

@@ -1,4 +1,14 @@
-# LOW-POLY Extreme v0.19.2
+# LOW-POLY Extreme v0.19.3
+
+## Renderização e inspeção · H1 a H6
+
+- No macOS, a exportação pode usar Metal e VideoToolbox. Se a aceleração falhar, a exportação recomeça em SwiftShader e libx264. O relatório identifica o caminho usado.
+- A exportação de vídeo envia quadros ao FFmpeg por streaming e permite selecionar um intervalo de quadros.
+- A CLI pode reutilizar resultados completos em cache. A leitura verifica a integridade dos arquivos.
+- Os passes de inspeção mostram objetos por ID, regiões do corpo, malha e cenário limpo. Reconstrua visores antigos para usar os novos passes.
+- O relatório de desempenho e o comparador de aceleração ajudam a conferir tempo, qualidade e contagem de quadros.
+
+## Versão anterior · v0.19.2
 
 - No multicontato, as mãos recuam antes de os braços baixarem. Isso evita um segundo empurrão ao soltar o apoio.
 - A simulação inicializa a massa já no primeiro instante e desconta a sobreposição natural dos volumes de colisão dos braços em repouso. Durante a queda, a colisão rígida volta a atuar após a separação.

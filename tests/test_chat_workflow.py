@@ -54,6 +54,24 @@ class ChatWorkflowTests(unittest.IsolatedAsyncioTestCase):
             (out/"inspection.json").write_text("{}")
             if "--video" in args:(out/"scene.mp4").write_bytes(b"clip")
 
+    async def test_render_window_and_cache_identity(self):
+        for start, end in [(0, 2), (1, 4), (3, 2), (1, None)]:
+            with self.assertRaises(ValueError):
+                await server.start_low_poly_render("scene", self.path.name, "test", first_frame=start, last_frame=end)
+        with patch("server.run_node", side_effect=self.render) as capture:
+            def run(start):
+                return server.render_chat_revision(self.path, self.scene, "color", 1, True, None, start, 3)
+
+            cached = run(2)
+            self.assertEqual(run(2), cached)
+            self.assertEqual(capture.call_count, 2)
+            args = capture.call_args.args
+            self.assertEqual(args[args.index("--start")+1], "2")
+            self.assertEqual(args[args.index("--frames")+1], "2")
+            self.assertNotEqual(run(1), cached)
+            with patch.dict(os.environ, {"LOW_POLY_RENDER_BACKEND":"metal", "LOW_POLY_RENDER_ENCODER":"videotoolbox"}):
+                self.assertNotEqual(run(2), cached)
+
     async def test_preview_contains_inline_image_and_native_file_without_scene_edits(self):
         original={name:(self.path/name).read_bytes() for name in ("scene.json","scene.html","revision.json")}
         with patch("server.run_node",side_effect=self.render) as capture:

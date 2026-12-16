@@ -116,8 +116,8 @@ def _request(revision_dir, arguments, scene_source=None):
     for key, pattern in (("project", SLUG), ("scene_id", SLUG), ("revision", REVISION)):
         if not isinstance(arguments.get(key), str) or not pattern.fullmatch(arguments[key]):
             raise ValueError("Identificação do projeto, cena ou revisão inválida.")
-    if arguments.get("output") not in {"color", "clay", "depth"} or type(arguments.get("video")) is not bool:
-        raise ValueError("Informe output=color/clay/depth e video=true/false.")
+    if arguments.get("output") not in {"color", "clay", "depth", "wire", "clean", "regions", "ids"} or type(arguments.get("video")) is not bool:
+        raise ValueError("Informe output=color/clay/depth/wire/clean/regions/ids e video=true/false.")
     if type(arguments.get("frame")) is not int or not 1 <= arguments["frame"] <= 1800:
         raise ValueError("Informe um quadro válido para renderizar.")
     if revision_dir.name != arguments["revision"] or revision_dir.parent.name != "revisions" or revision_dir.parent.parent.name != arguments["scene_id"]:

@@ -3898,14 +3898,29 @@ async def read_low_poly_artifact(scene_id: Slug, revision: Revision, artifact_id
     return chat_result(data, image_bytes)
 
 
-def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, video: bool = False, progress_file: Path | None = None) -> Path:
-    if mode not in {"color", "clay"} or type(frame) is not int or not 1 <= frame <= scene.animation.frames:
+def render_window(scene, output, video, first, last):
+    if first is None and last is None:
+        return {}
+    if (not video or output == "depth" or type(first) is not int or type(last) is not int
+            or not 1 <= first <= last <= scene.animation.frames):
+        raise ValueError("Use first_frame e last_frame inclusivos dentro da cena para vídeo sem profundidade.")
+    return {"first_frame": first, "last_frame": last}
+
+
+def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, video: bool = False, progress_file: Path | None = None,
+                         first_frame: int | None = None, last_frame: int | None = None) -> Path:
+    if mode not in {"color", "clay", "wire", "clean", "regions", "ids"} or type(frame) is not int or not 1 <= frame <= scene.animation.frames:
         raise ValueError("Modo ou quadro de prévia inválido.")
     if video and frame != 1:
         raise ValueError("Vídeo usa a animação completa e quadro 1; exporte outro quadro como imagem.")
+    window = render_window(scene, mode, video, first_frame, last_frame)
     provenance = {"source": hashlib.sha256(revision_bytes(path / "scene.json")).hexdigest(), "mode": mode,
                   "frame": frame, "video": video, "engine": depth_engine_hash(),
                   "capture": hashlib.sha256((APP_DIR / "scripts" / "render.mjs").read_bytes()).hexdigest()}
+    if window:
+        provenance["window"] = window
+    if video:
+        provenance["render_options"] = {key: os.getenv("LOW_POLY_RENDER_" + key) for key in ("BACKEND", "ENCODER", "TRANSPORT")}
     physics = revision_physics_path(path, required=True) if scene.physics_drop else None
     impacts = revision_impacts_path(path)
     if impacts:  # a new key only for revisions that have impacts: every other cached preview keeps its key
@@ -3934,7 +3949,9 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
             output = stage / "capture"
             args = ["--input", str(stage / "scene.html"), "--out", str(output), "--frame", str(frame), "--mode", mode]
             if video:
-                args.append("--video")
+                args.extend(["--video", "--report", str(output / "render.json")])
+                if window:
+                    args.extend(["--start", str(first_frame), "--frames", str(last_frame - first_frame + 1)])
             if progress_file:
                 args.extend(["--progress", str(progress_file)])
             run_node("render.mjs", *args, timeout=int(os.environ.get("LOW_POLY_RENDER_TIMEOUT_SECONDS", "900")))
@@ -3962,12 +3979,12 @@ def chat_depth_settings(scene: SceneSpec, near=None, far=None, invert=None, glas
 @mcp.tool()
 async def preview_low_poly_scene(
     scene_id: Slug, revision: Revision, project: Slug = "default",
-    frame: Annotated[int, Field(ge=1, le=1800, strict=True)] = 1, mode: Literal["color", "clay", "depth"] = "color",
+    frame: Annotated[int, Field(ge=1, le=1800, strict=True)] = 1, mode: Literal["color", "clay", "depth", "wire", "clean", "regions", "ids"] = "color",
     near: Annotated[float, Field(ge=.06, lt=210)] | None = None, far: Annotated[float, Field(gt=.06, le=210)] | None = None,
     invert: bool | None = None, glass: Literal["surface", "ignore"] | None = None,
 ) -> CallToolResult:
     """Mostra um quadro da montagem do MP4 na conversa, com imagem e anexo. Color respeita a aparência autoral;
-    Clay/Profundidade são inspeções temporárias. Não abre painel nem muda a revisão. Para MP4 use o job assíncrono."""
+    Use ids por objeto, regions por segmento, wire para malha e clean para cenário sem objetos. Não abre painel nem muda a revisão. Para MP4 use o job assíncrono."""
     path = revision_path(project, scene_id, revision)
     scene = SceneSpec.model_validate(read_json(path / "scene.json"))
     if mode == "depth":
@@ -3978,27 +3995,33 @@ async def preview_low_poly_scene(
         identifier = "chat-preview-" + target.name
     data = await asyncio.to_thread(chat_downloads, path, project, scene_id, revision)
     data.update(frame=frame, mode=mode)
+    if mode in {"ids", "regions"}:
+        data["legend"] = read_json(target / "inspection.json")["legend"]
     data["downloads"] = [item for item in data["downloads"] if item["artifact_id"] == identifier]
     return chat_result(data, await asyncio.to_thread(read_artifact, path, identifier, stored_artifacts(path)))
 
 
 @mcp.tool()
 async def start_low_poly_render(
-    scene_id: Slug, revision: Revision, project: Slug = "default", output: Literal["color", "clay", "depth"] = "color",
+    scene_id: Slug, revision: Revision, project: Slug = "default", output: Literal["color", "clay", "depth", "wire", "clean", "regions", "ids"] = "color",
     video: bool = True, frame: Annotated[int, Field(ge=1, le=1800, strict=True)] = 1,
     near: Annotated[float, Field(ge=.06, lt=210)] | None = None, far: Annotated[float, Field(gt=.06, le=210)] | None = None,
     invert: bool | None = None, glass: Literal["surface", "ignore"] | None = None,
+    first_frame: Annotated[int, Field(ge=1, le=1800, strict=True)] | None = None,
+    last_frame: Annotated[int, Field(ge=1, le=1800, strict=True)] | None = None,
 ) -> dict:
     """Inicia uma renderização e devolve job_id imediatamente, sem ocupar a chamada do Chat até o fim.
     Consulte get_low_poly_render_job com os mesmos projeto/cena/revisão. Pedidos iguais em execução reutilizam o job.
     A revisão é imutável; o trabalho não exporta uma edição posterior. Vídeo completo exige frame=1.
+    Para um trecho de vídeo sem profundidade, informe first_frame e last_frame inclusivos e mantenha frame=1.
+    Use o PNG para cores exatas das máscaras ids e regions. O MP4 é uma prévia com perdas.
     O processo continua entre mensagens enquanto o servidor/contêiner permanecer disponível."""
     path = revision_path(project, scene_id, revision)
     scene = SceneSpec.model_validate(read_json(path / "scene.json"))
     if frame > scene.animation.frames or video and frame != 1:
         raise ValueError("Escolha um quadro da cena; para vídeo completo use frame=1.")
     settings = chat_depth_settings(scene, near, far, invert, glass)
-    arguments = {"project": project, "scene_id": scene_id, "revision": revision, "output": output, "video": video, "frame": frame,
+    arguments = {**render_window(scene, output, video, first_frame, last_frame), "project": project, "scene_id": scene_id, "revision": revision, "output": output, "video": video, "frame": frame,
                  **(settings.model_dump(mode="json") if output == "depth" else {})}
     return await asyncio.to_thread(JobStore(workspace(), scene_source=render_job_scene).start, path, arguments)
 
@@ -4042,13 +4065,22 @@ def perform_render_job(arguments: dict, progress) -> dict:
                                        arguments["video"], arguments["frame"], progress_file)
         wanted = {"depth-preview-" + result["variant"], "depth-16-" + result["variant"], "depth-metadata-" + result["variant"], "depth-video-" + result["variant"]}
     else:
-        target = render_chat_revision(path, scene, arguments["output"], arguments["frame"], arguments["video"], progress_file)
+        target = render_chat_revision(path, scene, arguments["output"], arguments["frame"], arguments["video"], progress_file,
+                                      arguments.get("first_frame"), arguments.get("last_frame"))
         _, prompt = prompt_for_revision(project, scene_id, revision)
+        if "first_frame" in arguments:
+            prompt = f"Trecho dos quadros {arguments['first_frame']} a {arguments['last_frame']}. Referência da cena completa abaixo.\n" + prompt
         write_prompt(target, prompt)
         wanted = {"chat-preview-" + target.name, "chat-video-" + target.name, "chat-prompt-" + target.name}
     progress({"phase": "publishing", "percent": 99})
     data = chat_downloads(path, project, scene_id, revision)
     data["downloads"] = [item for item in data["downloads"] if item["artifact_id"] in wanted]
+    if arguments["output"] in {"regions", "ids"}:
+        data["legend"] = read_json(target / "inspection.json")["legend"]
+    if arguments["output"] != "depth" and arguments["video"] and (target / "render.json").is_file():
+        report = read_json(target / "render.json")
+        data["render"] = {key: report[key] for key in ("backend", "encoder", "renderer", "total_ms")}
+        data["render"]["fallback"] = bool(report["failures"])
     return data
 
 

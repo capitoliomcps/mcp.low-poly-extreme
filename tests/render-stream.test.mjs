@@ -163,3 +163,68 @@ test('FFmpeg failure with stream transport publishes no output files or leftover
   const files = await readdir(outFail).catch(() => []);
   assert.deepEqual(files, [], 'no scene.mp4, preview.png, inspection.json, or staging dir should remain');
 });
+
+test('interval uses screen frames, shares no stale cache and recovers damaged entries', async t => {
+  const setup = await setupViewer(t);
+  if (!setup) return;
+  const {base,viewer,ffmpeg} = setup;
+  const cache = join(base,'cache'), out = join(base,'out'), report = join(base,'run.json');
+  async function render(start,transport='stream') {
+    const result = await runRender(t,['--input',viewer,'--out',out,'--video','--start',String(start),
+      '--frames','3','--cache',cache,'--report',report,'--transport',transport]);
+    if (!result) return;
+    assert.equal(JSON.parse(await readFile(join(out,'inspection.json'))).frame,start);
+    const raw = await decodeVideo(ffmpeg,join(out,'scene.mp4'));
+    assert.equal(raw.length,3*320*180*3);
+    return {...JSON.parse(await readFile(report)),hash:sha256(raw)};
+  }
+  const a = await render(4);
+  if (!a) return;
+  assert.ok(!a.cached && a.pipe_bytes > 0);
+  assert.equal((await render(4)).cached,true);
+  const [key] = await readdir(cache);
+  await writeFile(join(cache,key,'scene.mp4'),'broken');
+  assert.ok(!(await render(4)).cached);
+  assert.notEqual((await render(5)).hash,a.hash);
+  assert.equal((await render(4,'disk')).hash,a.hash);
+  await assert.rejects(render(11),/Intervalo fora/);
+});
+
+test('failed hardware encode retries the entire range once with software', async t => {
+  const setup = await setupViewer(t);
+  if (!setup) return;
+  const {base,viewer,ffmpeg} = setup;
+  const stub = join(base,'encoder'), out = join(base,'retry'), report = join(base,'run.json');
+  await writeFile(stub,'#!/bin/sh\ncase "$*" in *videotoolbox*) echo failed >&2; exit 1;; esac\nexec "$REAL_FFMPEG" "$@"\n');
+  await chmod(stub,0o755);
+  if (!await runRender(t,['--input',viewer,'--out',out,'--report',report,'--video',
+      '--encoder','videotoolbox','--start','5','--frames','4'],
+      {...process.env,LOW_POLY_FFMPEG:stub,REAL_FFMPEG:ffmpeg})) return;
+  const run = JSON.parse(await readFile(report));
+  assert.equal(run.failures.length,1);
+  assert.equal(run.backend,'swiftshader');
+  assert.equal(run.encoder,'libx264');
+  assert.equal((await decodeVideo(ffmpeg,join(out,'scene.mp4'))).length,4*320*180*3);
+  assert.equal(JSON.parse(await readFile(join(out,'inspection.json'))).frame,5);
+});
+
+test('contact masks contain only labelled colors and distinguish both rigs', async t => {
+  const base = await mkdtemp(join(tmpdir(),'extreme-masks-'));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const ffmpeg = process.env.LOW_POLY_FFMPEG || 'ffmpeg';
+  await exec(process.execPath,[buildScript,'--spec',join(root,'examples/apoio-multiplo.json'),'--out',base]);
+  for (const mode of ['regions','ids']) {
+    const out=join(base,mode);
+    if (!await runRender(t,['--input',join(base,'scene.html'),'--out',out,'--frame','21','--mode',mode])) return;
+    const {legend} = JSON.parse(await readFile(join(out,'inspection.json')));
+    const pixels = await decodeImage(ffmpeg,join(out,'preview.png'));
+    const colors = new Set();
+    for (let i=0;i<pixels.length;i+=3) colors.add(pixels.readUIntBE(i,3));
+    colors.delete(0);
+    const visible = [...colors].map(rgb=>legend['#'+rgb.toString(16).padStart(6,'0')]);
+    assert.ok(visible.every(Boolean));
+    assert.equal(new Set(visible.map(item=>item.object)).size,2);
+    if (mode==='regions') assert.ok(visible.filter(item=>item.segment).length>15);
+    else assert.equal(colors.size,2);
+  }
+});
