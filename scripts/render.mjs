@@ -1,3 +1,4 @@
+import { verifyVideo } from './verify-video.mjs';
 import { composite } from "../web/transition.js";
 import { execFile, spawn } from "node:child_process";
 import { readFile, access, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -281,6 +282,7 @@ async function main() {
       meta = await capture(clip.input, staging, true, 1, values.mode, {...clip, offset, shotDir});
       if (shotDir) {
         await encode(shotDir,meta);
+        await verifyVideo(join(shotDir,'scene.mp4'), {frames:clip.last - clip.first + 1});
         const name = "shot-"+String(index+1).padStart(3,"0")+".mp4";
         await rename(join(shotDir,"scene.mp4"),join(staging,name));
         shots.push(name);
@@ -289,6 +291,7 @@ async function main() {
       offset += clip.last - clip.first + 1;
     }
     await encode(staging, meta);
+    await verifyVideo(join(staging,'scene.mp4'), {frames:offset});
     for (const name of shots) await rename(join(staging,name),join(values.out,name));
     await rename(join(staging,"scene.mp4"),join(values.out,"scene.mp4"));
   } finally {
@@ -301,7 +304,9 @@ async function main() {
 async function cachePath(values, requested) {
   if (!values.cache) return;
   const source = await fileDigest(values.input);
-  const engine = sha(await readFile(fileURLToPath(import.meta.url)));
+  const engine = sha(Buffer.concat(await Promise.all([
+    readFile(fileURLToPath(import.meta.url)), readFile(new URL('./verify-video.mjs', import.meta.url)),
+  ])));
   const tools = [process.env.LOW_POLY_CHROMIUM_PATH,process.env.LOW_POLY_FFMPEG,process.platform,process.arch];
   return join(values.cache, sha(JSON.stringify({source,engine,requested,tools})));
 }
@@ -315,6 +320,11 @@ async function reuse(path, staging, names) {
       if (await fileDigest(join(staging,name)) !== saved.files[name]) throw Error('Cache inválido');
     }
     if (!Array.isArray(saved.profile?.frame_ms) || !saved.profile.metadata) throw Error('Perfil ausente');
+    if (names.includes('scene.mp4')) {
+      const {verification, metadata} = saved.profile;
+      if (!verification || verification.decoded_frames !== metadata.frames ||
+          verification.first_frame !== metadata.first) throw Error('Verificação do vídeo ausente ou inconsistente.');
+    }
     Object.assign(attempt,saved.profile,{cached:true});
     return true;
   } catch {
@@ -356,6 +366,7 @@ async function renderSingle(values, requested) {
             await progress({phase:'encoding',frame:meta.frames,total_frames:meta.frames,percent:95});
             await encode(staging,meta);
           }
+          if (video) attempt.verification = await verifyVideo(join(staging,'scene.mp4'), meta);
           for (const name of names) if (!(await stat(join(staging,name))).size) throw Error('Saída vazia.');
         } catch (error) {
           if (!accelerated || failures.length) throw error;

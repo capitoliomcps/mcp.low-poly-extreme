@@ -9,6 +9,7 @@
 // 0.19 adds body_interaction.multicontact (absent, the output is the 0.18 one, byte for byte): padded regions with
 // compression, friction and self-collision (scripts/pair-contacts.mjs), bilateral support ('brace'), letting go at
 // `release`, ligament stops at the joints, and the contacts and events of the track.
+import { floorRecorder } from './motion-review.mjs';
 import R from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { engine } from './node-scene.mjs';
@@ -638,6 +639,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
 
   const tracks = Object.fromEntries(actors.map((actor, a) => [actor.id, { model: states[a].model, frames: [] }]));
   const samples = [], transmitted = new THREE.Vector3(), window = { force: 0, palm: 0 };
+  const floorAudit = mc && ground ? floorRecorder() : null;
   const metrics = { max_joint_drift_m: 0, max_penetration_m: 0, max_floor_m: 0, peak_force_n: 0, peak_palm_force_n: 0, push_work_j: 0 };
   let penetration = 0, floorDepth = [0, 0], last = new THREE.Vector3(), lastPush = 0;
   const energies = actors.map((actor) => [energy(actor, gravity)]);
@@ -716,6 +718,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     lastPush = push;
     if (contacts) contacts.solve(t);
     world.step(queue, hooks);
+    floorAudit?.step();
 
     // Contacts between the actors: impulse A→B, forces and penetration. Floor: penetration of each actor. Rapier JS
     // gives friction impulses without their direction, so impulse_ns adds normal impulses only (force_n adds both).
@@ -759,13 +762,14 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
     if (ground) {
       actors.forEach((actor, a) => {
         for (const part of actor.parts) {
-          world.contactPair(part.collider, ground, (manifold) => {
-            for (let i = 0; i < manifold.numContacts(); i++) floorDepth[a] = Math.max(floorDepth[a], -manifold.contactDist(i));
-          });
-          if (!part.skin) continue;
-          world.contactPair(part.skin, ground, (manifold) => {
-            for (let i = 0; i < manifold.numContacts(); i++) floorDepth[a] = Math.max(floorDepth[a], -manifold.contactDist(i));
-          });
+          let depth = 0;
+          const measure = manifold => {
+            for (let i = 0; i < manifold.numContacts(); i++) depth = Math.max(depth, -manifold.contactDist(i));
+          };
+          world.contactPair(part.collider, ground, measure);
+          if (part.skin) world.contactPair(part.skin, ground, measure);
+          floorDepth[a] = Math.max(floorDepth[a], depth);
+          floorAudit?.observe(tick, actor.id, part.name, depth, part.body.isKinematic());
         }
       });
     }
@@ -801,6 +805,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
       steps: actors.map((actor) => actor.steps),
       energy_j: energies.map((list) => ({ initial: round(list[0]), max: round(Math.max(...list)), final: round(list.at(-1)) })),
       excluded_pairs: excluded.size,
+      ...(floorAudit && { floor_audit: floorAudit.result() }),
       ...(contacts && {
         contacts: contacts.report(),
         protections,

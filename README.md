@@ -1,8 +1,15 @@
 # LOW-POLY Extreme
 
-**v0.19.3** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.19.4** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Conferência de entrega · 0.19.4
+
+- Em `examples/apoio-multiplo.json`, chame `check_low_poly_contacts` para a revisão desejada. Em `body_interaction.motion_review`, `cues` situa os eventos e `episodes` lista até 64 excessos no piso por profundidade. Cada pico acima de 3 mm nos subpassos percorridos reprova a conferência. Para verificar a malha, use `preview_low_poly_scene` em modo `regions` em cada quadro indicado por `screen_frames`, na mesma revisão. O pico nos colisores pode ocorrer entre as duas poses.
+- Os quadros de tela começam em 1. O diagnóstico acompanha velocidade, captura e reverso editorial, ignora saltos de montagem e não soma tempo físico nas pausas. Eventos podem reaparecer no reverso. Cada subpasso conta uma vez. A cobertura `legacy` indica uma trilha sem essas medições, e `no_crossing` indica que o trecho não percorreu subpassos. A conferência das poses continua disponível.
+- Para MP4 de cena, consulte `result.render.verification` em `get_low_poly_render_job`. O FFmpeg confere a contagem antes da entrega. `longest_identical_grid` indica a maior repetição da grade de luminância de 72 × 45. `largest_changes` aponta até três transições numa divisão 3 × 3 numerada de 1 a 9 por linha, a partir do alto à esquerda. Uma pausa ou um corte intencional pode aparecer aqui. A revisão visual cabe ao diretor.
+- A versão mantém o simulador de pares da linha 0.19. A corrida experimental e as métricas exclusivas de voo permanecem separadas.
 
 ## Multicontato · 0.19.0
 

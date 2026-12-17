@@ -3066,7 +3066,10 @@ def contact_report(path: Path, clearance: float) -> dict[str, object]:
     if edited:
         result["time_axis"] = "scene_before_editing"
         if result["summary"]:
-            result["summary"].insert(0, "Os tempos de contato abaixo seguem a ordem da cena, antes do reverso editorial.")
+            notice = "Os tempos de contato abaixo seguem a ordem da cena, antes do reverso editorial."
+            if result.get("body_interaction", {}).get("motion_review"):
+                notice += " Em motion_review, screen_frames já considera o reverso."
+            result["summary"].insert(0, notice)
     return result
 
 
@@ -3204,6 +3207,18 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
             f"Força máxima de {pair['peak_force_n']:.2f} N. Penetração entre atores de "
             f"{1000*pair['max_penetration_m']:.2f} mm e no piso de {1000*max(pair['floor_m']):.2f} mm."
         ]
+        if review := pair.get("motion_review"):
+            if peaks := review.get("episodes"):
+                peak = peaks[0]
+                palms_ok = False
+                review["preview"] = {"tool": "preview_low_poly_scene", "mode": "regions",
+                                     "frames": peak["screen_frames"]}
+                report["summary"].append(
+                    f"Pico físico no piso de {1000*peak['peak_m']:.3f} mm em {peak['id']}/{peak['part']}, "
+                    f"entre os quadros de tela {peak['screen_frames'][0]} e {peak['screen_frames'][1]} (limite de 3 mm)."
+                )
+            elif review["coverage"] != "substeps":
+                report["summary"].append("Sem cobertura de subpassos do piso neste trecho. Confira as poses exibidas.")
         if regions := pair.get("multicontact"):
             palms_ok = palms_ok and not regions["friction_errors"]
             report["summary"].append(
@@ -3244,6 +3259,7 @@ async def check_low_poly_contacts(
     """Aponta possíveis contatos entre objetos na ordem da cena, antes da montagem do MP4.
     contacts lista sobreposições de caixas aproximadas. between_frames lista indícios entre quadros.
     near_misses lista passagens a menos de clearance metros (0 desliga).
+    Em multicontato, body_interaction.motion_review mapeia eventos e excessos no piso para quadros de tela.
     Sem revision, usa a revisão mais recente da cena."""
     path = revision_path(project, scene_id, revision) if revision else latest_revision(project, scene_id)
     if path is None:
@@ -3907,6 +3923,20 @@ def render_window(scene, output, video, first, last):
     return {"first_frame": first, "last_frame": last}
 
 
+def checked_video_files(folder: Path, first: int, last: int) -> dict[str, str]:
+    """Bind cached delivery bytes to the decoder report for this frame range."""
+    report = read_json(folder / "render.json")
+    verification = report.get("verification") or {}
+    if (verification.get("first_frame"), verification.get("last_frame"),
+            verification.get("decoded_frames")) != (first, last, last - first + 1):
+        raise RuntimeError("A verificação do vídeo não corresponde ao trecho solicitado.")
+    digests = {}
+    for name in ("scene.mp4", "preview.png", "render.json"):
+        with (folder / name).open("rb") as source:
+            digests[name] = hashlib.file_digest(source, "sha256").hexdigest()
+    return digests
+
+
 def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, video: bool = False, progress_file: Path | None = None,
                          first_frame: int | None = None, last_frame: int | None = None) -> Path:
     if mode not in {"color", "clay", "wire", "clean", "regions", "ids"} or type(frame) is not int or not 1 <= frame <= scene.animation.frames:
@@ -3920,6 +3950,7 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
     if window:
         provenance["window"] = window
     if video:
+        provenance["verification"] = hashlib.sha256((APP_DIR / "scripts" / "verify-video.mjs").read_bytes()).hexdigest()
         provenance["render_options"] = {key: os.getenv("LOW_POLY_RENDER_" + key) for key in ("BACKEND", "ENCODER", "TRANSPORT")}
     physics = revision_physics_path(path, required=True) if scene.physics_drop else None
     impacts = revision_impacts_path(path)
@@ -3934,7 +3965,9 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
     if target != target.resolve():
         raise ValueError("A prévia não pode ser um vínculo simbólico.")
     names = ["preview.png", "scene.mp4"] if video else ["preview.png"]
-    for name in names:
+    if video:
+        names.append("render.json")
+    for name in [*names, "config.json"]:
         if target / name != (target / name).resolve():
             raise ValueError("A prévia não pode conter vínculos simbólicos.")
     if not all((target / name).is_file() and (target / name).stat().st_size > 0 for name in names):
@@ -3957,6 +3990,8 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
             run_node("render.mjs", *args, timeout=int(os.environ.get("LOW_POLY_RENDER_TIMEOUT_SECONDS", "900")))
             if not all((output / name).is_file() for name in names):
                 raise RuntimeError("A captura do Chat terminou sem os arquivos solicitados.")
+            if video:
+                provenance["files"] = checked_video_files(output, first_frame or 1, last_frame or scene.animation.frames)
             write_json(output / "config.json", provenance)
             lock = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -3967,6 +4002,11 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
                     raise RuntimeError("Prévia incompleta; não foi substituída uma exportação existente.")
             finally:
                 os.close(lock)
+    if video:
+        saved = read_json(target / "config.json")
+        expected = checked_video_files(target, first_frame or 1, last_frame or scene.animation.frames)
+        if saved != {**provenance, "files": expected}:
+            raise RuntimeError("Arquivos de vídeo alterados após a verificação. A entrega foi interrompida.")
     return target
 
 
@@ -4029,6 +4069,7 @@ async def start_low_poly_render(
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 async def get_low_poly_render_job(scene_id: Slug, revision: Revision, job_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")], project: Slug = "default") -> CallToolResult:
     """Consulta andamento real, erro ou arquivos de um job desta revisão. Não inicia outro render nem muda a cena.
+    Em vídeo de cena, result.render.verification indica quadros decodificados e transições a revisar.
     Se o servidor/contêiner foi encerrado, um trabalho interrompido é informado como tal, sem afirmar sucesso."""
     path = revision_path(project, scene_id, revision)
     data = await asyncio.to_thread(JobStore(workspace(), scene_source=render_job_scene).get, path, job_id)
@@ -4081,6 +4122,8 @@ def perform_render_job(arguments: dict, progress) -> dict:
         report = read_json(target / "render.json")
         data["render"] = {key: report[key] for key in ("backend", "encoder", "renderer", "total_ms")}
         data["render"]["fallback"] = bool(report["failures"])
+        if "verification" in report:
+            data["render"]["verification"] = report["verification"]
     return data
 
 

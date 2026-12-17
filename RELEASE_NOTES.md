@@ -1,4 +1,12 @@
-# LOW-POLY Extreme v0.19.3
+# LOW-POLY Extreme v0.19.4
+
+## Diagnóstico de contato e verificação do MP4
+
+- Em novas simulações de multicontato, a conferência localiza excessos de penetração no piso acima de 3 mm entre quadros, com ator, segmento e duração. O relatório indica os quadros de tela para revisar, inclusive em reverso.
+- A exportação decodifica o MP4 antes de entregá-lo e confere a contagem de quadros. Nos vídeos de cena, o relatório indica repetições e mudanças de luminosidade para inspeção.
+- As revisões existentes continuam legíveis. O diagnóstico identifica trilhas antigas sem medições por subpasso. A física de corrida em desenvolvimento fica fora desta versão.
+
+## Versão anterior · v0.19.3
 
 ## Renderização e inspeção · H1 a H6
 

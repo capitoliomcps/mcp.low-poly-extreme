@@ -1,6 +1,6 @@
 {
   "name": "low-poly-chat",
-  "version": "0.19.3",
+  "version": "0.19.4",
   "description": "Dirija cenas 3D low poly pela conversa, com prévias e exportação no disco local.",
   "author": {"name": "Capitolio MCPs"},
   "repository": "https://github.com/capitoliomcps/mcp.low-poly-extreme",

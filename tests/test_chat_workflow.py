@@ -52,7 +52,12 @@ class ChatWorkflowTests(unittest.IsolatedAsyncioTestCase):
         elif script=="render.mjs":
             Image.new("RGB",(160,90),(64,128,192)).save(out/"preview.png")
             (out/"inspection.json").write_text("{}")
-            if "--video" in args:(out/"scene.mp4").write_bytes(b"clip")
+            if "--video" in args:
+                (out/"scene.mp4").write_bytes(b"clip")
+                first = int(args[args.index("--start")+1]) if "--start" in args else 1
+                count = int(args[args.index("--frames")+1]) if "--frames" in args else 3
+                (out/"render.json").write_text(json.dumps({"verification": {
+                    "first_frame": first, "last_frame": first + count - 1, "decoded_frames": count}}))
 
     async def test_render_window_and_cache_identity(self):
         for start, end in [(0, 2), (1, 4), (3, 2), (1, None)]:
@@ -71,6 +76,20 @@ class ChatWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(run(1), cached)
             with patch.dict(os.environ, {"LOW_POLY_RENDER_BACKEND":"metal", "LOW_POLY_RENDER_ENCODER":"videotoolbox"}):
                 self.assertNotEqual(run(2), cached)
+
+    async def test_cached_mp4_and_verification_cannot_be_replaced(self):
+        with patch("server.run_node", side_effect=self.render):
+            def run():
+                return server.render_chat_revision(self.path, self.scene, "color", 1, True)
+            target = run()
+            movie = target / "scene.mp4"
+            movie.write_bytes(b"fake")
+            with self.assertRaisesRegex(RuntimeError, "alterados"):
+                run()
+            movie.write_bytes(b"clip")
+            (target / "render.json").write_text('{"verification":{"decoded_frames":1}}')
+            with self.assertRaisesRegex(RuntimeError, "trecho"):
+                run()
 
     async def test_preview_contains_inline_image_and_native_file_without_scene_edits(self):
         original={name:(self.path/name).read_bytes() for name in ("scene.json","scene.html","revision.json")}

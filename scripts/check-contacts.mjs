@@ -1,3 +1,4 @@
+import { motionReview } from './motion-review.mjs';
 import { loadPairTrack } from './load-pair-track.mjs';
 // Contact check: which scene objects pass through each other, and when.
 // Authored paths can overlap. The studio pilot also reads the revision’s simulated poses.
@@ -561,6 +562,7 @@ async function main() {
         interaction.max_penetration_m = Math.max(interaction.max_penetration_m, sample.penetration_m);
       }
     }
+    if (pair.multicontact) interaction.motion_review = motionReview(pair, spec.animation);
     report.body_interaction = interaction;
   }
   if(spec.fall) report.floor_contact=floor;

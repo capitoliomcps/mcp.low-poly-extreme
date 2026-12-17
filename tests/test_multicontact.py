@@ -48,6 +48,13 @@ def test_multicontact_storage(scene, monkeypatch, tmp_path, compact):
     with server.revision_inputs(root, "scene.json") as staged:
         assert (staged / "pair-poses.json").read_bytes() == data
     track = json.loads(data)
+    audit = track["metrics"]["floor_audit"]
+    assert audit["steps"] == (len(track["samples"]) - 1) * track["tick_hz"] // track["sample_hz"]
+    report = call("check_low_poly_contacts", scene_id=sid, revision=rid)
+    review = report["body_interaction"]["motion_review"]
+    assert review["coverage"] == "substeps"
+    assert review["reviewed_steps"] == audit["steps"]
+    assert review["cues"] and review["time_axis"] == "screen"
     assert track["events"] and any(s.get("contacts") for s in track["samples"])
     assert call("get_low_poly_scene", scene_id=sid, revision=rid)["scene"]["body_interaction"]["track"] == track
     ref = dict(scene_id=sid, base_revision=rid)
@@ -132,3 +139,13 @@ def test_patch_split_merge_hysteresis_and_release():
                                 dict(tick=64,kind="merge",id="patch-1",merged_from=["patch-2"])]
         return patches
     assert run(True)==run(False)
+
+def test_contact_summary_respects_substep_floor_peak():
+    pair = dict(actors=["a", "b"], samples=4, max_penetration_m=0, peak_force_n=1, floor_m=[0, 0])
+    report = dict(contacts=[], near_misses=[], body_interaction=pair)
+    assert server.contact_summary(report, 0)["ok"]
+    pair["motion_review"] = dict(coverage="substeps", episodes=[
+        dict(id="a", part="footL", screen_frames=[2, 3], peak_m=.0031)])
+    result = server.contact_summary(report, 0)
+    assert not result["ok"]
+    assert pair["motion_review"]["preview"] == dict(tool="preview_low_poly_scene", mode="regions", frames=[2, 3])
