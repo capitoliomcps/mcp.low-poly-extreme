@@ -4,6 +4,10 @@
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
 
+## Cinemateca de direção
+
+[Consultar os estudos de Yojimbo, Metropolis, Bastardos Inglórios, Memento e Era uma Vez no Oeste](cinemateca/README.md) e [a proposta para Entre andares](cinemateca/entre-andares.md). O planejador `plan_low_poly_direction` pode devolver fichas por tema em `context.film_studies`. Para comparar sem as fichas, use `use_film_studies=false`. Elas não alteram o pedido, a cena ou as permissões. A consulta funciona sem os filmes originais. Veja também [como comparar a atuação com e sem rosto](cinemateca/README.md#ensaio-de-atuação-sem-rosto).
+
 ## Locomoção corporal · 0.20.0
 
 Abra `marcha-dinamica` no Estúdio. Use um ou dois manequins UAL em tamanho natural sobre o piso, com orientação fixa. A trajetória inicial aceita um destino linear por ator. Em `body_interaction`, liste os IDs em `actors`, a ativação muscular em `activation` e a permissão de passo em `allow_step`, na mesma ordem. A cena pode ter até 12 segundos. Os tempos dos eventos são segundos da cena de origem, inclusive durante a câmera lenta.

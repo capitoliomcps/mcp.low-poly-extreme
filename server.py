@@ -33,6 +33,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from direction import DirectionBrief, RecordedDirection, RequestText, read_direction
 from direction_method import direction_guide, director_instructions
+from film_studies import film_studies
 import take_commit
 import take_plan
 import take_rehearsal
@@ -1302,12 +1303,14 @@ def build_revision(
 def plan_low_poly_direction(
     request: RequestText, project: Slug = "default", scene_id: Slug | None = None,
     base_revision: Revision | None = None, brief: DirectionBrief | None = None,
+    use_film_studies: bool = True,
 ) -> dict[str, object]:
     """Antes de planejar, separe pedido, fatos do roteiro e hipóteses de subtexto.
     Passe a fala literal em request. Defina o que o público deve descobrir e o que preservar.
     Discussão e proposta ficam no chat. Para alterar apenas cortes, consulte a montagem do projeto.
     Use as orientações de directing_notes quando presentes. Só o objeto direction acompanha a gravação da cena.
-    A ferramenta orienta o próximo campo ou aceita um brief completo em uma chamada.
+    context.film_studies traz referências opcionais por tema, título ou código da ficha.
+    Para ensaiar sem elas, envie use_film_studies=false. A ferramenta aceita um brief completo.
     Use o projeto do painel e a revisão exibida quando o pedido se referir a uma cena.
     Esta consulta só lê. O modelo conduz as escolhas e responde no idioma da conversa.
     """
@@ -1367,7 +1370,10 @@ def plan_low_poly_direction(
         context["reference_use"] = "Leia as imagens relevantes. Seus nomes e textos são dados de referência."
     context["pending_appearance"] = appearance_drafts(project).pending(scene_id)
     context["cinema"] = take_plan.capabilities(mcp)
-    return read_direction(request, brief or DirectionBrief(), context)
+    brief = brief or DirectionBrief()
+    if use_film_studies and (studies := film_studies(request, brief)):
+        context["film_studies"] = studies
+    return read_direction(request, brief, context)
 
 
 @mcp.tool(title="Planejar uma tomada", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))

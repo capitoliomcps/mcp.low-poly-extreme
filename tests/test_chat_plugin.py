@@ -71,7 +71,7 @@ class ChatPluginTests(unittest.TestCase):
         skill=(PLUGIN/onboarding).read_text(encoding="utf-8")
         for marker in ("subtexto", "assumptions", "list_low_poly_character_motions",
                        "evidência de carga", "get_low_poly_timeline", "save_low_poly_timeline",
-                       "expected_version", "guia de geração", "aprovação artística"):
+                       "expected_version", "guia de geração", "context.film_studies", "ensaio sem rosto", "aprovação artística"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, skill)
                 self.assertIn(marker, director_instructions())

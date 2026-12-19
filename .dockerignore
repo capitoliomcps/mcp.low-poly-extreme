@@ -21,6 +21,12 @@
 !references.py
 !direction.py
 !direction_method.py
+!film_studies.py
+!cinemateca/
+cinemateca/*
+!cinemateca/estudos/
+cinemateca/estudos/*
+!cinemateca/estudos/*.md
 !take_plan.py
 !take_spec.py
 !take_rehearsal.py

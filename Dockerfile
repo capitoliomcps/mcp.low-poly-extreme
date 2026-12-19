@@ -35,7 +35,8 @@ RUN apt-get update \
 
 # 3. Código e manifestos reais (versão): camadas leves, refeitas a cada versão.
 COPY package.json package-lock.json ./
-COPY server.py project_library.py scene_catalog.py scene_continuity.py cinematic_timeline.py timeline_audio.py timeline_review.py timeline_guides.py chat_media.py chat_http.py download_links.py render_jobs.py render_worker.py revision_store.py compact_cache.py contact_patches.py scene_spec.py references.py direction.py direction_method.py take_plan.py take_spec.py take_rehearsal.py take_commit.py composition.py cinematic_director.py architecture.py architecture_spec.py architecture_volume.py crowds.py crowd_spec.py asset_rules.py library_assets.py choreography.py choreography_spec.py functional_spaces.py paths.py help_guide.py updates.py projects.py appearance.py camera_moves.py camera_library.json trajectories.py RELEASE_NOTES.md ./
+COPY server.py project_library.py scene_catalog.py scene_continuity.py cinematic_timeline.py timeline_audio.py timeline_review.py timeline_guides.py chat_media.py chat_http.py download_links.py render_jobs.py render_worker.py revision_store.py compact_cache.py contact_patches.py scene_spec.py references.py direction.py direction_method.py film_studies.py take_plan.py take_spec.py take_rehearsal.py take_commit.py composition.py cinematic_director.py architecture.py architecture_spec.py architecture_volume.py crowds.py crowd_spec.py asset_rules.py library_assets.py choreography.py choreography_spec.py functional_spaces.py paths.py help_guide.py updates.py projects.py appearance.py camera_moves.py camera_library.json trajectories.py RELEASE_NOTES.md ./
+COPY cinemateca/estudos/*.md ./cinemateca/estudos/
 COPY examples ./examples
 COPY templates ./templates
 COPY scripts ./scripts

@@ -59,6 +59,7 @@ _BODY = (
 _BODY_CHECK = (
     "Reveja a reação em plano inteiro sem som e depois no corte com som. Compare antes do estímulo, impulso, "
     "contenção e recuperação. Confira se o gesto isolado, o corpo em bloco ou a pausa são intencionais. "
+    "No ensaio sem rosto, confira se a orientação da cabeça, os apoios e a reação de quem recebe o gesto sustentam a intenção. Procure sinais involuntários nas mãos. Compare no mesmo instante e registre o que mudou além do rosto. "
     "Quando houver body_motion em check_low_poly_choreography, use os picos para localizar quadros a rever. "
     "Amplitude não mede emoção. Se faltar leitura, ensaie outra distribuição do peso ou do tempo dentro do escopo "
     "e distinga a interpretação proposta do que o corpo realmente executou."
@@ -67,6 +68,7 @@ _BODY_CHECK = (
 
 _CINEMA = {
     "intent": (
+        "Se plan_low_poly_direction trouxer context.film_studies, trate cada leitura como hipótese. Cite a ficha e o instante se influírem na proposta. Experimente uma ação própria e uma alternativa, respeitando o roteiro e o escopo. Só o diretor aprova uma preferência.",
         "Formule a pergunta da cena. A cada virada, distinga quem sabe o quê entre o público e cada personagem. "
         "Quem descobre primeiro? O que continua incerto? Conserve o pedido literal em request. "
         "Em staging registre objetivo e tática, em intent a descoberta e em check a leitura a verificar.",

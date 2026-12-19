@@ -116,6 +116,21 @@ class HTTPTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(plan.is_error, plan.content)
                 self.assertIsNone(plan.structured_content["next_tool"])
                 self.assertIn("sem gravação", " ".join(plan.structured_content["directing_notes"]))
+                study = await client.call_tool("plan_low_poly_direction", {
+                    "request": "Como mostrar que ela tenta acalmá-lo?",
+                    "brief": {"action": "discuss", "intent": "Preservar o medo."},
+                })
+                self.assertFalse(study.is_error, study.content)
+                cards = study.structured_content["context"]["film_studies"]
+                self.assertEqual([c["id"] for c in cards], ["Y05", "M03"])
+                self.assertNotIn("direction", study.structured_content)
+                films = await client.call_tool("plan_low_poly_direction", {
+                    "request": "Bastardos Inglórios, Memento e Era uma Vez no Oeste",
+                    "brief": {"action": "discuss", "cinematography": "O gesto ambíguo, a perseguição e a grua."},
+                })
+                self.assertFalse(films.is_error, films.content)
+                self.assertEqual([c["id"] for c in films.structured_content["context"]["film_studies"]],
+                                 ["B05", "N04", "O04"])
                 tools={tool.name for tool in (await client.list_tools()).tools}
                 self.assertIn("get_low_poly_help",tools)
                 self.assertIn("get_low_poly_downloads",tools)
