@@ -1629,7 +1629,8 @@ def list_low_poly_character_motions(
     ou universal_female), gesture (texto, nome ou ID como ual2/Yes) e state (cataloged, packaged,
     validated, review, isolated, technical, missing ou hash_mismatch). A disponibilidade
     da fonte é a da indexação. Só nomes incluídos são aceitos em actor.motion.
-    Com filtros, directed informa os canais de perform implementados para cada ID compatível.
+    Consulte library=ual2 e state=packaged para os quatro gestos incluídos de atuação dirigida.
+    Use o ID completo em perform com o canal indicado por directed. actor.motion mantém os 24 clipes originais.
     check_seat_exit=true verifica a dependência local de actor.seat_exit e suas regras separadamente.
     """
     if check_seat_exit:

@@ -6,7 +6,7 @@
 - Tomadas editáveis, ensaio, cobertura por câmera e comparação de montagens com áudio. O cliente local pode rever imagem e som de uma entrega verificada. O acesso depende das capacidades da conexão.
 - Fotografia com luzes fixas no espaço, cenografia instanciada e acabamento dos manequins. O canal de dança em base fixa permite variar o balanço e manter o apoio durante as pausas.
 - Novas leituras de locomoção, contato e continuidade. Foram mantidas a verificação de MP4 e a auditoria de subpassos do multicontato.
-- Consulte [instalação](AJUDA_INSTALACAO.md) para a saída da poltrona e os quatro gestos opcionais da UAL 2. Os diagnósticos orientam a revisão. A aprovação artística cabe ao diretor.
+- O repositório inclui quatro gestos da UAL 2 Standard para os dois manequins. A [saída da poltrona](AJUDA_INSTALACAO.md#movimentos-incluídos-e-opcionais) continua opcional. Os diagnósticos orientam a revisão. A aprovação artística cabe ao diretor.
 
 # LOW-POLY Extreme v0.19.4
 

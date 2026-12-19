@@ -15,4 +15,9 @@ The file `universal-mannequin-female.glb` is an unchanged copy of Quaternius'
 [Standard]. The included license declares CC0 1.0. The viewer adapts the arm
 tracks of the 24 Pro animations to this model at runtime.
 
+The file `universal-animation-2-pilot.glb` contains four in-place clips from
+Quaternius' Universal Animation Library 2 [Standard], `Unreal-Godot/UAL2_Standard.glb`,
+under CC0 1.0. The clips are `Idle_No_Loop`, `Idle_Rail_Call`, `Idle_Rail_Loop`
+and `Yes`. The source, license and bundle hashes are in [ual-pilot.json](ual-pilot.json).
+
 See [the extraction instructions](README.md) to reproduce the mannequin from the local Pro package.

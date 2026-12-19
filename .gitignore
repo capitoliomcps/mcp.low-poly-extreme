@@ -17,7 +17,6 @@ Claude outputs/
 revisao/
 .docker-work/
 LOW_POLY_LIBRARIES/
-web/assets/universal-animation-2-pilot.glb
 
 # The cinematheque tracks studies and aggregate measurements only.
 /cinemateca/**

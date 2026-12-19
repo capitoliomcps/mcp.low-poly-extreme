@@ -52,6 +52,9 @@ def test_both_variants_provenance_and_embedded_channels():
     assert package == INDEX["package"]
     assert set(clips) == UNIVERSAL_MOTIONS
     pilot = INDEX["pilot"]
+    manifest = ual_pilot.verified_pilot(INDEXER["ASSETS"], INDEX)
+    assert pilot["distribution"] == manifest["distribution"] == "bundled"
+    assert pilot["license"] == manifest["license"] == "CC0-1.0"
     info, extras = INDEXER["read_clips"](INDEXER["ASSETS"], (pilot["file"], pilot["expected_sha256"]))
     assert info["status"] == pilot["status"] == "verified"
     assert set(extras) == {"Idle_No_Loop", "Idle_Rail_Call", "Idle_Rail_Loop", "Yes"}
@@ -228,7 +231,7 @@ def test_inventory_digest_and_duplicate_key_are_checked(tmp_path):
         INDEXER["read_csv"](path, "Biblioteca", "Clipe")
 
 
-def test_public_install_does_not_offer_missing_local_pilot(monkeypatch, tmp_path):
+def test_incomplete_install_does_not_offer_missing_pilot(monkeypatch, tmp_path):
     assets = INDEXER["ASSETS"]
     for name in ("ual-catalog.json", "ual-pilot.json"):
         (tmp_path / name).write_bytes((assets / name).read_bytes())

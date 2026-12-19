@@ -16,7 +16,7 @@
     "status": "verified",
     "license": "CC0-1.0",
     "license_sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
-    "distribution": "local"
+    "distribution": "bundled"
   },
   "libraries": {
     "ual1": "Quaternius UAL 1 Pro",

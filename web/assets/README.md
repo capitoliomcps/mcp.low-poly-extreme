@@ -18,6 +18,16 @@ Na [aterrissagem](../../examples/manequim-pro.json), a posição da pelve e os o
 
 Os dois esqueletos têm 65 ossos com os mesmos nomes. A atriz tem ombros mais estreitos e cerca de 22,1 cm entre ombro e cotovelo, contra 27,4 cm no modelo Pro. Para os 24 clipes, `web/universal-characters.js` preserva as posições locais da clavícula até o punho e converte as rotações entre as poses de referência. A pelve e os pés continuam seguindo o clipe. Veja a [caminhada com câmera em acompanhamento](../../examples/manequim-feminino.json).
 
+## Gestos da UAL 2 Standard
+
+O arquivo `universal-animation-2-pilot.glb` acompanha o repositório. Para reproduzir o pacote a partir da edição Standard original, defina `LOW_POLY_LIBRARY_DIR` e execute na raiz do projeto. O extrator confere a licença e os hashes do [manifesto](ual-pilot.json).
+
+```sh
+destino=$(mktemp -d)
+python3 scripts/select-universal-motions.py --pilot "$LOW_POLY_LIBRARY_DIR/Universal Animation Library 2[Standard]" "$destino"
+cmp "$destino/universal-animation-2-pilot.glb" web/assets/universal-animation-2-pilot.glb
+```
+
 ## Uso no Extreme
 
 Em `actor.model` ou `rider.model`, use `universal_female` ou `universal_pro`. O nome anterior `female` seleciona o feminino e `male` ou `universal_male` selecionam o masculino. O painel carrega as malhas conforme os modelos em cena. Os controles em `web/ual-rig.js` usam os ossos de cada modelo. Os 17 segmentos incluem também as pontas dos dedos que deformam a malha feminina.

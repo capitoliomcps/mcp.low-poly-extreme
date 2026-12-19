@@ -1,4 +1,4 @@
-"""Local CC0 subset. Pin the approval, source, bodies and clip list together."""
+"""Bundled CC0 subset. Pin the approval, source, bodies and clip list together."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 
 def pilot_manifest(assets: Path) -> dict:
     data = (assets / "ual-pilot.json").read_bytes()
-    if sha256(data).hexdigest() != "f5652c8a78605836280828d2ebd036b799ee1fa3598a4debdef5ba210681b521":
-        raise ValueError("ual2: manifesto ou autorização de distribuição local divergente")
+    if sha256(data).hexdigest() != "3f6663970d5365b92f15f2ad8fd25c1a708a036ab7c2a692a4c879eda8f1a725":
+        raise ValueError("ual2: manifesto ou autorização de distribuição divergente")
     return json.loads(data)
 
 

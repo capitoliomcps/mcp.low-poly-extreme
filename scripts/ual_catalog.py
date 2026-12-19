@@ -15,7 +15,7 @@ def discover(library="", family="", body="", gesture="", state=""):
     """Find clips without resolving an ambiguous alias or authorizing playback."""
     catalog = json.loads(INDEX.read_text(encoding="utf-8"))
     pilot_status = catalog.get("pilot", {}).get("status", "missing")
-    # Public checkouts include the index, but not the optional local pilot.
+    # A partial installation may have the index without the bundled GLB.
     # Do not open a GLB during discovery. Playback verifies the actual bytes.
     if pilot_status == "verified":
         path = INDEX.parent / catalog["pilot"]["file"]

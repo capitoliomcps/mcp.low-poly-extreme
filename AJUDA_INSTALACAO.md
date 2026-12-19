@@ -44,15 +44,20 @@ A instalação baixa as dependências. Depois de construir a imagem, o serviço 
 
 Para usar sua biblioteca de natureza, veículos e movimentos Pro, coloque os pacotes em `LOW_POLY_LIBRARIES` na raiz do projeto. Outra pasta pode ser indicada por `LOW_POLY_LIBRARY_DIR` no `.env`. A pasta entra no contêiner somente para leitura, não vai para o Git nem para a imagem Docker. Os manequins masculino da UAL Pro e feminino da UAL 2 Standard e os 24 movimentos Pro CC0 selecionados já acompanham o MCP. A pasta local oferece o catálogo completo do pacote Pro e os 150 modelos do Ultimate Nature Pack. Os veículos do pacote Awbmecreations podem ser inseridos por ID na instalação do proprietário. O visualizador HTML que incorpora esses GLB é somente local; downloads e ZIPs excluem esse HTML e os GLB, mas oferecem a descrição da cena e os resultados renderizados, como PNG e MP4.
 
-### Movimentos opcionais da versão 0.20
+### Movimentos incluídos e opcionais
 
-O repositório contém os dois manequins, 24 movimentos e o índice de consulta. Mantenha as bibliotecas completas fora do Git. Para a saída da poltrona, configure `LOW_POLY_LIBRARY_DIR` com a pasta que contém `Universal Animation Library[Pro]`. Para habilitar os quatro gestos locais da UAL 2, execute na raiz, com a pasta da edição Standard já instalada e a variável definida.
+Além dos 24 clipes de `actor.motion`, o Extreme inclui quatro gestos da UAL 2 Standard para `universal_pro` e `universal_female`. A instalação pelo repositório e a imagem Docker construída a partir dele já contêm esses gestos.
 
-```sh
-python3 scripts/select-universal-motions.py --pilot "$LOW_POLY_LIBRARY_DIR/Universal Animation Library 2[Standard]" web/assets
-```
+Consulte `list_low_poly_character_motions(library="ual2", state="packaged")`. Em `plan_low_poly_take`, use a operação `perform` com o ID completo em `clip` e o canal correspondente em `channel`.
 
-O comando confere a licença e os hashes e gera o arquivo local ignorado pelo Git. Execute antes de montar uma imagem local se precisar desses gestos. Mantenha essa imagem no computador. As provas completas de atuação usam esses recursos. Reinicie o serviço e reconecte o cliente após a atualização.
+- `upper_body` para `ual2/Idle_No_Loop` e `ual2/Yes`
+- `body` para `ual2/Idle_Rail_Call` e `ual2/Idle_Rail_Loop`. Mantenha o ator em posição fixa e cubra a cena do primeiro ao último quadro, sem lacunas entre os trechos de corpo inteiro.
+
+Cada clipe dura 2,5 segundos. Para testar um gesto completo, use uma cena de 60 quadros a 24 fps, um evento de 0 a 2,5 segundos e o intervalo de 1 a 60. Apenas `ual2/Idle_Rail_Loop` admite `repeat="loop"` entre esses quatro gestos.
+
+Para atualizar uma instalação existente, atualize o código, reconstrua a imagem se usar Docker e reinicie o serviço. Reconecte o cliente MCP.
+
+A saída da poltrona continua opcional. Para ativá-la, configure `LOW_POLY_LIBRARY_DIR` com a pasta que contém `Universal Animation Library[Pro]`. Mantenha as bibliotecas completas fora do Git.
 
 ### Conectar ao cliente usando Docker
 
