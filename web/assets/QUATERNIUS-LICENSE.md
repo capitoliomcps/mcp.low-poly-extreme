@@ -4,9 +4,15 @@ The `universal-animation-1.glb` file contains 24 selected clips from the Pro
 edition of [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html),
 whose included `License.txt` declares CC0 1.0.
 
-Creator: Quaternius (Paul Laulhé). License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
-The animated characters use the LOW POLY DIRECTOR's original Body-kun geometry.
-Quaternius character meshes and textures are not included. The selected animation
-data retain their original structure and are retargeted to the Body-kun rig.
+Quaternius (Paul Laulhé) created the original assets, released under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+The file `universal-mannequin.glb` contains the skinned mannequin and skeleton
+from `Unreal-Godot/UAL1.glb`. The Extreme viewer applies its own colors and
+shading at runtime. The native mannequin uses the selected clips directly.
 
-The clip selector reads the local Pro GLB. It does not require Blender.
+The file `universal-mannequin-female.glb` is an unchanged copy of Quaternius'
+`Female Mannequin/Unreal-Godot/Mannequin_F.glb` from Universal Animation Library 2
+[Standard]. The included license declares CC0 1.0. The viewer adapts the arm
+tracks of the 24 Pro animations to this model at runtime.
+
+See [the extraction instructions](README.md) to reproduce the mannequin from the local Pro package.

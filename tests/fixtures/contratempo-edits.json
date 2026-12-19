@@ -1,0 +1,100 @@
+{
+  "reference_sha256": "c375b3e752772b4b95fd9ee12ccd8a364ef35f0faab282f49e3ed26d688e4729",
+  "audio_sha256": "445f14927f170e5f3255f3a6bdfd6c7d696960eeb30e5a17a302677f76a7c7f4",
+  "scene_sha256": "0003f11ab24f32d1e23718db6bf9284c6bd1a2558c1f9e46cd942448898cb224",
+  "seed": 1,
+  "width": 1280,
+  "height": 640,
+  "frames": 336,
+  "fps": 24,
+  "edits": {
+    "A": [
+      {
+        "first": 1,
+        "last": 36,
+        "camera_id": "palco",
+        "lens": 47
+      },
+      {
+        "first": 37,
+        "last": 72,
+        "camera_id": "espectador",
+        "lens": 53
+      },
+      {
+        "first": 73,
+        "last": 120,
+        "camera_id": "interrupcao",
+        "lens": 50
+      },
+      {
+        "first": 121,
+        "last": 197,
+        "camera_id": "iniciativa",
+        "lens": 30
+      },
+      {
+        "first": 198,
+        "last": 228,
+        "camera_id": "resposta",
+        "lens": 52
+      },
+      {
+        "first": 229,
+        "last": 264,
+        "camera_id": "costas",
+        "lens": 42
+      },
+      {
+        "first": 265,
+        "last": 336,
+        "camera_id": "perfil",
+        "lens": 36
+      }
+    ],
+    "B": [
+      {
+        "first": 1,
+        "last": 36,
+        "camera_id": "palco",
+        "lens": 47
+      },
+      {
+        "first": 37,
+        "last": 72,
+        "camera_id": "maos",
+        "lens": 69
+      },
+      {
+        "first": 73,
+        "last": 120,
+        "camera_id": "interrupcao",
+        "lens": 50
+      },
+      {
+        "first": 121,
+        "last": 197,
+        "camera_id": "iniciativa",
+        "lens": 30
+      },
+      {
+        "first": 198,
+        "last": 228,
+        "camera_id": "resposta",
+        "lens": 52
+      },
+      {
+        "first": 229,
+        "last": 264,
+        "camera_id": "costas",
+        "lens": 42
+      },
+      {
+        "first": 265,
+        "last": 336,
+        "camera_id": "perfil",
+        "lens": 36
+      }
+    ]
+  }
+}

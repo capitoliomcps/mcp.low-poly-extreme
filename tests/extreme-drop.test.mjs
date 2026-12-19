@@ -45,7 +45,7 @@ test('drop poses are deterministic and follow source time on sequential and reve
   assert.ok(poseAtTwelve[1] < pose(camera, 1)[1]);
 });
 
-test('Body-kun plants its feet, holds the box and releases it into the recorded physics track', async t => {
+test('UAL mannequin plants its feet, holds the box and releases it into the recorded physics track', async t => {
   const { buildScene, preloadRiders } = await loadEngine(t);
   const spec = JSON.parse(await readFile(new URL('../examples/extreme-transporte.json', import.meta.url), 'utf8'));
   const action = spec.physics_carry;

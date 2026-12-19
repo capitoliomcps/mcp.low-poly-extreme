@@ -8,9 +8,12 @@ HelpTopic = Literal["start", "contact", "chat", "environment", "architecture", "
 
 _TOPICS = {
     "contact": {
-        "title": "Dirigir um contato entre palmas",
-        "summary": "Dois manequins originais em pé pressionam as mãos direitas no Estúdio.",
+        "title": "Locomoção, quedas e contato entre palmas",
+        "summary": "Use os manequins UAL no Estúdio para ensaiar passos, quedas, recuperação e apoio entre personagens.",
         "steps": [
+            "Para caminhar, comece com marcha-dinamica. Em body_interaction.locomotion, use trip para "
+            "tentar reter o pé, assist para uma ajuda entre dois atores ou kneel e rise para programar "
+            "uma descida e uma tentativa de elevação. Confira o resultado em check_low_poly_contacts.",
             "Para testar várias superfícies, publique apoio-multiplo. Em body_interaction.multicontact, "
             "escolha gesture palms ou brace, ajuste stiffness por ator e defina release em segundos da cena. "
             "O atrito dinâmico não pode superar o estático. Confira as regiões em check_low_poly_contacts.",
@@ -84,7 +87,7 @@ _TOPICS = {
             "A pasta LOW_POLY_LIBRARIES pode ser consultada com list_low_poly_library_assets. Os 150 modelos OBJ do Ultimate Nature Pack são CC0; add_low_poly_nature_asset converte a árvore, planta ou rocha escolhida em malha da cena sem Blender. O produto não publica o diretório local inteiro.",
             "Posicione as raízes na altura do solo, varie a semente e dimensões dentro da família e preserve circulação e afastamento das fachadas. O perfil não identifica automaticamente solo, espécies da foto nem obstáculos.",
             "Para veículos próprios do MCP, use car com sedan/taxi/utility, bus, truck com flatbed ou motorcycle com amber. Para o pacote Awbmecreations instalado pelo proprietário, consulte list_low_poly_library_assets(category=vehicles), escolha um ID vehicle: e use add_low_poly_vehicle_asset com posição, escala uniforme e aparência Clay/Color. O visualizador HTML com GLB é local; compartilhe os resultados renderizados em PNG/MP4.",
-            "A forma visível é sempre o Body-kun original. Use actor.model=male ou female e actor.motion com um dos 24 clipes Pro incluídos, como Dance_Loop; consulte list_low_poly_character_motions. Os aliases universal_male/female usam o mesmo Body-kun e aplicam os clipes Pro padrão à caminhada e corrida. Cenas antigas mantêm a animação procedural; pilotos e atuações sentadas com adereço continuam usando Body-kun.",
+            "Em actor.model e rider.model, escolha universal_female para o manequim feminino da UAL 2 ou universal_pro para o masculino, padrão do Extreme. Consulte os 24 clipes em list_low_poly_character_motions e use actor.motion, por exemplo Jump_Land. Para seguir uma rota, omita motion e escolha actor.gait=walk ou run. Pilotos, física corporal e atuações com adereço usam o modelo escolhido sem motion.",
             "Confira de frente, de perfil e na câmera final. Revise proporções, sustentação, contato com o chão e materiais. Os avisos estruturais ajudam a achar deformações; a avaliação da beleza e da fidelidade exige olhar a prévia.",
         ],
         "examples": ["Adicione palmeiras Color com alturas variadas, troncos proporcionais e espaço livre na calçada.",
@@ -99,7 +102,7 @@ _TOPICS = {
             "Termine a implantação arquitetônica primeiro. Consulte a receita e declare os corredores caminháveis, largura e faixas. O gerador pode aproveitar os corredores de uma receita arquitetônica; cenas autorais exigem áreas explícitas.",
             "Planeje com plan_low_poly_crowd: escolha count ou density (pessoas por metro quadrado), seed, speed_range em metros por segundo, scale, minimum_spacing e edge_clearance em metros. Faixas em sentidos opostos exigem largura suficiente. A densidade é convertida para uma quantidade resolvida e salva.",
             "Declare obstáculos circulares adicionais para malhas autorais e cenários-base. O planejador reserva espaço para pessoas e veículos nativos existentes e para árvores, usando envelopes conservadores de movimento; ele não interpreta livremente a malha de uma casa.",
-            "O gerador distribui anatomias Body-kun originais, cores, alturas, velocidades e partidas independentes. A passada acompanha a distância percorrida. A mesma receita e versão do algoritmo repetem a distribuição.",
+            "female_fraction controla a probabilidade de cada figurante usar o modelo feminino. O gerador distribui manequins UAL, cores, alturas, velocidades e partidas independentes. A passada acompanha a distância percorrida. A mesma receita e versão do algoritmo repetem a distribuição.",
             "Quando não couber a quantidade pedida, o plano explica o limite e não publica uma multidão parcial. Ajuste os corredores, a duração, a quantidade ou o afastamento. Use generate_low_poly_crowd com a revisão de origem e a aparência já escolhida.",
             "Leia a receita com get_low_poly_crowd para ajustar apenas aquele grupo. Confira início, meio e fim e verifique contatos no restante do ambiente. O método audita afastamento em todos os quadros-fonte; não é uma simulação física ou navegação autônoma.",
         ],

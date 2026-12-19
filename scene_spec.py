@@ -5,10 +5,10 @@ import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 from architecture_spec import ArchitectureRecord
 from crowd_spec import CrowdRecord
-from choreography_spec import Articulation, ChoreographyRecord
+from choreography_spec import Articulation, ChoreographyRecord, Direction
 
 
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,47}$")]
@@ -36,7 +36,8 @@ WorldRuleOverrides = dict[Literal["vehicle_impact_response"], Annotated[bool, Fi
 # What each profile gives a rule when nothing overrides it. A scene saved before profiles existed (studio, no overrides)
 # keeps its own flag instead: when that flag is on it reads as a historical exception to the studio default.
 PROFILE_VEHICLE_RESPONSE = {"studio": False, "realistic": True, "cartoon": False, "fantasy": False}
-Lighting = Literal["clay", "golden_hour", "overcast", "cinematic"]
+Lighting = Literal["clay", "golden_hour", "overcast", "cinematic",
+                   "platform_dusk_v1", "platform_diffuse_v1", "platform_night_v1"]
 AppearanceMode = Literal["clay", "color"]
 InsertionAppearance = Literal["ask", "clay", "color"]
 Interpolation = Literal["linear", "smooth"]
@@ -87,8 +88,140 @@ class SeatedAction(SceneData):
         return self
 
 
-class BodyKun(SceneData):
-    model: Literal["male", "female", "universal_male", "universal_female"] = "male"
+# The short model names also select the corresponding UAL body in saved scenes.
+ActorModel = Literal["universal_pro", "male", "female", "universal_male", "universal_female"]
+
+
+class SeatExit(SceneData):
+    """One in-place UAL Pro exit at a fixed mark, in inclusive source frames."""
+    clip: str
+    first: int = Field(ge=1, strict=True)
+    last: int = Field(ge=2, strict=True)
+    seat: Slug
+    back: Slug
+    left_arm: Slug
+    right_arm: Slug
+    floor: Slug
+
+    def validate_fixed_targets(self, actor_id, plan, tracks=()):
+        owned = {actor_id, self.floor, self.seat, self.back, self.left_arm, self.right_arm}
+        for group in (tracks, *(event.cues for event in plan.events)):
+            for item in group:
+                if item.target.startswith(("object:", "joint:")) and item.target.split(":")[1] in owned:
+                    raise ValueError(f"Sitting_Exit exige marca fixa em {item.target}.")
+
+
+class Hemisphere(SceneData):
+    sky: Color
+    ground: Color
+    intensity: Annotated[float, Field(ge=0, le=20)]
+
+
+class LightSource(SceneData):
+    id: Slug
+    color: Color
+    location: Position
+    intensity: Annotated[float, Field(ge=0, le=100000)]
+
+
+class PointSource(LightSource):
+    kind: Literal["point"]
+    distance: Annotated[float, Field(gt=.2, le=1000)]
+
+
+class AimedSource(LightSource):
+    target: Position
+    cast_shadow: bool = Field(False, strict=True)
+
+    @model_validator(mode="after")
+    def direction(self):
+        if math.dist(self.location, self.target) < .001:
+            raise ValueError("Afaste o alvo da fonte de luz.")
+        return self
+
+
+class SpotSource(AimedSource):
+    kind: Literal["spot"]
+    distance: Annotated[float, Field(gt=.2, le=1000)]
+    angle: Annotated[float, Field(ge=1, le=85, description="Meio ângulo do cone em graus.")]
+    penumbra: UnitInterval = .5
+
+
+class DirectionalSource(AimedSource):
+    kind: Literal["directional"]
+    shadow_size: Annotated[float, Field(gt=0, le=1000, description="Lado da área de sombra em metros.")] = 12
+
+
+class LightRig(SceneData):
+    """Substitui lighting, sky_color e fog_density enquanto presente. XYZ em metros, Z para cima."""
+
+    sky_color: Color
+    fog_color: Color
+    fog_density: Annotated[float, Field(ge=0, le=.5)]
+    exposure: Annotated[float, Field(gt=0, le=8)] = 1.03
+    ambient: Hemisphere
+    lights: list[Annotated[PointSource | SpotSource | DirectionalSource, Field(discriminator="kind")]] = Field(
+        min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def budget(self):
+        if len({light.id for light in self.lights}) != len(self.lights):
+            raise ValueError("Identificadores de luz repetidos.")
+        if sum(light.cast_shadow for light in self.lights if isinstance(light, AimedSource)) > 3:
+            raise ValueError("Use até três fontes com sombra.")
+        return self
+
+
+class SceneryPart(SceneData):
+    """Peça centrada em offset local XYZ. Dimensões totais em metros, cilindro vertical."""
+
+    kind: Literal["box", "cylinder"]
+    size: tuple[ScaleAxis, ScaleAxis, ScaleAxis]
+    offset: Position = (0, 0, 0)
+    rotation_z: Angle = 0
+    pitch: Angle = 0
+    roll: Angle = 0
+    color: Color
+    roughness: UnitInterval = .72
+    metalness: UnitInterval = .04
+    unlit: bool = Field(False, strict=True)
+    cast_shadow: bool = Field(False, strict=True)
+
+
+class SceneryGroup(SceneData):
+    """Decoração estática, sem vínculos físicos. Cada posição replica todas as peças."""
+
+    id: Slug
+    instances: list[Position] = Field(min_length=1, max_length=512)
+    parts: list[SceneryPart] = Field(min_length=1, max_length=24)
+
+
+class Scenery(SceneData):
+    groups: list[SceneryGroup] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def budget(self):
+        if len({g.id for g in self.groups}) != len(self.groups):
+            raise ValueError("Identificadores de cenário repetidos.")
+        if (sum(len(g.parts) for g in self.groups) > 256
+                or sum(len(g.parts) * len(g.instances) for g in self.groups) > 8192):
+            raise ValueError("Use até 256 peças e 8192 instâncias de peças no cenário.")
+        return self
+
+
+class ActorFinish(SceneData):
+    """Material do manequim UAL. A cor principal continua em actor.color."""
+
+    joint_color: Color
+    roughness: UnitInterval = .75
+    metalness: UnitInterval = .03
+    smooth: bool = Field(False, strict=True)
+
+
+class Actor(SceneData):
+    finish: ActorFinish | None = Field(None, exclude_if=lambda value: value is None)
+    seat_exit: SeatExit | None = Field(None, exclude_if=lambda value: value is None)
+    model: ActorModel = "universal_pro"
     color: Color | None = None
     gait: Literal["walk", "run"] = Field("walk", exclude_if=lambda value: value == "walk")
     motion: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")] | None = Field(None, exclude_if=lambda value: value is None)
@@ -154,8 +287,8 @@ class SceneObject(SceneData):
     appearance: AppearanceMode | None = Field(None, description="Clay ou Color escolhido explicitamente pelo usuário para este item. null segue a cena; num item novo com regra ask, aguarde a resposta. Não deduza a escolha do campo color criado pelo modelo.")
     variant: VehicleVariant | None = None
     library_asset: str | None = Field(None, exclude_if=lambda value: value is None)
-    rider: BodyKun | None = None
-    actor: BodyKun | None = None
+    rider: Actor | None = None
+    actor: Actor | None = None
     vegetation: Vegetation | None = Field(None, exclude_if=lambda value: value is None)
     articulations: list[Articulation] = Field(default_factory=list, max_length=16, exclude_if=lambda value: not value)
     parts: list[MeshPart] = Field(default_factory=list, max_length=24)
@@ -165,29 +298,29 @@ class SceneObject(SceneData):
     @model_validator(mode="after")
     def ordered_keyframes(self):
         validate_keyframes(self.keyframes)
+        if self.kind == "actor" and self.actor is None and not self.project_asset:
+            self.actor = Actor()
         if self.captured_walk and (self.kind != "actor" or (self.actor and (
-                self.actor.model.startswith("universal") or self.actor.pose != "standing" or self.actor.motion))):
-            raise ValueError("A passada capturada requer um ator original em pé.")
+                self.actor.pose != "standing" or self.actor.motion))):
+            raise ValueError("A passada capturada requer um ator UAL em pé.")
         if self.rider and self.kind != "motorcycle":
-            raise ValueError("O piloto Body-kun deve estar em um objeto motorcycle.")
-        if self.rider and self.rider.model.startswith("universal_"):
-            raise ValueError("Personagens universais ainda não têm encaixe validado para a motocicleta.")
+            raise ValueError("O piloto manequim UAL deve estar em um objeto motorcycle.")
+        if self.rider and self.rider.seat_exit:
+            raise ValueError("Sitting_Exit exige ator livre.")
         if self.rider and self.rider.motion:
             raise ValueError("Movimentos Pro ainda não têm encaixe validado para o piloto da motocicleta.")
         if self.actor and self.actor.seated_action and self.actor.pose != "seated":
             raise ValueError("A atuação com adereço exige um ator sentado.")
-        if self.actor and self.actor.seated_action and self.actor.model.startswith("universal_"):
-            raise ValueError("A atuação com adereço ainda exige o rig Body-kun original.")
-        if self.actor and self.actor.motion and self.actor.seated_action:
-            raise ValueError("Use a atuação sentada com adereço ou um movimento Pro, não ambos no mesmo ator.")
+        if self.actor and self.actor.motion and (self.actor.pose != "standing" or self.actor.seated_action):
+            raise ValueError("Escolha um clipe UAL ou uma pose dirigida com encaixe.")
         if self.actor and self.actor.motion and self.actor.motion not in UNIVERSAL_MOTIONS:
             raise ValueError("Movimento ainda não incluído no MCP; consulte list_low_poly_character_motions.")
         if self.actor and self.kind != "actor":
-            raise ValueError("Configure a anatomia do Body-kun em um objeto actor.")
+            raise ValueError("Configure o personagem em um objeto actor.")
         if self.vegetation and (self.kind != "tree" or len(set(self.scale)) != 1):
             raise ValueError("Use vegetation só em kind=tree com escala uniforme, preservando tronco e copa.")
         if (self.kind == "actor" or self.rider) and len(set(self.scale)) != 1:
-            raise ValueError("Use escala uniforme para preservar a anatomia do Body-kun.")
+            raise ValueError("Use escala uniforme para preservar a anatomia do personagem.")
         if (self.kind == "mesh") != bool(self.parts):
             raise ValueError("Liste as peças em parts apenas em objetos do tipo mesh.")
         if self.kind == "library_vehicle":
@@ -243,9 +376,41 @@ class Camera(SceneData):
         return self
 
 
+class EventMove(SceneData):
+    """From the event's setup, in screen seconds. Hold the end pose afterwards."""
+    event: Slug
+    duration_s: Annotated[float, Field(gt=0, le=1800)]
+
+
+class ParallelMove(EventMove):
+    kind: Literal["truck"]
+    shift_x: Coordinate
+
+
+class OpticalMove(EventMove):
+    kind: Literal["dolly", "zoom"]
+    # Final magnification on the aim plane relative to the initial framing.
+    ratio: Annotated[float, Field(gt=1, le=32)]
+
+
 class NamedCamera(Camera):
     id: Slug
     name: Annotated[str, Field(min_length=1, max_length=80)]
+    event_move: ParallelMove | OpticalMove | None = Field(
+        None, discriminator="kind", exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def independent_move(self):
+        move = self.event_move
+        if not move:
+            return self
+        if self.keyframes:
+            raise ValueError("Movimento de evento e keyframes disputam a câmera.")
+        if move.kind == "zoom" and self.lens * move.ratio > 250:
+            raise ValueError("Zoom acima de 250 mm.")
+        if move.kind == "truck" and any(abs(p[0] + move.shift_x) > 10000 for p in (self.location, self.target)):
+            raise ValueError("Saída de câmera fora dos limites da cena.")
+        return self
 
 
 class SpeedWindow(SceneData):
@@ -500,18 +665,18 @@ class DepthSettings(SceneData):
         return self
 
 
-# Envelope the carry pilot is proven to sustain (Body-kun male/female rigs, web/rider.js + web/carry-motion.js). It comes
+# Envelope the carry pilot is proven to sustain (UAL rig, web/rider.js + web/carry-motion.js). It comes
 # from the sweeps recorded with tests/extreme-carry-visual.test.mjs: outside it the hand misses the grip (> 20 mm), the
 # box is carried above the head, a leg crosses the support, or the actor steps into the released box.
 CARRY_DEFAULT_LIFT = 0.04
 CARRY_GRIP_ABOVE_TOP = 0.105   # grip height above the box top (carryHandle)
-CARRY_GRIP_RANGE = {"male": (1.10, 1.37), "female": (1.18, 1.24)}  # grip height + lift, in metres
+CARRY_GRIP_RANGE = (1.10, 1.37)  # grip height + lift, in metres
 CARRY_BOX_SIZE = {0: (0.24, 0.34), 1: (0.24, 0.34), 2: (0.12, 0.30)}  # box width, depth, height
 CARRY_DISTANCE_MAX = 2.0        # longer walks end with the closing step inside the released box (3 of 603 samples at 2.27-2.52 m)
 CARRY_SUPPORT_TOP_MIN = 0.78    # lower boxes meet the swinging thigh and knee
 CARRY_BOX_DX = (0.0, 0.36)      # box centre ahead of the actor
 CARRY_REACH = 0.575             # grip point to actor, in plan (grip = box centre - 0.24 w ahead, + 0.20 d towards the actor)
-CARRY_SIDE_CORRIDOR = 0.34      # support face to the walking line (female needs 0.33, male 0.26)
+CARRY_SIDE_CORRIDOR = 0.34      # support face to the walking line
 CARRY_LEAD, CARRY_TOE, CARRY_GAP_LIMIT = 0.34, 0.22, -0.08  # carry lead matches web/carry-motion.js
 
 
@@ -529,7 +694,7 @@ def carry_geometry_error(carry, actor, support, box) -> str | None:
     """Why the pilot cannot carry this box, in words that say what to change; None when it is inside the envelope."""
     model = actor.actor.model
     if actor.scale[0] != 1:
-        return "Use o Body-kun na escala original (1, 1, 1) para os pontos de alcance e apoio medidos neste piloto."
+        return "Use o manequim UAL na escala original (1, 1, 1) para os pontos de alcance e apoio medidos neste piloto."
     if abs(support.location[2]) > 1e-5:
         return "A base do apoio deve tocar o piso. Use z = 0 e ajuste a altura do apoio pela escala vertical."
     dx, dy = box.location[0] - actor.location[0], box.location[1] - actor.location[1]
@@ -544,9 +709,9 @@ def carry_geometry_error(carry, actor, support, box) -> str | None:
         return (f"O topo do apoio fica a {box.location[2]:.2f} m; abaixo de {CARRY_SUPPORT_TOP_MIN:.2f} m a coxa e o joelho do "
                 "passo atravessam a caixa carregada. Levante o apoio.")
     grip = box.location[2] + box.scale[2] + CARRY_GRIP_ABOVE_TOP
-    low, high = CARRY_GRIP_RANGE[model][0], CARRY_GRIP_RANGE[model][1] - carry.lift
+    low, high = CARRY_GRIP_RANGE[0], CARRY_GRIP_RANGE[1] - carry.lift
     if not low <= grip <= high:
-        return (f"A pega fica a {grip:.2f} m (topo do apoio + altura da caixa + 0,105 m). Para o Body-kun {model} ela precisa "
+        return (f"A pega fica a {grip:.2f} m (topo do apoio + altura da caixa + 0,105 m). Para o manequim UAL {model} ela precisa "
                 f"ficar entre {low:.2f} e {high:.2f} m: abaixo o braço não alcança, acima a caixa passa da cabeça. "
                 "Ajuste a altura do apoio ou da caixa, ou reduza carry.lift.")
     if dy >= 0 or not CARRY_BOX_DX[0] <= dx <= CARRY_BOX_DX[1] or math.hypot(dx - 0.24 * box.scale[0], dy + 0.20 * box.scale[1]) > CARRY_REACH:
@@ -651,7 +816,7 @@ class BodyFall(SceneData):
 
 
 class PairPoses(SceneData):
-    model: Literal["male", "female"] | None = Field(None, exclude_if=lambda v: v is None)
+    model: ActorModel | None = Field(None, exclude_if=lambda v: v is None)
     frames: list[Annotated[list[Annotated[float, Field(ge=-2000, le=2000)]],
                            Field(min_length=119, max_length=119)]] = Field(min_length=2, max_length=721)
 
@@ -726,6 +891,119 @@ class PairTrack(SceneData):
     digest: str = ""
 
 
+class MovementCue(SceneData):
+    actor: Slug
+    at: float = Field(gt=0, le=12)
+
+
+class KneelCue(MovementCue):
+    foot: Literal["L", "R"] = "L"
+
+
+class TripCue(MovementCue):
+    foot: Literal["L", "R"]
+    duration: float = Field(.18, ge=.03, le=.5)
+    force: float = Field(400, ge=50, le=1000)
+
+
+class Assistance(SceneData):
+    helper: Slug
+    target: Slug
+    gesture: Literal["brace", "grip", "under"] = "brace"
+    delay: float = Field(.15, ge=.15, le=3)
+
+
+class Locomotion(SceneData):
+    control: Literal["dynamic", "hybrid"] = Field("dynamic", exclude_if=lambda v: v == "dynamic")
+    trip: TripCue | None = None
+    assist: Assistance | None = None
+    kneel: KneelCue | None = None
+    rise: MovementCue | None = None
+    resume_route: bool = False
+
+
+class MotionSample(SceneData):
+    authority: Literal["reference", "physics"] | None = Field(None, exclude_if=lambda v: v is None)
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+    phases: list[Slug]
+    floor_m: list[Annotated[float, Field(ge=0)]]
+    force_n: float = Field(0, ge=0)
+    impulse_ns: float = 0
+    penetration_m: float = Field(0, ge=0)
+
+
+class MotionTrack(SceneData):
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False, serialize_by_alias=True)
+    schema_version: Literal[2] = Field(alias="schema")
+    at: float
+    tick_hz: Literal[960]
+    sample_hz: Literal[60]
+    tracks: dict[Slug, PairPoses] = Field(min_length=1, max_length=2)
+    samples: list[MotionSample] = Field(min_length=2, max_length=721)
+    events: list[dict] = Field(default_factory=list)
+    metrics: dict
+    digest: str = ""
+
+
+class MovingBodies(SceneData):
+    actors: list[Slug] = Field(min_length=1, max_length=2)
+    locomotion: Locomotion
+    at: float = Field(1, gt=0, lt=12)
+    friction: float = Field(.8, ge=.1, le=2)
+    activation: list[UnitInterval] = Field(default_factory=list, max_length=2)
+    allow_step: list[bool] = Field(default_factory=list, max_length=2)
+    captured_seconds: list[Annotated[float, Field(ge=0, le=12)]] | None = Field(
+        None, min_length=1, max_length=240, exclude_if=lambda v: v is None)
+    track: MotionTrack | None = Field(None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def validate_motion(self):
+        n = len(self.actors)
+        if not self.activation:
+            self.activation = [1.] * n
+        if not self.allow_step:
+            self.allow_step = [True] * n
+        if n != len(set(self.actors)) or len(self.activation) != n or len(self.allow_step) != n:
+            raise ValueError("Use atores distintos e um valor de activation e allow_step por ator.")
+        motion = self.locomotion
+        if motion.assist and (n != 2 or {motion.assist.target, motion.assist.helper} != set(self.actors)):
+            raise ValueError("O amparo exige dois participantes distintos.")
+        if motion.trip and motion.kneel:
+            raise ValueError("Escolha tropeço ou ajoelhamento na mesma janela.")
+        trigger = motion.trip or motion.kneel
+        if motion.rise and (not trigger or motion.rise.at <= trigger.at or motion.rise.actor != trigger.actor):
+            raise ValueError("A elevação deve seguir a descida do mesmo ator.")
+        if motion.assist and (not trigger or trigger.actor != motion.assist.target):
+            raise ValueError("O alvo da ajuda precisa ser quem tropeça ou se ajoelha.")
+        for cue in (trigger, motion.rise):
+            if cue and (cue.actor not in self.actors or cue.at < self.at):
+                raise ValueError("Evento de locomoção fora da janela ou com ator desconhecido.")
+        if self.track:
+            t = self.track
+            if (t.at != self.at or set(t.tracks) != set(self.actors)
+                    or any(len(a.frames) != len(t.samples) for a in t.tracks.values())
+                    or any(len(s.phases) != n or len(s.floor_m) != n for s in t.samples)):
+                raise ValueError("A trilha de locomoção está fora de sincronia.")
+            previous = 0
+            for event in t.events:
+                tick = event.get("tick")
+                shared = (motion.control == "hybrid" and event.get("kind") == "physics_start"
+                          and "id" not in event)
+                if (type(tick) is not int or not previous <= tick <= (len(t.samples)-1)*16
+                        or (not shared and event.get("id") not in self.actors) or not isinstance(event.get("kind"), str)):
+                    raise ValueError("Evento inválido ou fora da trilha de locomoção.")
+                previous = tick
+            if motion.control == "hybrid":
+                starts = [e["tick"] for e in t.events if e["kind"] == "physics_start"]
+                if len(starts) > 1:
+                    raise ValueError("A trilha híbrida permite uma única entrada na física.")
+                for i, sample in enumerate(t.samples):
+                    physical = bool(starts) and i * t.tick_hz >= starts[0] * t.sample_hz
+                    if sample.authority != ("physics" if physical else "reference"):
+                        raise ValueError("Origem da pose incompatível com a troca de controle.")
+        return self
+
+
 class BodyInteraction(SceneData):
     multicontact: MultiContact | None = Field(None, exclude_if=lambda v: v is None)
     actors: tuple[Slug, Slug]
@@ -739,6 +1017,36 @@ class BodyInteraction(SceneData):
     track: PairTrack | None = Field(None, exclude_if=lambda value: value is None)
 
 
+class DirectedCut(SceneData):
+    """Flat window into the original performance. No scene or previous cut is embedded."""
+    animation: Animation
+    frame: Annotated[int, Field(strict=True, ge=1, le=1800)]
+    timeline: Literal["video", "scene"]
+    mode: Literal["pose", "motion"]
+    frames: Annotated[int, Field(strict=True, ge=1, le=1800)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def numeric_orbit(cls, data):
+        animation = data.get("animation") if isinstance(data, dict) else None
+        if isinstance(animation, dict) and type(animation.get("camera_orbit", 0)) not in (int, float):
+            raise ValueError("A órbita da câmera na origem do recorte precisa ser numérica.")
+        return data
+
+    def at(self, frame):
+        return self.frame if self.mode == "pose" else self.frame + (frame - 1)
+
+
+class SceneDirection(Direction):
+    continuation: DirectedCut | None = Field(None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_authored_direction(cls, value):
+        # Existing callers can pass the standalone choreography_spec model.
+        return value.model_dump() if type(value) is Direction else value
+
+
 class SceneSpec(SceneData):
     name: Slug
     seed: Annotated[int, Field(ge=0, le=4_294_967_295, strict=True)] = 1
@@ -746,6 +1054,8 @@ class SceneSpec(SceneData):
     width: Width = 960
     height: Height = 540
     lighting: Lighting = "clay"
+    light_rig: LightRig | None = Field(None, exclude_if=lambda value: value is None)
+    scenery: Scenery | None = Field(None, exclude_if=lambda value: value is None)
     sky_color: Color | None = None
     fog_density: Annotated[float, Field(ge=0, le=0.05)] | None = None
     appearance: AppearanceMode = Field("color", description="Aparência base da cena, independente da iluminação; itens podem manter exceções Clay/Color.")
@@ -762,6 +1072,7 @@ class SceneSpec(SceneData):
     architecture: ArchitectureRecord | None = Field(None, exclude_if=lambda value: value is None)
     crowds: dict[Slug, CrowdRecord] = Field(default_factory=dict, exclude_if=lambda value: not value, max_length=8)
     choreography: ChoreographyRecord | None = Field(None, exclude_if=lambda value: value is None)
+    direction: SceneDirection | None = Field(None, exclude_if=lambda value: value is None)
     depth: "DepthSettings | None" = Field(None, exclude_if=lambda value: value is None)
     physics_drop: Slug | None = Field(None, exclude_if=lambda value: value is None, description="ID da caixa na prova de física em estúdio.")
     physics_carry: PhysicsCarry | None = Field(None, exclude_if=lambda value: value is None)
@@ -769,7 +1080,7 @@ class SceneSpec(SceneData):
     vehicle_resume: dict[Slug, VehicleResume] = Field(default_factory=dict, exclude_if=lambda value: not value)
     flight: Flight | None = Field(None, exclude_if=lambda value: value is None)
     soft_contact: SoftContact | None = Field(None, exclude_if=lambda value: value is None)
-    body_interaction: BodyInteraction | None = Field(None, exclude_if=lambda value: value is None)
+    body_interaction: BodyInteraction | MovingBodies | None = Field(None, exclude_if=lambda value: value is None)
     fall: BodyFall | None = Field(None, exclude_if=lambda value: value is None)
     motion_offsets: dict[Slug, Annotated[list[MotionOffset], Field(min_length=1, max_length=16)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value, max_length=64,
@@ -803,6 +1114,96 @@ class SceneSpec(SceneData):
             self.vehicle_impact_response = self.world_rule_overrides.get(
                 "vehicle_impact_response", PROFILE_VEHICLE_RESPONSE.get(self.world_profile, False))
         return self
+
+    @model_validator(mode="after")
+    def validate_seat_exit(self):
+        bindings = [o for o in self.objects if o.actor and o.actor.seat_exit]
+        if not bindings:
+            return self
+        from scripts.ual_seat import VARIANT, read_exit
+        if len(bindings) != 1 or self.preset != "studio":
+            raise ValueError("Sitting_Exit exige um único vínculo no estúdio.")
+        obj = bindings[0]
+        actor = obj.actor
+        action = actor.seat_exit
+        if action.clip != VARIANT:
+            raise ValueError("Sitting_Exit exige a origem in_place e o SHA-256 autorizados.")
+        if not action.first < action.last <= self.animation.frames or self.animation.speed_windows:
+            raise ValueError("Intervalo de Sitting_Exit inválido ou com velocidade alterada.")
+        if (actor.model != "universal_pro" or actor.motion or actor.pose != "standing"
+                or actor.gait != "walk" or obj.captured_walk or obj.scale != (1, 1, 1)
+                or self.body_interaction or self.soft_contact
+                or self.physics_carry or self.fall):
+            raise ValueError("Sitting_Exit exige universal_pro em escala original e controle exclusivo.")
+        parts = {action.seat, action.back, action.left_arm, action.right_arm, action.floor}
+        items = {o.id: o for o in self.objects}
+        if len(parts) != 5 or any(k not in items or items[k].kind != "cube" for k in parts):
+            raise ValueError("Sitting_Exit exige cinco superfícies cúbicas distintas por ID.")
+        if self.direction:
+            if (self.direction.continuation or any(b.actor == obj.id for b in self.direction.bindings)
+                    or any(p.actor == obj.id and hasattr(p, "clip") and
+                           (p.channel != "upper_body" or p.interval.first <= action.last)
+                           for p in self.direction.performances)):
+                raise ValueError("Sitting_Exit só permite atuação superior após a saída.")
+        if self.choreography:
+            action.validate_fixed_targets(obj.id, self.choreography.plan, self.choreography.tracks)
+        for key in parts | {obj.id}:
+            item = items[key]
+            if self.flight and self.flight.object_id == key:
+                raise ValueError("Sitting_Exit não permite voo do ator ou de uma superfície vinculada.")
+            if (item.keyframes or item.pitch or item.roll or item.project_asset or key == self.physics_drop
+                    or key in self.pose_events or key in self.motion_offsets or key in self.object_speed_windows
+                    or key in self.ground_paths or "object:" + key in self.ground_paths):
+                raise ValueError(f"Sitting_Exit exige marca estática e horizontal em {key}.")
+        floor = items[action.floor]
+        if abs(floor.location[2] + floor.scale[2] - obj.location[2]) > 1e-6:
+            raise ValueError("Sitting_Exit exige marca na altura do piso.")
+        read_exit()
+        return self
+
+    @model_validator(mode="after")
+    def directed_walks(self, info: ValidationInfo):
+        if not self.direction or not self.choreography:
+            self.validate_camera_events(None)
+        if self.direction is not None:
+            # The compiler imports the scene types. Resolve it only for opted-in scenes.
+            from choreography import compile_choreography, validate_direction, verify_directed_assets
+            if self.choreography is None:
+                validate_direction(self, None)
+            else:
+                record = self.choreography
+                compiled = compile_choreography(self, record.plan, record)
+                if record.tracks and record.tracks != compiled.tracks:
+                    raise ValueError("direction/1 exige trilhas recompiladas a partir dos eventos protegidos.")
+                self.choreography = compiled
+                verify_directed_assets(self, (info.context or {}).get("verified_clips"))
+        return self
+
+    def validate_camera_events(self, plan):
+        """Validate the proposed score, never the tracks from a previous revision."""
+        for camera in self.cameras:
+            move = camera.event_move
+            if not move:
+                continue
+            from paths import round_half_up, source_frame_at
+            events = plan.events if plan else []
+            event = next((e for e in events if e.id == move.event), None)
+            if not self.direction or not event:
+                raise ValueError(f"Movimento de {camera.id} exige o evento dirigido {move.event}.")
+            key = "camera:" + camera.id
+            lock = plan.continuity
+            if move.kind == "zoom" and lock.camera == key and lock.fixed_lens is not None:
+                raise ValueError("Zoom incompatível com a lente fixa do contrato.")
+            if (self.animation.camera_orbit or key in self.ground_paths
+                    or camera.keyframes or any(cue.target == key for e in events for cue in e.cues)):
+                raise ValueError(f"Controle concorrente da câmera {camera.id}.")
+            end = event.setup_at + move.duration_s
+            first = 1 + event.setup_at * self.animation.fps
+            last = 1 + end * self.animation.fps
+            if (end > event.resolve_at + 1e-9 or last > self.animation.frames + 1e-9
+                    or round_half_up(source_frame_at(last, self.animation))
+                    <= round_half_up(source_frame_at(first, self.animation))):
+                raise ValueError(f"Janela de câmera inválida no evento {move.event}.")
 
     @model_validator(mode="after")
     def unique_objects(self):
@@ -840,7 +1241,33 @@ class SceneSpec(SceneData):
                     reach = (math.hypot(*state[7:10]) + 10 * math.hypot(*state[10:])) * lead + 1000 * lead ** 2 + .05
                     if math.dist((state[0], -state[2], state[1]), car.location) > reach:
                         raise ValueError("O estado salvo da retomada não confere com a posição do carro. Capture o corte de novo.")
-        if pair := self.body_interaction:
+        if isinstance(self.body_interaction, MovingBodies):
+            pair = self.body_interaction
+            duration = (self.animation.frames - 1) / self.animation.fps
+            if (self.preset != "studio" or set(pair.actors) != set(objects_by_id)
+                    or self.soft_contact or self.fall or self.flight or self.physics_drop or self.physics_carry
+                    or self.choreography or self.object_speed_windows or self.architecture or self.crowds
+                    or self.pose_events or self.motion_offsets or self.route_redirects):
+                raise ValueError("Use somente os participantes da locomoção no Estúdio.")
+            for obj in self.objects:
+                if (obj.kind != "actor" or not obj.actor
+                        or obj.actor.pose != "standing" or obj.actor.motion or obj.actor.seated_action
+                        or obj.captured_walk or object_path_key(obj.id) in self.ground_paths
+                        or obj.pitch or obj.roll or obj.location[2] or obj.scale != (1, 1, 1)
+                        or obj.interpolation != "linear" or len(obj.keyframes) > 1
+                        or any(k.location[2] or k.pitch or k.roll or k.rotation_z not in (None, obj.rotation_z)
+                               for k in obj.keyframes)):
+                    raise ValueError("Use manequim UAL no piso com uma trajetória linear e orientação fixa.")
+                if pair.track and pair.track.tracks[obj.id].model != obj.actor.model:
+                    raise ValueError("Modelo incompatível com a trilha de locomoção.")
+            if pair.captured_seconds:
+                if (not pair.track or len(pair.captured_seconds) not in (1, self.animation.frames)
+                        or max(pair.captured_seconds) > pair.at + (len(pair.track.samples)-1)/60 + 1e-6):
+                    raise ValueError("A continuação exige a trilha e o relógio originais.")
+            elif not pair.at < duration <= 12 or any(c and c.at >= duration for c in
+                    (pair.locomotion.trip, pair.locomotion.kneel, pair.locomotion.rise)):
+                raise ValueError("Use até 12 segundos e inicie cada evento antes do fim da cena.")
+        elif pair := self.body_interaction:
             if (self.preset != "studio" or len(self.objects) != 2 or set(pair.actors) != set(objects_by_id)
                     or len(set(pair.actors)) != 2 or self.soft_contact or self.fall or self.flight
                     or self.physics_drop or self.physics_carry or self.choreography or self.object_speed_windows
@@ -848,11 +1275,11 @@ class SceneSpec(SceneData):
                 raise ValueError("A interação corporal exige dois atores distintos no Estúdio, sem outras simulações.")
             for actor_id in pair.actors:
                 obj = objects_by_id[actor_id]
-                if (obj.kind != "actor" or not obj.actor or obj.actor.model not in {"male", "female"}
+                if (obj.kind != "actor" or not obj.actor
                         or obj.actor.pose != "standing" or obj.actor.motion or obj.actor.seated_action
                         or obj.captured_walk or obj.keyframes or object_path_key(actor_id) in self.ground_paths
                         or obj.pitch or obj.roll or obj.location[2] or obj.scale != (1, 1, 1)):
-                    raise ValueError("Use dois manequins originais em pé no piso, sem rotas ou animações individuais.")
+                    raise ValueError("Use dois manequins UAL em pé no piso, sem rotas ou animações individuais.")
             a, b = (objects_by_id[key] for key in pair.actors)
             if (a.rotation_z % 360 or b.rotation_z % 360 != 180 or a.location[1] != b.location[1]
                     or abs(b.location[0] - a.location[0] - .72) > 1e-6):
@@ -888,9 +1315,9 @@ class SceneSpec(SceneData):
             body = objects_by_id.get(fall.actor)
             if (self.preset != "studio" or len(self.objects)!=1 or self.soft_contact or self.flight
                     or self.physics_carry or self.physics_drop or self.choreography or self.object_speed_windows
-                    or not body or body.kind!="actor" or not body.actor or body.actor.model not in {"male","female"}
+                    or not body or body.kind!="actor" or not body.actor
                     or body.actor.pose!="standing" or body.actor.motion or body.actor.seated_action):
-                raise ValueError("Use um manequim original em pé, sozinho no Estúdio para a queda.")
+                raise ValueError("Use um manequim UAL em pé, sozinho no Estúdio para a queda.")
             duration = (self.animation.frames-1)/self.animation.fps
             if fall.captured_seconds:
                 if (not fall.track or len(fall.captured_seconds) not in (1,self.animation.frames)
@@ -935,7 +1362,7 @@ class SceneSpec(SceneData):
             expected = 3 if self.physics_carry else 1
             if (self.preset != "studio" or len(self.objects) != expected or box is None or box.kind != "cube"
                     or self.architecture or self.crowds or self.choreography):
-                raise ValueError("Use um estúdio com caixa, ou com caixa, apoio e o Body-kun da ação.")
+                raise ValueError("Use um estúdio com caixa, ou com caixa, apoio e o manequim UAL da ação.")
 
             if box.keyframes or object_path_key(box.id) in self.ground_paths or box.pitch or box.roll:
                 raise ValueError("A caixa da simulação deve começar nivelada e sem trajetória ou keyframes.")
@@ -946,10 +1373,10 @@ class SceneSpec(SceneData):
             actor = objects_by_id.get(carry.actor)
             support = objects_by_id.get(carry.support)
             if (actor is None or actor.kind != "actor" or actor.actor is None
-                    or actor.actor.model not in ("male", "female") or actor.actor.pose != "standing"
+                    or actor.actor.pose != "standing"
                     or actor.actor.motion or actor.location[2] != 0
                     or support is None or support.kind != "cube" or support.id == box.id):
-                raise ValueError("A ação requer um Body-kun original em pé e um apoio cúbico separado.")
+                raise ValueError("A ação requer um manequim UAL em pé e um apoio cúbico separado.")
             if (any(obj.keyframes or obj.pitch or obj.roll or obj.rotation_z
                     or object_path_key(obj.id) in self.ground_paths for obj in (actor, support))
                     or box.rotation_z):
@@ -1040,7 +1467,8 @@ class SceneSpec(SceneData):
         ids = {obj.id for obj in self.objects}
         blocked = object_speed_blockers(self)
         fps = self.animation.fps
-        limit = (source_end(self.animation) - 1) / fps  # the last source second the video shows: a window past it has no effect
+        cut = self.direction and self.direction.continuation
+        limit = (source_end(cut.animation if cut else self.animation) - 1) / fps
         for object_id, windows in self.object_speed_windows.items():
             if object_id not in ids:
                 raise ValueError(f"object_speed_windows cita um objeto inexistente: {object_id}.")
@@ -1067,9 +1495,9 @@ class SceneSpec(SceneData):
         for object_id, yaw in zip(contact.actors, (0, 180)):
             obj = objects_by_id.get(object_id)
             actor = obj.actor if obj and obj.kind == "actor" else None
-            if (not actor or actor.model not in {"male", "female"} or actor.pose != "standing"
+            if (not actor or actor.pose != "standing"
                     or actor.motion or actor.seated_action):
-                raise ValueError(f"Use um Body-kun ou Body-chan original em pé para {object_id}.")
+                raise ValueError(f"Use um manequim UAL em pé para {object_id}.")
             if (obj.keyframes or object_path_key(object_id) in self.ground_paths or object_id in self.motion_offsets
                     or object_id in self.pose_events or object_id in self.object_speed_windows):
                 raise ValueError(f"Retire movimentos e ajustes de tempo de {object_id} durante o piloto de contato.")
@@ -1094,11 +1522,12 @@ class MultiContactChanges(SceneData):
 
 class PairChanges(SceneData):
     """Only author controls can be edited. Stored poses are managed by the server."""
+    locomotion: Locomotion | None = None
     multicontact: MultiContactChanges | None = None
-    actors: tuple[Slug, Slug] | None = None
+    actors: tuple[Slug, ...] | None = None
     at: float | None = Field(None, gt=0, lt=12)
-    activation: tuple[UnitInterval, UnitInterval] | None = None
-    allow_step: tuple[bool, bool] | None = None
+    activation: tuple[UnitInterval, ...] | None = None
+    allow_step: tuple[bool, ...] | None = None
     push: float | None = Field(None, ge=0, le=450)
     friction: float | None = Field(None, ge=.1, le=2)
 
@@ -1110,6 +1539,8 @@ class SceneChanges(SceneData):
     width: Width | None = None
     height: Height | None = None
     lighting: Lighting | None = None
+    light_rig: LightRig | None = None
+    scenery: Scenery | None = None
     sky_color: Color | None = None
     fog_density: Annotated[float, Field(ge=0, le=0.05)] | None = None
     appearance: AppearanceMode | None = Field(None, description="Aparência base escolhida para a cena; preserva as exceções dos itens.")
@@ -1155,8 +1586,8 @@ class ObjectChanges(SceneData):
     appearance: AppearanceMode | None = Field(None, description="Clay ou Color escolhido pelo usuário. null explícito faz o item seguir a cena; ausência mantém a escolha existente.")
     variant: VehicleVariant | None = None
     library_asset: str | None = None
-    rider: BodyKun | None = None
-    actor: BodyKun | None = None
+    rider: Actor | None = None
+    actor: Actor | None = None
     vegetation: Vegetation | None = None
     articulations: list[Articulation] | None = Field(default=None, max_length=16)
     parts: list[MeshPart] | None = Field(default=None, max_length=24)
@@ -1168,11 +1599,16 @@ class ObjectChanges(SceneData):
 VEHICLE_KINDS = frozenset({"car", "motorcycle", "bus", "truck", "library_vehicle"})
 
 
-def _edit_context(scene: SceneSpec) -> tuple[set[str], set[str]]:
+def _edit_context(scene: SceneSpec) -> tuple[set[str], dict[str, str]]:
     generated = {key for record in scene.crowds.values() for key in record.object_ids}
     if scene.architecture:
         generated |= set(scene.architecture.object_ids)
-    sat_props = {obj.actor.seated_action.prop for obj in scene.objects if obj.actor and obj.actor.seated_action}
+    sat_props = {obj.actor.seated_action.prop: "É o adereço de um ator sentado e se move com ele."
+                 for obj in scene.objects if obj.actor and obj.actor.seated_action}
+    for obj in scene.objects:
+        if binding := obj.actor and obj.actor.seat_exit:
+            for key in (binding.seat, binding.back, binding.left_arm, binding.right_arm, binding.floor):
+                sat_props[key] = "Superfície de Sitting_Exit. Revise o encaixe com o ator."
     return generated, sat_props
 
 
@@ -1184,7 +1620,7 @@ def _scene_blocker(scene: SceneSpec) -> str | None:
     return None
 
 
-def _object_blocker(scene: SceneSpec, obj: SceneObject, generated: set[str], sat_props: set[str], *, moves: bool = False) -> str | None:
+def _object_blocker(scene: SceneSpec, obj: SceneObject, generated: set[str], sat_props: dict[str, str], *, moves: bool = False) -> str | None:
     """Why this object cannot be edited. moves=True lets an animated vehicle through (temporal offsets only)."""
     if scene.flight and obj.id == scene.flight.object_id:
         return "O objeto segue a simulação de voo."
@@ -1197,7 +1633,7 @@ def _object_blocker(scene: SceneSpec, obj: SceneObject, generated: set[str], sat
     if object_path_key(obj.id) in scene.ground_paths and not moves:
         return "O objeto segue um trajeto desenhado."
     if obj.id in sat_props:
-        return "É o adereço de um ator sentado e se move com ele."
+        return sat_props[obj.id]
     if obj.articulations:
         return "O objeto tem peças articuladas."
     if obj.id in generated:
@@ -1379,7 +1815,7 @@ def realistic_speed_rule(object_ids) -> str:
 def object_speed_blockers(scene: SceneSpec) -> dict[str, str]:
     """Why each object cannot have a clock of its own, in words the panel can show. Absent ids are editable.
 
-    First proof of the individual rhythm: a procedural vehicle or a standing original Body-kun that travels along a route
+    First proof of the individual rhythm: a procedural vehicle or a standing actor with distance-driven gait that travels along a route
     or between keyframes, in a scene whose clock is only the global one (no protected choreography, no box physics, no
     simulated impacts). The proof is the contact audit (check-contacts) covering every object with a local clock; it makes
     no claim about physics under several clocks."""
@@ -1399,15 +1835,15 @@ def object_speed_blockers(scene: SceneSpec) -> dict[str, str]:
     blocked = {}
     for obj in scene.objects:
         if obj.id in sat_props:
-            blocked[obj.id] = "É o adereço de um ator sentado e se move com ele."
+            blocked[obj.id] = sat_props[obj.id]
         elif obj.id in generated:
             blocked[obj.id] = "O objeto vem de uma receita (multidão ou arquitetura); mude a receita."
         elif obj.kind == "actor" or obj.actor:
-            actor = obj.actor or BodyKun()
+            actor = obj.actor or Actor()
             if actor.pose != "standing" or actor.seated_action:
                 blocked[obj.id] = "Só atores em pé aceitam ritmo individual; sentado ou ao volante o ator se move com o veículo ou o adereço."
-            elif actor.motion or actor.model.startswith("universal_"):
-                blocked[obj.id] = "Rigs especiais (movimento Pro ou personagem universal) ainda não aceitam ritmo individual."
+            elif actor.motion:
+                blocked[obj.id] = "Use a passada automática do manequim UAL para editar o ritmo individual."
         elif obj.kind == "library_vehicle":
             blocked[obj.id] = "Veículos da biblioteca têm rig próprio; só veículos procedurais aceitam ritmo individual."
         elif obj.kind not in SPEED_VEHICLE_KINDS:

@@ -28,12 +28,12 @@ test('local compression moves both elbows, restores bind geometry and leaves the
     const data=[];
     v.getSceneObject('body-kun').traverse(mesh=>{
       if (mesh.isSkinnedMesh) {
-        const hand=mesh.skeleton.bones.find(b=>b.name==='handR');
+        const hand=mesh.skeleton.bones.find(b=>b.name==='hand_r');
         data.push([hand.scale.toArray(),mesh.geometry.attributes.position.array.slice()]);
       }
     });
-    assert.equal(data.length,1);
-    return data[0];
+    assert.equal(data.length,2);
+    return [data[0][0], data.map(d => d[1])];
   };
   sample(view,1);
   const [,idle]=read(view);
@@ -67,7 +67,7 @@ test('unreachable target cannot load either palm', () => {
   assert.ok(state.palms.every(p=>!p.deformation.moved_vertices));
 });
 
-for (const mode of [undefined,'spring','supported','balanced']) test((mode ?? 'static')+' a cut under pressure preserves all 63 local bone transforms and the surface of each actor', async () => {
+for (const mode of [undefined,'spring','supported','balanced']) test((mode ?? 'static')+' a cut under pressure preserves all 65 local bone transforms and the surface of each actor', async () => {
   const {captureBodyState} = await import('../web/body-state.js');
   const {capture} = await import('../scripts/capture-continuity.mjs');
   const source = structuredClone(spec);
@@ -83,7 +83,7 @@ for (const mode of [undefined,'spring','supported','balanced']) test((mode ?? 's
       const inspect = view => {
         const group = view.getSceneObject(id);
         const state = captureBodyState(group);
-        assert.equal(state.bones.length,63);
+        assert.equal(state.bones.length,65);
         group.traverse(m=>{ if (m.isSkinnedMesh) state.vertices = m.geometry.attributes.position.array; });
         return state;
       };
@@ -170,9 +170,9 @@ test('supported reaction keeps both feet planted, moves shoulders apart and retu
   };
   view.draw(1);
   const ids = source.soft_contact.actors;
-  const feet = () => ids.flatMap(id=>['footL','footR'].map(name=>matrix(id,name)));
+  const feet = () => ids.flatMap(id=>['foot_l','foot_r'].map(name=>matrix(id,name)));
   const base = feet();
-  const shoulders = ids.map(id=>matrix(id,'upper_armR').elements[12]);
+  const shoulders = ids.map(id=>matrix(id,'upperarm_r').elements[12]);
   for (const f of [...Array.from({length:113},(_,i)=>i+1),49,1,65,49]) {
     view.draw(f);
     feet().forEach((m,i)=>assert.ok(m.elements.every((n,j)=>Math.abs(n-base[i].elements[j])<1e-5)));
@@ -182,7 +182,7 @@ test('supported reaction keeps both feet planted, moves shoulders apart and retu
       assert.ok(state.palm_gap_m < .005 && state.axial_overlap_m < .002);
     }
     ids.forEach((id,i)=>{
-      const away = (matrix(id,'upper_armR').elements[12]-shoulders[i])*(i?1:-1);
+      const away = (matrix(id,'upperarm_r').elements[12]-shoulders[i])*(i?1:-1);
       if (f===49) assert.ok(away>.003);
       if (f>=89 || f<=33) assert.ok(Math.abs(away)<1e-6);
     });
@@ -190,7 +190,7 @@ test('supported reaction keeps both feet planted, moves shoulders apart and retu
 });
 
 test('limited reach reduces torso travel and an unreachable target produces no lean', () => {
-  for (const x of [.42,.425,.43,.44,.6]) {
+  for (const x of [.42,.425,.43,.435,.44,.445,.6]) {
     const source = structuredClone(spec);
     Object.assign(source.soft_contact,{arm_response:'spring',body_response:'supported',
       palm_stiffness:[12000,12000],compression:.35});
@@ -199,7 +199,10 @@ test('limited reach reduces torso travel and an unreachable target produces no l
     const view = runtime.buildScene(source);
     view.draw(49);
     const state = view.getSoftContactState();
-    if (x<=.43) {
+    if (x < .43) {
+      assert.ok(!state.response.reach_limited && !state.response.missed);
+      assert.ok(state.palms.every(p=>p.wrist_error_m<.00001));
+    } else if (x<=.44) {
       assert.ok(state.response.reach_limited && !state.response.missed);
       assert.ok(state.palms.every(p=>p.wrist_error_m<.00001));
     } else {
@@ -209,13 +212,29 @@ test('limited reach reduces torso travel and an unreachable target produces no l
   }
 });
 
+test('native balanced reach uses the available extension before reducing the lean', () => {
+  for (const x of [.43, .438]) {
+    const source = structuredClone(spec);
+    Object.assign(source.soft_contact, {arm_response:'spring', body_response:'balanced',
+      palm_stiffness:[12000,12000], compression:.35});
+    source.objects[0].location[0] = -x;
+    source.objects[1].location[0] = x;
+    const view = runtime.buildScene(source);
+    view.draw(49);
+    const {response, palms} = view.getSoftContactState();
+    assert.equal(!!response.reach_limited, x === .438);
+    assert.ok(!response.missed && response.force_n > 0);
+    assert.ok(palms.every(p => p.wrist_error_m < .00001));
+  }
+});
+
 test('balanced stance preserves feet and recovers under asymmetric contact and arbitrary seeks', () => {
   for (const lateral of [-.08,0,.08]) {
     const source = structuredClone(spec);
     Object.assign(source.soft_contact,{arm_response:'spring',body_response:'balanced',
       point:[0,lateral,1.32]});
     const view = runtime.buildScene(source);
-    const feet = () => source.soft_contact.actors.flatMap(id=>['footL','footR'].map(name=>{
+    const feet = () => source.soft_contact.actors.flatMap(id=>['foot_l','foot_r'].map(name=>{
       const foot = view.getSceneObject(id).getObjectByName(name);
       foot.updateWorldMatrix(true,false);
       return foot.matrixWorld.elements.slice();

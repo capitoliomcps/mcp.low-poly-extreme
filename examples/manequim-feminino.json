@@ -1,0 +1,31 @@
+{
+  "name": "manequim-feminino",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 960,
+  "height": 540,
+  "lighting": "cinematic",
+  "sky_color": "#516078",
+  "fog_density": 0.035,
+  "palette": { "terrain": "#27364a" },
+  "animation": { "fps": 24, "frames": 73 },
+  "camera": {
+    "location": [1.8, -2.65, 1.2],
+    "target": [-1.95, 0, 0.92],
+    "lens": 41,
+    "keyframes": [
+      { "frame": 37, "location": [2.35, -3.9, 1.08], "target": [0, 0, 0.92] },
+      { "frame": 73, "location": [2.55, -4.55, 1], "target": [1.95, 0, 0.92] }
+    ]
+  },
+  "objects": [
+    {
+      "id": "atriz",
+      "kind": "actor",
+      "location": [-1.95, 0, 0],
+      "actor": { "model": "universal_female", "gait": "walk", "color": "#efb46c" },
+      "keyframes": [{ "frame": 73, "location": [1.95, 0, 0] }]
+    }
+  ]
+}

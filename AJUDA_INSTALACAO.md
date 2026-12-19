@@ -42,7 +42,17 @@ Antes de iniciar um projeto no painel, clique no nome dele e em **Escolher pasta
 
 A instalação baixa as dependências. Depois de construir a imagem, o serviço de cenas pode funcionar localmente sem rede.
 
-Para usar sua biblioteca de natureza, veículos e movimentos Pro, coloque os pacotes em `LOW_POLY_LIBRARIES` na raiz do projeto. Outra pasta pode ser indicada por `LOW_POLY_LIBRARY_DIR` no `.env`. A pasta entra no contêiner somente para leitura, não vai para o Git nem para a imagem Docker. O Body-kun original e 24 movimentos Pro CC0 selecionados já acompanham o MCP; a pasta local oferece o catálogo completo do pacote Pro e os 150 modelos do Ultimate Nature Pack. Os veículos do pacote Awbmecreations podem ser inseridos por ID na instalação do proprietário. O visualizador HTML que incorpora esses GLB é somente local; downloads e ZIPs excluem esse HTML e os GLB, mas oferecem a descrição da cena e os resultados renderizados, como PNG e MP4.
+Para usar sua biblioteca de natureza, veículos e movimentos Pro, coloque os pacotes em `LOW_POLY_LIBRARIES` na raiz do projeto. Outra pasta pode ser indicada por `LOW_POLY_LIBRARY_DIR` no `.env`. A pasta entra no contêiner somente para leitura, não vai para o Git nem para a imagem Docker. Os manequins masculino da UAL Pro e feminino da UAL 2 Standard e os 24 movimentos Pro CC0 selecionados já acompanham o MCP. A pasta local oferece o catálogo completo do pacote Pro e os 150 modelos do Ultimate Nature Pack. Os veículos do pacote Awbmecreations podem ser inseridos por ID na instalação do proprietário. O visualizador HTML que incorpora esses GLB é somente local; downloads e ZIPs excluem esse HTML e os GLB, mas oferecem a descrição da cena e os resultados renderizados, como PNG e MP4.
+
+### Movimentos opcionais da versão 0.20
+
+O repositório contém os dois manequins, 24 movimentos e o índice de consulta. Mantenha as bibliotecas completas fora do Git. Para a saída da poltrona, configure `LOW_POLY_LIBRARY_DIR` com a pasta que contém `Universal Animation Library[Pro]`. Para habilitar os quatro gestos locais da UAL 2, execute na raiz, com a pasta da edição Standard já instalada e a variável definida.
+
+```sh
+python3 scripts/select-universal-motions.py --pilot "$LOW_POLY_LIBRARY_DIR/Universal Animation Library 2[Standard]" web/assets
+```
+
+O comando confere a licença e os hashes e gera o arquivo local ignorado pelo Git. Execute antes de montar uma imagem local se precisar desses gestos. Mantenha essa imagem no computador. As provas completas de atuação usam esses recursos. Reinicie o serviço e reconecte o cliente após a atualização.
 
 ### Conectar ao cliente usando Docker
 
@@ -137,10 +147,10 @@ Depois de revisar os arquivos, criar o commit e a tag, publique a branch e a tag
 ```sh
 docker compose --env-file ../.env --profile tools build github
 docker compose --env-file ../.env --profile tools run --rm -T github status
-docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.19.4
+docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.20.0
 ```
 
-Para criar a página da versão, use `github release --tag v0.19.4 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
+Para criar a página da versão, use `github release --tag v0.20.0 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
 
 ## Autorizar uma pasta de projetos
 

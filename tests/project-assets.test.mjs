@@ -9,12 +9,21 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { chromium } from 'playwright';
 
-async function connect(t) {
+async function connect(t, staged=false) {
   const root = await mkdtemp(join(tmpdir(), 'extreme-assets-'));
   t.after(() => rm(root, { recursive:true, force:true }));
   const client = new Client({name:'test', version:'1'});
   const launcher = fileURLToPath(new URL('../scripts/run-local.sh', import.meta.url));
-  await client.connect(new StdioClientTransport({command:'/bin/sh',args:[launcher],
+  // Only the experimental test changes the baker, inside its own MCP process.
+  const transport=staged ? {
+    command:process.env.LOW_POLY_PYTHON || 'python3',
+    cwd:fileURLToPath(new URL('../',import.meta.url)),
+    args:['-c',`import server
+original=server.run_node
+server.run_node=lambda script,*args,**kw: original('../tests/bake-staged-kneel.mjs' if script=='simulate-pair.mjs' else script,*args,**kw)
+server.main()`],
+  } : {command:'/bin/sh',args:[launcher]};
+  await client.connect(new StdioClientTransport({...transport,
     env:{PATH:process.env.PATH, LOW_POLY_PYTHON:process.env.LOW_POLY_PYTHON || 'python3',
       LOW_POLY_WORKSPACE_DIR:root, LOW_POLY_UPDATE_CHECK:'0'}}));
   t.after(() => client.close());
@@ -357,4 +366,134 @@ test('shared interaction stays synchronized in the monitor, MP4 cut and Clay gui
   if (scene.body_interaction.multicontact) assert.match(guide,/simultaneous contact patches/);
   assert.ok(audit.ok, JSON.stringify(audit.summary));
   assert.deepEqual(errors,[]);
+});
+
+for (const control of ['dynamic','hybrid']) test(`locomotion in MCP monitor, replayed cut, MP4 and Clay (${control})`, async t => {
+  const {call,client} = await connect(t);
+  const scene = await call('get_low_poly_example',{name:'marcha-dinamica'});
+  Object.assign(scene,{width:320,height:180});
+  if(control==='hybrid')Object.assign(scene.body_interaction.locomotion,{
+    control,trip:{actor:'ator',foot:'R',at:1.35,duration:.18,force:400}
+  });
+  const origin = await call('create_low_poly_scene',{scene});
+  const {f,errors,page} = await monitor(t,client);
+  await f.locator('#scene-label[title="marcha-dinamica"]').waitFor();
+  const badge = f.locator('#soft-contact-state');
+  await f.locator('#scrubber').evaluate(el=>{
+    el.value='22';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await badge.waitFor();
+  assert.ok((await badge.innerText()).trim());
+  if(control==='hybrid'){
+    assert.match(await badge.innerText(),/Guiada/);
+    for(const [frame,phase] of [[23,/Física/],[22,/Guiada/]]){
+      await f.locator('#scrubber').evaluate((el,n)=>{
+        el.value=String(n);
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+      },frame);
+      await badge.filter({hasText:phase}).waitFor({timeout:5000});
+    }
+  }
+  if(process.env.LOCOMOTION_SCREENSHOT) {
+    await badge.scrollIntoViewIfNeeded();
+    await page.screenshot({path:process.env.LOCOMOTION_SCREENSHOT});
+  }
+  await f.locator('#continue-scene').click();
+  await f.locator('#continue-frame').fill('22');
+  await f.locator('#continue-mode').selectOption('motion');
+  await f.locator('#continue-selection').selectOption('all');
+  await f.locator('#continue-submit').click();
+  await f.locator('#scene-origin').filter({hasText:'q22'}).waitFor();
+  const next = await call('get_low_poly_director_state',{scene_id:await f.locator('#scene-select').inputValue()});
+  assert.equal(next.scene.body_interaction.track.schema,2);
+  assert.equal(next.scene.body_interaction.captured_seconds[0],21/16);
+  const audit = await call('check_low_poly_contacts',{scene_id:next.scene_id,revision:next.revision,clearance:0});
+  assert.equal(audit.body_interaction.samples,44);
+  assert.equal(audit.body_interaction.phases.length,1);
+  await compareCut(call,origin,origin,next,10);
+  const pack = await call('export_low_poly_timeline_guides',{expected_version:2});
+  assert.match(await readFile(join(pack.folder,'scene-motion.txt'),'utf8'), /Match gait/);
+  assert.deepEqual(errors,[]);
+});
+
+for(const [model,foot] of [['male','L'],['female','R']])
+test(`staged kneel in MCP monitor and MP4 (${model})`, {skip:!process.env.STAGED_REVIEW}, async t=>{
+  const {copyFile,writeFile,mkdir}=await import('node:fs/promises');
+  const dir=join(process.env.STAGED_REVIEW,model);
+  await mkdir(dir,{recursive:true});
+  const {call,client}=await connect(t,true);
+  const scene=await call('get_low_poly_example',{name:'ajoelhar-levantar'});
+  Object.assign(scene,{width:640,height:360,animation:{frames:192,fps:16}});
+  const motion=scene.body_interaction.locomotion;
+  scene.objects[0].actor.model=model;
+  motion.kneel.foot=foot;
+  motion.control='hybrid';
+  motion.rise.at=4.6;
+  const {scene_id,revision}=await call('create_low_poly_scene',{scene});
+  const state=await call('get_low_poly_director_state',{scene_id});
+  const track=state.scene.body_interaction.track;
+  await writeFile(join(dir,'events.json'),JSON.stringify(track.events,null,2));
+  assert.ok(track.events.some(e=>e.kind==='rise_complete'));
+  const {f,errors}=await monitor(t,client);
+  await f.locator('#scene-label[title="ajoelhar-levantar"]').waitFor();
+  const canvas=f.locator('#stage > canvas:not(#path-canvas)');
+  const frames=[17,40,65,80,100,120,145,190];
+  for(const frame of [...frames,65]){
+    await f.locator('#scrubber').evaluate((el,n)=>{
+      el.value=String(n);
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    },frame);
+    await canvas.screenshot({path:join(dir,'monitor-'+frame+'.png')});
+  }
+  assert.deepEqual(errors,[]);
+  const {version}=await call('save_low_poly_timeline',{clips:[{scene_id,revision,first:1,last:192}],expected_version:0});
+  const {file}=await call('export_low_poly_timeline',{expected_version:version});
+  await copyFile(file,join(dir,'subida.mp4'));
+  const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-select_streams','v:0','-show_streams','-of','json',file]));
+  assert.equal(Number(probe.streams[0].nb_frames),192);
+  assert.equal(probe.streams[0].r_frame_rate,'16/1');
+  // Compare orange silhouettes, excluding the grey set and monitor guides.
+  const size=320*180*3;
+  const raw=path=>execFileSync('ffmpeg',['-v','error','-i',path,'-vf','scale=320:180',
+    '-pix_fmt','rgb24','-f','rawvideo','-'],{maxBuffer:size*193});
+  const movie=raw(file);
+  assert.equal(movie.length,size*192);
+  const overlap={};
+  for(const frame of frames){
+    const monitor=raw(join(dir,'monitor-'+frame+'.png'));
+    let intersection=0,union=0;
+    for(let i=0;i<size;i+=3){
+      const k=i+size*(frame-1);
+      const a=monitor[i]-monitor[i+2]>58, b=movie[k]-movie[k+2]>58;
+      if(a||b)union++;
+      if(a&&b)intersection++;
+    }
+    overlap[frame]=intersection/union;
+    assert.ok(overlap[frame]>.88,'silhouette mismatch at frame '+frame+': '+overlap[frame]);
+  }
+  await writeFile(join(dir,'overlap.json'),JSON.stringify(overlap,null,2));
+});
+
+for (const [example, asset] of [['manequim-pro','mannequin'], ['manequim-feminino','female']])
+test('served MCP panel loads the UAL mannequin and clips for ' + example, async t => {
+  const {call,client} = await connect(t);
+  const scene = JSON.parse(await readFile(new URL('../examples/' + example + '.json', import.meta.url), 'utf8'));
+  if (asset === 'mannequin') delete scene.objects[0].actor.model;
+  await call('create_low_poly_scene', {scene});
+  const requested = [];
+  const {f,errors} = await monitor(t, {
+    readResource: request => client.readResource(request),
+    callTool(request) {
+      if (request.name === 'get_low_poly_universal_asset') requested.push(request.arguments.name);
+      return client.callTool(request);
+    },
+  });
+  await f.locator('#scene-label[title="' + example + '"]').waitFor({timeout:15000});
+  await f.locator('#scrubber').evaluate(el=>{
+    el.value='7';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  assert.deepEqual(requested.sort(), [asset,'motions']);
+  assert.deepEqual(errors, []);
 });

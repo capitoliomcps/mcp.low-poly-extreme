@@ -73,8 +73,10 @@ function travelled(track, frame, entry) {
   return { distance, signed };
 }
 
-export function createChoreography(spec, placed, cameraKey) {
-  const tracks = spec.choreography?.tracks ?? [];
+export function createChoreography(spec, placed, cameraKey, directed) {
+  // A directed root and its angles are sampled together before the one gait update.
+  const tracks = (spec.choreography?.tracks ?? []).filter(track =>
+    !directed || !track.target.startsWith('object:') || !directed.has(track.target.slice(7)));
   const objectTracks = tracks.filter(track => track.target.startsWith('object:'));
   const cameraTrack = tracks.find(track => track.target === cameraKey);
   function resetObjects() {
@@ -121,7 +123,8 @@ export function createChoreography(spec, placed, cameraKey) {
       }
     }
   }
-  return { resetObjects, applyObjects, cameraPose: frame => sampleChannels(cameraTrack, frame) };
+  return { resetObjects, applyObjects, cameraPose: (frame, key = cameraKey) =>
+    sampleChannels(key === cameraKey ? cameraTrack : tracks.find(track => track.target === key), frame) };
 }
 
 export function screenToSourceFrame(seconds, spec) {
@@ -140,6 +143,130 @@ export function choreographyMoments(spec) {
     ...(plan.events ?? []).flatMap(event => [event.setup_at, event.at, event.resolve_at]),
     ...(plan.visibility ?? []).map(rule => rule.at), ...(plan.clearances ?? []).map(rule => rule.at),
   ])].sort((a, b) => a - b);
+}
+
+// Only an invalid support (or missing evidence) fails this check. The solver
+// also reports informational events, including changes of root velocity.
+function footAudit(spec, frames) {
+  const walks = (spec.direction?.performances ?? []).filter(p => !p.clip &&
+    (spec.objects.find(o => o.id === p.actor)?.actor?.gait ?? 'walk') === 'walk');
+  return walks.map(({ actor }) => {
+    const feet = ['L', 'R'].map(side => ({ side, failed_frames: [], failures: [] }));
+    let samples = 0;
+    return {
+      sample(view, frame) {
+        const state = view.getDirectedState?.(actor);
+        const t = state?.transition;
+        ++samples;
+        for (const { side, failed_frames, failures } of feet) {
+          const foot = t?.feet?.find(f => f.side === side);
+          if (['plant', 'roll', 'swing'].includes(foot?.state)) continue;
+          const reason = foot?.issue ?? t?.issues?.find(i => i.side === side && i.frame === t.frame)?.reason
+            ?? (foot ? 'Apoio inválido.' : 'Transição ou pé ausente.');
+          // The root can cite an event like "saida" without that event
+          // occupying the entire walk. Report the active clip or gait.
+          const event_id = state?.performance?.event ?? null;
+          const last = failures.at(-1);
+          if (last && last.last + 1 === frame && last.reason === reason && last.event_id === event_id) {
+            last.last = frame;
+          } else {
+            failures.push({ first: frame, last: frame, event_id, reason });
+          }
+          failed_frames.push(frame);
+        }
+      },
+      report(check) {
+        for (const { side, failed_frames, failures } of feet) {
+          const ok = !failed_frames.length && samples === frames;
+          const detail = failures.map(f => (f.event_id ?? 'marcha') + ' Q' + f.first + '–' + f.last + ' • ' + f.reason);
+          check({ kind: 'foot_support', actor, side, first: 1, last: frames, samples, failed_frames, failures, ok,
+            message: actor + ' • pé ' + (side === 'L' ? 'esquerdo' : 'direito') + ' • ' +
+              (ok ? 'Transições conferidas.' : detail.join(' / ') || 'Amostragem incompleta.') });
+        }
+      },
+    };
+  });
+}
+
+// The seat can fail with both feet planted. Keep the full skin diagnostics,
+// including triangle intersections and gaps that have no anatomical side.
+function seatAudit(spec, frames) {
+  const entry = spec.objects?.find(o => o.actor?.seat_exit);
+  if (!entry) return;
+  const actor = entry.id, surface = entry.actor.seat_exit.seat;
+  const failures = [], failed_frames = [];
+  let samples = 0;
+  return {
+    sample(view, frame) {
+      // Directed feet already requested the lazy inspection for this pose.
+      const state = spec.direction ? view.getDirectedState?.(actor)?.transition : view.getSeatState?.();
+      if (!Number.isFinite(state?.frame) || Math.abs(state.frame - frame) > 1e-8 ||
+          !Array.isArray(state.issues) || (!spec.direction && state.actor !== actor)) {
+        failed_frames.push(frame);
+        failures.push({ frame, surface, reason: 'Inspeção da poltrona ausente ou divergente.' });
+        return;
+      }
+      ++samples;
+      if (state.issues.length) failed_frames.push(frame);
+      for (const issue of state.issues) failures.push({ ...issue, frame });
+    },
+    report(check) {
+      const ok = samples === frames && !failures.length;
+      const first = failures[0];
+      const detail = first ? first.surface + ' Q' + first.frame + ' • ' + first.reason : 'Amostragem incompleta.';
+      check({ kind: 'seat_support', actor, surface, first: 1, last: frames, samples, failed_frames, failures,
+        load_verified: false, ok, message: actor + ' • poltrona • ' +
+          (ok ? 'Apoio geométrico e colisões conferidos. Carga não verificada.' : detail) });
+    },
+  };
+}
+
+// A locator for silent rehearsal, deliberately separate from pass/fail checks.
+// Remove the actor's route and heading, retaining the actual size in metres.
+function bodyMotion(view, spec, events, fps, frames) {
+  const joints = { pelvis:'pelvis', chest:'spine_03', head:'Head', left_knee:'calf_l', right_knee:'calf_r',
+    left_shoulder:'upperarm_l', right_shoulder:'upperarm_r', left_hand:'hand_l', right_hand:'hand_r' };
+  const windows = [];
+  const actors = new Map();
+  const result = { reference: 'actor_root', unit: 'mm_per_frame', windows: [], omitted: 0 };
+  for (const obj of spec.objects ?? []) {
+    if (obj.kind !== 'actor' || !obj.actor?.model?.startsWith('universal_')) continue;
+    const root = view.getSceneObject?.(obj.id);
+    if (!root) continue;
+    const bones = Object.entries(joints).map(([name, key]) => [name, root.getObjectByName(key)]);
+    if (bones.every(([, bone]) => bone?.isBone)) actors.set('object:' + obj.id, { id:obj.id, root, bones });
+  }
+  for (const event of events) for (const target of new Set(event.participants ?? [])) {
+    const actor = actors.get(target);
+    if (!actor) continue;
+    const first = Math.max(1, 1 + Math.ceil(event.setup_at * fps - 1e-8));
+    const last = Math.min(frames, 1 + Math.floor(event.resolve_at * fps + 1e-8));
+    if (last <= first || windows.length >= 32) { ++result.omitted; continue; }
+    const row = { actor:actor.id, event:event.id, first, beat:1 + event.at * fps, last, peaks:{} };
+    result.windows.push(row);
+    windows.push({ row, actor });
+  }
+  const origin = new THREE.Vector3(), inverse = new THREE.Quaternion();
+  return { result, sample(frame) {
+    for (const w of windows) {
+      const { row, actor } = w;
+      if (frame < row.first || frame > row.last) continue;
+      actor.root.getWorldPosition(origin);
+      actor.root.getWorldQuaternion(inverse).invert();
+      if (!w.previous) w.previous = {};
+      for (const [name, bone] of actor.bones) {
+        const point = bone.getWorldPosition(new THREE.Vector3()).sub(origin).applyQuaternion(inverse);
+        const prev = w.previous[name];
+        w.previous[name] = point;
+        if (!prev) continue;
+        const delta = Math.round(point.distanceTo(prev) * 10000) / 10;
+        const period = frame < row.beat - 1e-8 ? 'before' : 'from_beat';
+        const peaks = row.peaks[period] ??= {};
+        if (!Number.isFinite(delta)) { row.incomplete = true; continue; }
+        if (!peaks[name] || delta > peaks[name].mm) peaks[name] = { mm:delta, frame:delta ? frame : null };
+      }
+    }
+  } };
 }
 
 export function auditChoreography(view, spec) {
@@ -262,6 +389,22 @@ export function auditChoreography(view, spec) {
     check({ kind: 'clearance', target: `${rule.a} / ${rule.b}`, at: rule.at, sampled_at, ok, distance_m: distance, overlap,
       message: ok ? `Folga aproximada de ${distance.toFixed(3)} m em ${rule.at}s.` : `Folga insuficiente ou fora do intervalo entre ${rule.a} e ${rule.b} em ${rule.at}s.` });
   }
+  const bindings = (spec.direction?.bindings ?? []).map(b => ({
+    ...b, samples: 0, failed: [], drift: 0, gap: 0, penetration: 0,
+  }));
+  const motion = bodyMotion(view, spec, plan.events ?? [], fps, frames);
+  if (motion.result.windows.length || motion.result.omitted) report.body_motion = motion.result;
+  const supports = footAudit(spec, frames);
+  const seat = seatAudit(spec, frames);
+  if (seat) supports.push(seat);
+  const coverage = spec.direction?.coverage ?? plan.coverage;
+  if (coverage?.length) {
+    // This pass has no rendered frames. The nine rays above cannot certify skin coverage.
+    report.gesture_visibility = coverage.map(rule => ({
+      ...structuredClone(rule), status: 'not_run', artistic: 'pending', reasons: ['missing_image'],
+    }));
+    report.warnings.push('Âncoras de cobertura declaradas. Visibilidade e oclusão pendentes.');
+  }
   const continuity = plan.continuity ?? {};
   const cameraTimes = [...new Set([0, ...Array.from({ length: frames }, (_, index) => index / fps),
     ...(plan.events ?? []).flatMap(event => (event.cues ?? []).map(cue => cue.at)), ...choreographyMoments(spec)])].filter(at => at <= lastTime).sort((a, b) => a - b);
@@ -270,6 +413,25 @@ export function auditChoreography(view, spec) {
   const clipping = [];
   for (const at of cameraTimes) {
     drawAt(at);
+    const frame = Math.round(1 + at * fps);
+    // cameraTimes includes every encoded frame plus fractional event times.
+    if (at === (frame - 1) / fps) {
+      motion.sample(frame);
+      for (const support of supports) support.sample(view, frame);
+    }
+    if (Math.abs(1 + at * fps - frame) < 1e-8) for (const b of bindings) {
+      if (frame < b.interval.first || frame > b.interval.last || b.last === frame) continue;
+      b.last = frame;
+      ++b.samples;
+      const contact = view.getDirectedState(b.actor)?.contacts?.find(c =>
+        c.event === b.event && c.surface === b.surface && c.anchor === b.anchor);
+      if (contact?.state !== 'contact') b.failed.push(frame);
+      if (contact) {
+        b.drift = Math.max(b.drift, contact.drift);
+        b.gap = Math.max(b.gap, Math.abs(contact.gap));
+        b.penetration = Math.max(b.penetration, -contact.clearance);
+      }
+    }
     const p = view.camera.position.clone(), q = view.camera.quaternion.clone();
     finite &&= [...p.toArray(), ...q.toArray(), view.camera.getFocalLength()].every(Number.isFinite);
     const pose = view.getCameraPose?.();
@@ -299,6 +461,16 @@ export function auditChoreography(view, spec) {
         if ((!Number.isFinite(anchor.error_m) || anchor.error_m > .025) && riderErrors.length < 12) riderErrors.push({ at, name: anchor.name, error_m: anchor.error_m });
       }
     });
+  }
+  for (const support of supports) support.report(check);
+  for (const b of bindings) {
+    const ok = !b.failed.length && b.samples === b.interval.last - b.interval.first + 1;
+    const label = b.event + ' • ' + b.actor + '.' + b.anchor + ' / ' + b.surface;
+    check({ kind: 'forearm_contact', ok, event_id: b.event, actor: b.actor, surface: b.surface,
+      anchor: b.anchor, first: b.interval.first, last: b.interval.last, samples: b.samples,
+      failed_frames: b.failed, max_drift_m: b.drift, max_gap_m: b.gap, max_penetration_m: b.penetration,
+      load_verified: false, message: ok ? label + ' • Contato geométrico medido. Carga não verificada.'
+        : label + ' • Rever o apoio entre Q' + (b.failed[0] ?? b.interval.first) + ' e Q' + (b.failed.at(-1) ?? b.interval.last) + '.' });
   }
   if ((spec.choreography.tracks ?? []).some(track => track.target.startsWith('rider:'))) check({ kind: 'rider_anchors', ok: riderErrors.length === 0,
     samples: riderErrors, message: riderErrors.length ? 'A pose do piloto excede o alcance dos vínculos de mãos ou pés; reduza a pose e confira a captura.' : 'Mãos e pés do piloto mantêm seus vínculos dentro de 2,5 cm.' });

@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { contactTime } from '../web/soft-contact.js';
 import { engine } from './node-scene.mjs';
-import { editorialFrameAt } from '../web/transport-clock.js';
+import { continuedPoseEvents, editorialFrameAt, roundSourceFrame } from '../web/transport-clock.js';
+import { cutFrame } from '../web/directed-state.js';
 
 function compact(track) {
   const [first, ...rest] = track;
@@ -56,6 +57,31 @@ function savedMotion(THREE,track,sourceFrame,fps,scaleY=1,raw=true) {
   return {velocity,spin};
 }
 
+// Pose lookup compares the unrounded mark against a nine-decimal clock.
+// Project to its first visible tick, never onto the pose held at the cut.
+function futurePoses(events, cut) {
+  const unit = 1e9, origin = Math.round(cut * unit) - unit;
+  const future = events.filter(e => e.at > cut);
+  let previous = unit;
+  const ticks = future.map(({at}) => {
+    const nearest = Math.round(at * unit);
+    const visible = nearest + (nearest / unit < at ? 1 : 0) - origin;
+    // Spread coincident marks in author order, stopping at the first
+    // whole frame that must already show each one.
+    const limit = Math.ceil(visible / unit) * unit;
+    previous = Math.min(Math.max(previous + 1, visible), limit);
+    return previous;
+  });
+  // Pack back from that frame if spreading would cross it. At most 16
+  // marks can share an interval of a billion ticks.
+  let next = Infinity;
+  for (let i = ticks.length - 1; i >= 0; i--) {
+    next = Math.min(ticks[i], next - 1);
+    future[i] = {...future[i], at:next / unit};
+  }
+  return future;
+}
+
 export async function capture(spec, frame, timeline, mode, runtime = null, selectedIds = null) {
   const { fps, frames, editorial_reverse } = spec.animation;
   if (!Number.isInteger(frame) || frame < 1 || frame > frames ||
@@ -70,7 +96,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   const unsupported = ['choreography','physics_carry','architecture','crowds']
     .find(k => spec[k] && Object.keys(spec[k]).length);
   if (unsupported || spec.objects.some(o => o.articulations?.length || o.actor?.motion ||
-    o.actor?.seated_action || o.actor?.model?.startsWith('universal')))
+    o.actor?.seated_action || o.actor?.seat_exit))
     throw Error('A continuação ainda não preserva esta atuação ou construção procedural. Use Duplicar.');
   const {buildScene, preloadRiders, THREE} = runtime ?? await engine();
   await preloadRiders(spec);
@@ -93,7 +119,7 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
     scene.soft_contact?.captured_seconds.push(contactTime(spec.soft_contact,source_frame,fps));
     camera.push({...shot, frame:i+1, focus_distance:focus > 210 ? 0 : focus, depth_of_field:blur});
     for (const [id, track] of tracks) {
-      const walk = view.getWalkState(id);
+      const walk = !spec.direction && view.getWalkState(id);
       if (walk) {
         if (!walks.has(id)) walks.set(id, []);
         walks.get(id).push(walk);
@@ -110,14 +136,20 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   for (const obj of scene.objects) {
     const track = tracks.get(obj.id);
     if (scene.body_interaction) continue; // Fixed rig roots, both skeletons live in the shared track.
-    Object.assign(obj, compact(track));
-    delete obj.initial_wheel_distance;
+    if (!(spec.direction && obj.kind === 'actor')) {
+      Object.assign(obj, compact(track));
+      delete obj.initial_wheel_distance;
+    }
     if (walks.has(obj.id)) obj.captured_walk = walks.get(obj.id);
     if (count>1) velocities[obj.id] = track[1].location.map((v,j) => (v-track[0].location[j])*fps);
   }
   for (const key of ['active_camera','cameras','ground_paths','motion_offsets','route_redirects','pose_events',
     'physics_drop','physics_poses','impact_poses','flight','object_speed_windows','vehicle_resume','prop_resume']) delete scene[key];
   if (mode === 'vehicles') {
+    const poseEvents = continuedPoseEvents(spec);
+    // The preview selects a pose on the rounded source clock. Keep the raw
+    // time for physical samples, wheel travel and integration.
+    const eventFrame = roundSourceFrame(sourceFrame);
     const resume = new Map();
     for (const [id,track] of Object.entries(spec.impact_poses?.vehicle_tracks ?? {})) {
       const found = savedMotion(THREE,track,sourceFrame,fps,view.getSceneObject(id).scale.y);
@@ -143,10 +175,10 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
           .map(k => ({...k,frame:k.frame-sourceFrame+1}));
       }
       if (!['cone','cube','sphere','cylinder'].includes(obj.kind)) continue;
-      const events = spec.pose_events?.[obj.id];
+      const events = poseEvents[obj.id];
       if (!events?.length) continue;
-      const future = events.filter(e => e.at > sourceFrame).map(e => ({...e,at:e.at-sourceFrame+1}));
-      const current = events.findLast(e => e.at <= sourceFrame);
+      const future = futurePoses(events, eventFrame);
+      const current = events.findLast(e => e.at <= eventFrame);
       if (current) {
         const track = spec.impact_poses.tracks?.[obj.id]?.find(t => t.at === current.at);
         if (!track) throw Error('Falta a trilha física de “'+obj.id+'”. Use Movimento e câmera.');
@@ -217,6 +249,25 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
   }
   scene.animation = {fps, frames: mode==='motion' ? count : frames};
   scene.camera = compact(camera);
+  if (scene.direction) {
+    // Flatten successive cuts. A cut of a still is still a still. Keep the
+    // actor trajectory verbatim so the gait planner sees both sides of a hold.
+    const previous = scene.direction.continuation;
+    scene.direction.continuation = {
+      animation: previous?.animation ?? structuredClone(spec.animation),
+      frame: previous ? cutFrame(previous, frame) : frame,
+      timeline: previous?.timeline ?? timeline,
+      mode: previous?.mode === 'pose' ? 'pose' : mode,
+      frames: scene.animation.frames,
+    };
+    const routes = {};
+    for (const {actor} of scene.direction.performances) {
+      const key = actor === 'camera' ? 'object:camera' : actor;
+      if (Object.hasOwn(spec.ground_paths ?? {}, key)) routes[key] = structuredClone(spec.ground_paths[key]);
+    }
+    if (Object.keys(routes).length) scene.ground_paths = routes;
+    if (spec.object_speed_windows) scene.object_speed_windows = structuredClone(spec.object_speed_windows);
+  }
   // All contacts are already included in the sampled transforms.
   if (mode === 'motion' && (spec.vehicle_impact_response || spec.world_profile === 'realistic')) {
     scene.vehicle_impact_response = false;
@@ -231,29 +282,33 @@ export async function capture(spec, frame, timeline, mode, runtime = null, selec
 // manifolds. Only accept a replay matching the saved poses at the cut. Partial car casts
 // keep the contact history up to the cut and branch before the next integration step.
 export async function replayEncounter(spec, result, selected) {
-  const {scene,summary:{source_frame:cut}} = result;
+  const {scene,summary:{source_frame:sourceFrame}} = result;
+  const cut = roundSourceFrame(sourceFrame);
   const {fps,frames} = scene.animation;
   const saved = spec.impact_poses;
   if (!saved) return;
   const keep = new Set(selected ?? spec.objects.map(o => o.id));
   const partial = spec.objects.some(o => !keep.has(o.id));
-  const branch = partial ? {keep, seconds:(cut-1)/fps} : null;
-  const end = cut + frames - 1;
+  const branch = partial ? {keep, seconds:(sourceFrame-1)/fps} : null;
+  const end = sourceFrame + frames - 1;
   if (end > 7200) return;
   // Keep the original integration grid, including the samples before a fractional cut.
   // Rounding the simulation horizon up is safe only with no future handover or prop.
-  if (!Number.isInteger(end) && (Object.keys(saved.tracks ?? {}).length ||
+  // A scheduled prop can have no saved track yet if all its marks are
+  // beyond the original last frame. Never round into one of those marks.
+  if (!Number.isInteger(end) && (Object.keys(spec.pose_events ?? {}).length ||
       spec.objects.some(o => o.kind === 'car' && keep.has(o.id) && !scene.vehicle_resume[o.id]))) return;
   const leads = new Map(Object.entries(saved.vehicle_tracks ?? {}).map(([id, t]) =>
     [t, scene.vehicle_resume[id]?.lead_ticks ?? 0]));
   for (const t of [...Object.values(saved.vehicle_tracks ?? {}),...Object.values(saved.tracks ?? {}).flat()]) {
     if (t.at>cut) continue;
-    const index = (cut-t.at)*t.hz/fps - (leads.get(t) ?? 0);
+    const index = (sourceFrame-t.at)*t.hz/fps - (leads.get(t) ?? 0);
     if (Math.abs(index-Math.round(index))>1e-6) return;
   }
   const {simulateImpacts} = await import('./simulate-impacts.mjs');
 
   const {impact_poses, ...source} = spec;
+  source.pose_events = continuedPoseEvents(spec);
   const replay = await simulateImpacts({...source,animation:{fps,frames:Math.ceil(end)}},branch);
   if (partial) {
     for (const id of Object.keys(replay.tracks)) if (!keep.has(id)) delete replay.tracks[id];
@@ -262,11 +317,11 @@ export async function replayEncounter(spec, result, selected) {
     if (replay.vehicle_collisions) replay.vehicle_collisions = replay.vehicle_collisions
       .filter(e => keep.has(e.a) && keep.has(e.b));
   }
-  const relative = at => Math.round((at-cut+1)*1e9)/1e9;
-  const trim = (t, old, lead = 0) => {
-    if (t.at>cut) t.at=relative(t.at);
+  const relative = at => roundSourceFrame(at-cut+1);
+  const trim = (t, old, lead = 0, projected) => {
+    if (t.at>cut) t.at=projected ?? relative(t.at);
     else {
-      const index = (cut-t.at)*t.hz/fps - lead;
+      const index = (sourceFrame-t.at)*t.hz/fps - lead;
       const first = Math.round(index);
       if (!old || old.at !== t.at || Math.abs(index-first)>1e-6 || !old.poses[first] || !t.poses[first] ||
           t.poses[first]?.some((n,i)=>Math.abs(n-old.poses[first][i])>1e-6))
@@ -285,8 +340,10 @@ export async function replayEncounter(spec, result, selected) {
     trim(t,saved.vehicle_tracks?.[id],scene.vehicle_resume[id]?.lead_ticks);
   if (Object.keys(scene.vehicle_resume).some(id=>keep.has(id) && !(replay.vehicle_tracks?.[id]?.at<=1))) return;
   for (const [id,list] of Object.entries(replay.tracks)) {
+    // The solver emits one segment per reachable event in author order.
+    // Use the capture's projected starts, including sub-grid collisions.
     replay.tracks[id]=list.filter((t,i)=>!list[i+1] || list[i+1].at>cut)
-      .map(t=>trim(t,saved.tracks[id]?.find(old=>old.at===t.at)));
+      .map((t,i)=>trim(t,saved.tracks[id]?.find(old=>old.at===t.at),0,scene.pose_events[id][i].at));
   }
   if (replay.vehicle_collisions) replay.vehicle_collisions = replay.vehicle_collisions
     .filter(e=>e.at>cut && e.at<=end).map(e=>({...e,at:relative(e.at)}));

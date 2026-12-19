@@ -182,7 +182,7 @@ def test_the_real_capture_continues_the_mounted_video(tmp_path, monkeypatch):
 def test_the_real_capture_refuses_what_it_cannot_preserve(tmp_path, monkeypatch):
     monkeypatch.setenv("LOW_POLY_WORKSPACE_DIR", str(tmp_path))
     source = create("ator", objects=[dict(id="ator", kind="actor", location=[0, 0, 0],
-                                          actor={"model": "universal_female", "color": "#ffad72"})])
+                                          actor={"model": "universal_female", "color": "#ffad72", "motion": "Jump_Land"})])
     with pytest.raises(Exception, match="não pôde ser capturada: A continuação ainda não preserva .*Use Duplicar"):
         call("continue_low_poly_scene", scene_id=source["scene_id"], base_revision=source["revision"], frame=10)
     assert scenes() == {source["scene_id"]}
@@ -298,3 +298,87 @@ def test_box_continues_without_second_contact(workspace):
     impacts = server.read_json(folder/"impact-poses.json")
     assert impacts["tracks"] == {}
     assert set(impacts["vehicle_tracks"]) == {"azul"}
+
+
+def directed_scene():
+    scene = json.loads((Path(__file__).parent / "fixtures/ual-stop-24.json").read_text())
+    scene["direction"] = dict(version="direction/1", performances=[dict(actor="atriz", root="trajectory")])
+    return scene
+
+
+def test_directed_continuation_reopens_filters_and_flattens(workspace):
+    from choreography import directed_clock
+
+    scene = directed_scene()
+    scene["animation"].update(editorial_reverse=dict(start_frame=61, end_frame=90),
+                              speed_windows=[dict(start=0, end=1, rate=.7)])
+    scene["objects"].append(dict(id="ator", kind="actor", actor=dict(model="universal_pro")))
+    scene["direction"]["performances"].append(dict(actor="ator", root="trajectory"))
+    scene["ground_paths"] = dict(ator=dict(keyframes=[dict(frame=1, position=[0, 1]), dict(frame=192, position=[4, 1])]))
+    scene["object_speed_windows"] = dict(atriz=[dict(start=6, end=7, rate=.5)], ator=[dict(start=1, end=2, rate=.5)])
+    src = asyncio.run(server.create_low_poly_scene(SceneSpec.model_validate(scene)))
+
+    def reopen(revision):
+        return SceneSpec.model_validate(server.get_low_poly_scene(revision["scene_id"], revision["revision"])["scene"])
+
+    before = reopen(src)
+    ids = dict(scene_id=src["scene_id"], base_revision=src["revision"])
+    first = call("continue_low_poly_scene", **ids, frame=67, mode="motion", object_ids=["atriz"])
+    saved = reopen(first)
+    assert saved.objects == before.objects[:1]
+    assert saved.direction.performances == before.direction.performances[:1]
+    assert not saved.ground_paths and set(saved.object_speed_windows) == {"atriz"}
+    assert set(first["summary"]["initial_velocity_m_s"]) == {"atriz"}
+    assert first["summary"]["scene_frame"] == 84
+    for q in range(1, 127):
+        assert directed_clock(saved, q, "atriz") == directed_clock(before, q + 66, "atriz")
+    second = call("continue_low_poly_scene", scene_id=first["scene_id"], base_revision=first["revision"],
+                  frame=5, timeline="scene", mode="pose")
+    still = reopen(second)
+    assert still.direction.continuation.frame == 71
+    assert still.direction.continuation.animation == before.animation
+    assert directed_clock(still, 126, "atriz") == directed_clock(before, 71, "atriz")
+    empty = reopen(call("continue_low_poly_scene", **ids, frame=67, object_ids=[]))
+    assert empty.direction is None and not empty.objects and not empty.ground_paths and not empty.object_speed_windows
+    assert reopen(src) == before
+    assert server.latest_revision("default", src["scene_id"]).name == src["revision"]
+
+
+def test_directed_capture_rejects_stale_data_and_legacy_writers():
+    from copy import deepcopy
+
+    data = directed_scene()
+    source = SceneSpec.model_validate(data)
+    data["direction"]["continuation"] = dict(animation=data["animation"], mode="motion", timeline="video",
+                                              frame=67, frames=126)
+    data["animation"] = dict(frames=126, fps=24)
+
+    def check(scene):
+        return scene_continuity._validated(server, dict(scene=scene, summary={}), source, 67, "video", "motion")
+
+    check(data)
+    for change in (
+        lambda s: s["direction"].pop("continuation"),
+        lambda s: s["direction"]["continuation"].update(frame=66),
+        lambda s: s["direction"]["continuation"].update(frame=68),
+        lambda s: s["direction"]["continuation"].update(timeline="scene"),
+        lambda s: s["direction"]["continuation"]["animation"].update(direction={}),
+        lambda s: s["direction"]["continuation"]["animation"].update(fps=25),
+        lambda s: s["objects"][0]["actor"].update(model="universal_pro"),
+        lambda s: s["objects"][0]["keyframes"].pop(),
+        lambda s: s["objects"][0].update(captured_walk=[[0, True]]),
+        lambda s: s["animation"].update(speed_windows=[dict(start=0, end=1, rate=.5)]),
+    ):
+        stale = deepcopy(data)
+        change(stale)
+        with pytest.raises(server.Refusal, match="incompatível"):
+            check(stale)
+
+
+def test_original_direction_model_remains_an_accepted_input():
+    from choreography_spec import Direction
+
+    scene = directed_scene()
+    scene["direction"] = Direction.model_validate(scene["direction"])
+    saved = SceneSpec.model_validate(scene).model_dump(mode="json")
+    assert saved["direction"] == directed_scene()["direction"]

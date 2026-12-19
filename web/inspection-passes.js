@@ -1,3 +1,4 @@
+import { RIG_BONES } from './body-state.js';
 import * as THREE from 'three';
 import { SEGMENTS } from './body-segments.js';
 
@@ -57,7 +58,7 @@ export function inspectionPasses(view, spec, renderer) {
           return rgb;
         }
         const attrs = mesh.geometry.attributes;
-        if (mode === 'regions' && owner && mesh.isSkinnedMesh && attrs.skinIndex && mesh.skeleton.bones.length === 63) {
+        if (mode === 'regions' && owner && mesh.isSkinnedMesh && attrs.skinIndex && mesh.skeleton.bones.length === RIG_BONES) {
           const palette = mesh.skeleton.bones.map(b => new THREE.Color(label(segmentOf.get(b.name) ?? 0)));
           // Read the original rig's single bone directly. Never replace shared
           // geometry attributes while the contact solver updates the mesh.
@@ -69,14 +70,16 @@ export function inspectionPasses(view, spec, renderer) {
               vertexShader: `
                 #include <common>
                 #include <skinning_pars_vertex>
-                uniform vec3 palette[63];
+                uniform vec3 palette[${RIG_BONES}];
                 flat varying vec3 maskColor;
                 void main() {
                   #include <skinbase_vertex>
                   #include <begin_vertex>
                   #include <skinning_vertex>
                   #include <project_vertex>
-                  maskColor = palette[int(skinIndex.x)];
+                  int dominant = 0;
+                  for (int k = 1; k < 4; k++) if (skinWeight[k] > skinWeight[dominant]) dominant = k;
+                  maskColor = palette[int(skinIndex[dominant])];
                 }`,
               fragmentShader: `
                 flat varying vec3 maskColor;

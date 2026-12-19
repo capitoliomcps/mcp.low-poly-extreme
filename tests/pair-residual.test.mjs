@@ -58,7 +58,7 @@ async function potential(scene, track) {
   const config = readInteraction(scene), spec = structuredClone(scene);
   delete spec.body_interaction;
   await runtime.preloadRiders(spec);
-  const view = runtime.buildScene(spec);
+  const view = runtime.buildScene(spec, new Set(config.actors));
   const objects = config.actors.map((id) => view.getSceneObject(id));
   const support = pairSupport(objects, config.point, config.multicontact?.gesture);
   view.draw(1 + config.at * view.fps);

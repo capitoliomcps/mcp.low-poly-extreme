@@ -12,6 +12,7 @@ from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
 
 from direction import DirectionBrief, RecordedDirection
+from direction_method import DIRECTING_PRINCIPLE, direction_guide, director_instructions
 from scene_spec import SceneSpec
 from server import build_revision, get_low_poly_scene, plan_low_poly_direction
 
@@ -31,14 +32,17 @@ class DirectionProtocolTests(unittest.IsolatedAsyncioTestCase):
                 env={"LOW_POLY_WORKSPACE_DIR": str(workspace), "LOW_POLY_UPDATE_CHECK": "0"},
             )
             async with Client(transport, read_timeout_seconds=15) as client:
+                self.assertIn(director_instructions(), client.instructions)
                 tools = await client.list_tools()
                 planner = next(tool for tool in tools.tools if tool.name == PLAN)
+                self.assertIn("subtexto", planner.description)
                 self.assertEqual(planner.input_schema["required"], ["request"])
                 result = await client.call_tool(PLAN, {"request": request})
                 self.assertFalse(result.is_error, result.content)
                 payload = result.structured_content
                 self.assertEqual(payload["status"], "needs_input")
                 self.assertEqual(payload["step"], "intent")
+                self.assertIn("hipóteses de subtexto", " ".join(payload["guide"]["actions"]))
                 self.assertIn("action", payload["missing"])
                 fallback = next(item.text for item in result.content if item.type == "text")
                 self.assertEqual(json.loads(fallback), payload)
@@ -50,7 +54,21 @@ class DirectionProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(result.is_error, result.content)
                 self.assertEqual(result.structured_content["status"], "ready")
                 self.assertIsNone(result.structured_content["next_tool"])
-            self.assertFalse(list(workspace.rglob("*")))
+                self.assertIn(DIRECTING_PRINCIPLE, result.structured_content["directing_notes"])
+                take = next(tool for tool in tools.tools if tool.name == "plan_low_poly_take")
+                self.assertTrue(take.annotations.read_only_hint)
+                self.assertFalse(take.input_schema["additionalProperties"])
+                self.assertEqual(take.input_schema["required"], ["project", "basis", "record", "operations", "preserve"])
+                data = {"project": "estacao", "basis": {"kind": "new", "scene": {"name": "estacao"}},
+                        "record": {"request": "Só a luz.", "brief": {"action": "plan"}},
+                        "operations": [{"type": "light", "preset": "overcast"}], "preserve": []}
+                planned = await client.call_tool(take.name, data)
+                self.assertFalse(planned.is_error, planned.content)
+                self.assertEqual(json.loads(planned.content[0].text), planned.structured_content)
+                self.assertTrue(planned.structured_content["cinema"]["timeline"])
+                again = await client.call_tool(take.name, dict(reversed(data.items())))
+                self.assertEqual(planned.structured_content["plan_hash"], again.structured_content["plan_hash"])
+            self.assertFalse(workspace.exists())
 
 
 class DirectionWorkflowTests(unittest.TestCase):
@@ -58,6 +76,23 @@ class DirectionWorkflowTests(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.workspace = Path(folder)
         self.enterContext(patch.dict(os.environ, {"LOW_POLY_WORKSPACE_DIR": folder}))
+
+    def test_key_and_coffee_allow_two_readings_without_adding_a_fact(self):
+        request = "Só discuta a cena da chave. Rui promete voltar. Lia guarda a chave e deixa a segunda xícara cheia."
+        facts = ["Rui promete voltar.", "Lia guarda a chave.", "A segunda xícara fica cheia."]
+        for reading in ("Lia repete o ritual diário.", "Lia oferece uma ocasião para ele ficar."):
+            brief = DirectionBrief(action="discuss", intent="O público não sabe se ele volta.",
+                                   requirements=facts, assumptions=[reading],
+                                   staging="Lia procura uma resposta ao deixar o café ao alcance dele.",
+                                   check="A oferta continua aberta quando ela recolhe a chave?")
+            result = plan_low_poly_direction(request, brief=brief)
+            self.assertEqual(result["request"], request)
+            self.assertEqual(result["brief"]["requirements"], facts)
+            self.assertEqual(result["brief"]["assumptions"], [reading])
+            self.assertNotIn("separação", json.dumps(result["brief"], ensure_ascii=False))
+            self.assertNotIn("question", result["brief"])
+            self.assertIsNone(result["next_tool"])
+        self.assertFalse(list(self.workspace.iterdir()))
 
     def test_complete_brief_retains_user_constraints_and_creative_choices_separately(self):
         request = "Faça a arraia deslizar por cima do vidro. Use do anexo apenas a luz."
@@ -76,6 +111,80 @@ class DirectionWorkflowTests(unittest.TestCase):
         self.assertEqual(result["direction"]["request"], request)
         for field in ("requirements", "assumptions", "form", "staging", "check"):
             self.assertEqual(result["direction"]["brief"][field], getattr(brief, field))
+        self.assertEqual(list(self.workspace.iterdir()), [])
+
+    def test_cinema_rules_reach_guided_planning_and_fresh_clients(self):
+        from server import get_low_poly_capabilities
+        guide = get_low_poly_capabilities()["creative_direction"]
+        self.assertIn(DIRECTING_PRINCIPLE, guide["use"])
+        self.assertEqual(guide["step_order"], ["intent", "staging", "craft", "review"])
+        for step, marker in zip(guide["steps"], [
+            "quem sabe o quê", "transforme emoção em tarefa", "espaço de saída", "aprovação artística",
+        ], strict=True):
+            matching = next(action for action in step["actions"] if marker in action)
+            self.assertIn(matching, director_instructions())
+            step["actions"].clear()
+        self.assertTrue(all(step["actions"] for step in direction_guide()["steps"]))
+
+    def test_photography_reaches_the_guide_and_briefs_without_becoming_a_requirement(self):
+        from server import get_low_poly_capabilities, mcp
+
+        guide = get_low_poly_capabilities()["creative_direction"]
+        craft = next(step for step in guide["steps"] if step["id"] == "craft")
+        note = next(line for line in craft["actions"] if "light_rig" in line)
+        for marker in ("pergunta da cena", "profundidade", "contraste", "basis.scene", "fixas no espaço",
+                       "light substitui", "scenery.groups", "contato", "objects", "actor.finish"):
+            self.assertIn(marker, note)
+        self.assertIn(note, mcp.instructions)
+        request = "Quando percebemos a segunda pessoa?"
+        fields = dict(intent="Adiar a descoberta.", staging="A segunda pessoa cruza a porta.")
+        partial = plan_low_poly_direction(request, brief=DirectionBrief(action="plan", **fields))
+        self.assertIn(note, partial["guide"]["actions"])
+        for action in ("plan", "create"):
+            brief = DirectionBrief(action=action, **fields, form="Perfil recortado.",
+                                   cinematography="Contraluz.", check="O perfil surge ao cruzar a porta.")
+            result = plan_low_poly_direction(request, brief=brief)
+            self.assertIn(note, result["directing_notes"])
+            self.assertNotIn("light_rig", json.dumps(result.get("direction", result.get("brief"))))
+
+    def test_body_direction_and_review_are_default_even_without_timeline_editing(self):
+        from direction_method import directing_notes
+        for timeline in (True, False):
+            guide = direction_guide(timeline=timeline)
+            for step, marker, actions in [
+                ("staging", "reação em cadeia", ("plan", "create")),
+                ("review", "Amplitude não mede emoção", ("inspect", "revise", "export")),
+            ]:
+                lines = next(s for s in guide["steps"] if s["id"] == step)["actions"]
+                line = next(s for s in lines if marker in s)
+                self.assertIn(line, director_instructions(timeline=timeline))
+                for action in actions:
+                    self.assertIn(line, directing_notes(action, timeline=timeline))
+        self.assertEqual(directing_notes("unknown"), [])
+
+    def test_instructions_are_not_recorded_as_user_intent(self):
+        request = "Ela guarda a chave. Preserve a dúvida sobre a volta dele."
+        fields = dict(
+            intent="Manter a promessa ambígua.", requirements=["Ela guarda a chave."],
+            assumptions=["Talvez Lia queira que ele fique."], staging="Lia recolhe a chave após servir.",
+            form="Chave recortada contra a mesa.", cinematography="Plano de dois, luz lateral.",
+            check="A xícara fica cheia quando a chave sai de quadro.",
+        )
+        for action in ("discuss", "plan", "create"):
+            with self.subTest(action=action):
+                brief = DirectionBrief(action=action, **fields)
+                result = plan_low_poly_direction(request, brief=brief)
+                self.assertTrue(result["directing_notes"])
+                if action == "create":
+                    notes = " ".join(result["directing_notes"])
+                    self.assertIn("list_low_poly_character_motions", notes)
+                    self.assertIn("evidência de carga", notes)
+                    record = RecordedDirection(**result["direction"]).for_publication("create")
+                    self.assertEqual(record, {"request": request, "brief": {"action": action, **fields}})
+                else:
+                    self.assertIsNone(result["next_tool"])
+                    self.assertNotIn("direction", result)
+                    self.assertEqual(result["brief"]["assumptions"], fields["assumptions"])
         self.assertEqual(list(self.workspace.iterdir()), [])
 
     def test_question_stops_even_an_explicit_generation_action(self):
@@ -141,6 +250,10 @@ class DirectionWorkflowTests(unittest.TestCase):
         result = plan_low_poly_direction(request, **args, brief=brief)
         self.assertEqual(result["status"], "ready")
         self.assertEqual(result["next_tool"], "revise_low_poly_scene")
+        notes = " ".join(result["directing_notes"])
+        self.assertIn("preserve corpos e revisões", notes)
+        self.assertIn("expected_version", notes)
+        self.assertNotIn("directing_notes", result["direction"])
         self.assertTrue(result["context"])
         self.assertEqual(result["direction"]["brief"]["preserve"], brief.preserve)
         current = {p: p.read_bytes() for p in self.workspace.rglob("*") if p.is_file()}

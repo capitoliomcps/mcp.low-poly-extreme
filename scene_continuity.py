@@ -17,7 +17,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 
 import scene_catalog
-from scene_spec import Revision, SceneSpec, Slug
+from scene_spec import DirectedCut, Revision, SceneSpec, Slug, object_path_key
 
 SCRIPT = "capture-continuity.mjs"
 TIMEOUT = 120
@@ -57,6 +57,35 @@ def _recovered(api, project: str, copy_request: str) -> dict | None:
             "catalog": {key: payload[key] for key in KEYS}}
 
 
+def _directed_routes(scene):
+    keys = {object_path_key(obj.id) for obj in scene.objects if obj.kind == "actor"}
+    return {key: path for key, path in scene.ground_paths.items() if key in keys}
+
+
+def _directed_actors(scene):
+    # The renderer resolves a missing per-object override against the scene.
+    return {obj.id: obj.model_copy(update={"appearance": obj.appearance or scene.appearance})
+            for obj in scene.objects if obj.kind == "actor"}
+
+
+def _check_direction(api, source, continued, frame, timeline, mode):
+    if source.direction is None and continued.direction is None:
+        return
+    if not source.direction or not continued.direction or source.choreography or mode not in ("motion", "pose"):
+        raise api.Refusal(INCOMPATIBLE + " A captura não preservou o modo de direção.")
+    previous = source.direction.continuation
+    expected = DirectedCut(animation=previous.animation if previous else source.animation,
+                           frame=previous.at(frame) if previous else frame,
+                           timeline=previous.timeline if previous else timeline,
+                           mode="pose" if previous and previous.mode == "pose" else mode,
+                           frames=continued.animation.frames)
+    if (continued.direction != source.direction.model_copy(update={"continuation": expected})
+            or continued.object_speed_windows != source.object_speed_windows
+            or continued.ground_paths != _directed_routes(source)
+            or _directed_actors(continued) != _directed_actors(source)):
+        raise api.Refusal(INCOMPATIBLE + " A captura alterou a atuação dirigida de origem.")
+
+
 def _validated(api, result, source: SceneSpec, frame: int, timeline: str, mode: str):
     if not isinstance(result, dict) or not isinstance(result.get("scene"), dict) or not isinstance(result.get("summary"), dict):
         raise api.Refusal(INCOMPATIBLE + " Esperava um objeto com scene e summary.")
@@ -82,6 +111,7 @@ def _validated(api, result, source: SceneSpec, frame: int, timeline: str, mode: 
         label = {'pose': 'pose', 'motion': 'movimento', 'flight': 'retomada de voo', 'vehicles': 'retomada dos carros'}[mode]
         raise api.Refusal(INCOMPATIBLE + f" O modo {label} deve conservar "
                           f"{expected} quadros; a captura trouxe {continued.animation.frames}.")
+    _check_direction(api, source, continued, frame, timeline, mode)
     summary = result["summary"]
     for key, expected in (("frame", frame), ("timeline", timeline), ("mode", mode)):
         if key in summary and summary[key] != expected:
@@ -121,6 +151,8 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
                           + "; ".join(dict.fromkeys(item["msg"] for item in error.errors()))) from error
     except ValueError as error:
         raise api.Refusal(str(error)) from error
+    if any(obj.actor and obj.actor.seat_exit for obj in spec.objects):
+        raise api.Refusal("A continuação ainda não preserva Sitting_Exit. Use Duplicar.")
     # Both timelines last animation.frames: scene counts screen frames before the editorial montage, video after it.
     if object_ids is not None:
         selected = set(object_ids)
@@ -174,6 +206,13 @@ def _publish(api, project, scene_id, base_revision, frame, timeline, mode, title
                 raise api.Refusal("Inclua um carro com reação física já iniciada no quadro escolhido.")
     if object_ids is not None:
         continued.objects = [obj for obj in continued.objects if obj.id in selected]
+        if direction := continued.direction:
+            direction.performances = [walk for walk in direction.performances if walk.actor in selected]
+            direction.pairs = [pair for pair in direction.pairs if set(pair) <= selected]
+            continued.ground_paths = _directed_routes(continued)
+            continued.object_speed_windows = {k: v for k, v in continued.object_speed_windows.items() if k in selected}
+            if not direction.performances:
+                continued.direction = None
         if continued.soft_contact and not selected.intersection(continued.soft_contact.actors):
             continued.soft_contact = None
         if isinstance(summary.get("initial_velocity_m_s"), dict):

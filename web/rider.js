@@ -2,52 +2,20 @@ import { recoveryRig } from './recovery.js';
 import { stanceEstimator } from './stance.js';
 import { palmSurface } from './palm-contact.js';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import maleAsset from './assets/body-kun-male.glb';
-import femaleAsset from './assets/body-kun-female.glb';
+import { controls } from './ual-rig.js';
+import { isFemale, mannequinAssets } from './actor-mode.js';
 import { walkingPose } from './walking.js';
 import { carryHandle, smoothProgress } from './carry-motion.js';
-import { applyUniversalMotion, isUniversalModel, preloadUniversalActors } from './universal-characters.js';
+import { createMannequin, buildUniversalMannequin, preloadUniversalActors } from './universal-characters.js';
 import { preloadLibraryVehicles } from './library-vehicles.js';
 
-const assets = { male: maleAsset, female: femaleAsset };
-const templates = new Map();
-const pending = new Map();
 const toRadians = Math.PI / 180;
 const axisX = new THREE.Vector3(1, 0, 0);
 const axisY = new THREE.Vector3(0, 1, 0);
 const axisZ = new THREE.Vector3(0, 0, 1);
 
 export async function preloadRiders(spec) {
-  const models = new Set();
-  const universalModels = new Set();
-  for (const object of spec.objects ?? []) {
-    const rider = object.rider;
-    if (rider) models.add(rider.model ?? 'male');
-    if (object.kind === 'actor') {
-      const model = object.actor?.model ?? 'universal_male';
-      if (isUniversalModel(model) || object.actor?.motion) {
-        universalModels.add(model);
-        models.add(model === 'universal_female' || model === 'female' ? 'female' : 'male');
-      } else models.add(model);
-    }
-  }
-  await Promise.all([preloadUniversalActors(universalModels), preloadLibraryVehicles(spec), ...[...models].map((model) => {
-    if (!Object.hasOwn(assets, model)) throw new Error('Unknown Body-kun model: ' + model);
-    if (!pending.has(model)) {
-      const bytes = assets[model];
-      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      const load = new GLTFLoader().parseAsync(buffer, '').then((gltf) => {
-        templates.set(model, gltf.scene);
-      }).catch((error) => {
-        pending.delete(model);
-        throw error;
-      });
-      pending.set(model, load);
-    }
-    return pending.get(model);
-  })]);
+  await Promise.all([preloadUniversalActors(mannequinAssets(spec)), preloadLibraryVehicles(spec)]);
 }
 
 function matte(color, roughness = 0.85, metalness = 0.05) {
@@ -88,25 +56,8 @@ function attach(bone, object, at, orientation) {
 }
 
 function modelInstance(model, color) {
-  const template = templates.get(model);
-  if (!template) throw new Error('Body-kun model not loaded: ' + model);
-  const modelFrame = clone(template);
-  modelFrame.rotation.y = Math.PI / 2;
-  const group = new THREE.Group();
-  group.add(modelFrame);
-  const bones = new Map();
-  const material = matte(color);
-  modelFrame.traverse((object) => {
-    if (object.isBone) bones.set(object.name, object);
-    if (object.isSkinnedMesh) {
-      object.material = material;
-      object.castShadow = true;
-      object.receiveShadow = true;
-      object.frustumCulled = false;
-    }
-  });
-  group.updateMatrixWorld(true);
-  return { group, bones };
+  const group = createMannequin(color, model);
+  return { group, bones: controls(group) };
 }
 
 function aim(bone, child, target) {
@@ -118,12 +69,11 @@ function aim(bone, child, target) {
 }
 
 function reach(bones, names, target, bendDirection) {
-  const [start, hinge, secondHinge, end] = names.map((name) => bones.get(name));
+  const [start, hinge, end] = names.map((name) => bones.get(name));
   const origin = position(start);
   const mid = position(hinge);
-  const lower = position(secondHinge);
   const upperLength = origin.distanceTo(mid);
-  const lowerLength = mid.distanceTo(lower) + lower.distanceTo(position(end));
+  const lowerLength = mid.distanceTo(position(end));
   const axis = target.clone().sub(origin).normalize();
   const distance = THREE.MathUtils.clamp(
     origin.distanceTo(target), Math.abs(upperLength - lowerLength) + 0.0001,
@@ -135,15 +85,17 @@ function reach(bones, names, target, bendDirection) {
   const elbow = origin.clone().addScaledVector(axis, along).addScaledVector(sideways, height);
   const wrist = origin.clone().addScaledVector(axis, distance);
   aim(start, hinge, elbow);
-  aim(hinge, secondHinge, wrist);
-  aim(secondHinge, end, wrist);
+  aim(hinge, end, wrist);
 }
 
 function bend(bone, degrees) {
   bone.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axisX, degrees * toRadians));
 }
 
-function grip(bones, side, amount = 1) {
+// In the native hand frame +Y runs along the fingers, ±X faces the palm.
+const palmFrame = side => new THREE.Quaternion().setFromAxisAngle(axisY, (side === 'R' ? 1 : -1) * Math.PI / 2);
+
+export function grip(bones, side, amount = 1) {
   const sign = side === 'L' ? 1 : -1;
   for (const digit of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
     const rotations = digit === 'thumb'
@@ -271,37 +223,36 @@ function segment(bone, end, name, material, width, thickness, fraction, side = 0
   ]);
 }
 
-function ridingSuit(bones, color, model) {
-  const size = model === 'female' ? 0.88 : 1;
+function ridingSuit(bones, color) {
   const armor = matte(color.clone().lerp(new THREE.Color('#75838e'), 0.23), 0.73);
   const hardPoints = matte(color.clone().lerp(new THREE.Color('#161c23'), 0.31), 0.78);
   const seams = matte(color.clone().lerp(new THREE.Color('#879099'), 0.48), 0.82);
   for (const [side, sign] of [['L', -1], ['R', 1]]) {
     const b = (name) => bones.get(name + side);
-    segment(b('upper_arm'), b('elbow'), 'Ombreira facetada', armor, 0.079 * size, 0.080 * size, 0.33, sign, 0.014);
-    segment(b('forearm'), b('hand'), 'Proteção do antebraço', hardPoints, 0.054 * size, 0.053 * size, 0.43, sign, 0.008);
-    segment(b('thigh'), b('knee'), 'Painel lateral da calça', armor, 0.068 * size, 0.071 * size, 0.54, sign, 0.018);
-    segment(b('knee'), b('shin'), 'Joelheira', hardPoints, 0.064 * size, 0.062 * size, 0.28, sign, 0.013);
-    segment(b('shin'), b('foot'), 'Caneleira', armor, 0.057 * size, 0.056 * size, 0.66, sign, 0.011);
+    segment(b('upper_arm'), b('elbow'), 'Ombreira facetada', armor, 0.079, 0.080, 0.33, sign, 0.014);
+    segment(b('elbow'), b('hand'), 'Proteção do antebraço', hardPoints, 0.054, 0.053, 0.43, sign, 0.008);
+    segment(b('thigh'), b('knee'), 'Painel lateral da calça', armor, 0.068, 0.071, 0.54, sign, 0.018);
+    segment(b('knee'), b('foot'), 'Joelheira', hardPoints, 0.064, 0.062, 0.28, sign, 0.013);
+    segment(b('knee'), b('foot'), 'Caneleira', armor, 0.057, 0.056, 0.66, sign, 0.011);
     const hand = b('hand');
     const handFront = position(b('middle01'));
-    segment(hand, b('middle01'), 'Luva de pilotagem', hardPoints, 0.047 * size, 0.032 * size, 0.33);
-    const knuckles = mesh('Proteção dos nós dos dedos', new THREE.BoxGeometry(0.024, 0.015, 0.061 * size), seams);
+    segment(hand, b('middle01'), 'Luva de pilotagem', hardPoints, 0.047, 0.032, 0.33);
+    const knuckles = mesh('Proteção dos nós dos dedos', new THREE.BoxGeometry(0.024, 0.015, 0.061), seams);
     attach(hand, knuckles, handFront.add(point([0, 0.017, 0])), new THREE.Quaternion());
   }
   const chest = bones.get('chest');
   const spine = bones.get('spine01');
   const up = position(bones.get('neck')).sub(position(spine)).normalize();
   const back = new THREE.Vector3().crossVectors(up, axisZ).negate().normalize();
-  const at = position(spine).lerp(position(bones.get('neck')), 0.60).addScaledVector(back, 0.105 * size);
+  const at = position(spine).lerp(position(bones.get('neck')), 0.60).addScaledVector(back, 0.105);
   fittedShell(chest, 'Protetor dorsal articulado', at, up, armor, [
-    [-0.174 * size, 0.027, 0.023, 0.049 * size],
-    [-0.094 * size, 0.039, 0.029, 0.082 * size],
-    [0.070 * size, 0.046, 0.038, 0.109 * size],
-    [0.138 * size, 0.032, 0.023, 0.077 * size],
+    [-0.174, 0.027, 0.023, 0.049],
+    [-0.094, 0.039, 0.029, 0.082],
+    [0.070, 0.046, 0.038, 0.109],
+    [0.138, 0.032, 0.023, 0.077],
   ]);
   for (const offset of [-0.068, 0.021, 0.090]) {
-    const band = mesh('Friso do protetor dorsal', new THREE.BoxGeometry(0.009, 0.013, 0.135 * size), seams);
+    const band = mesh('Friso do protetor dorsal', new THREE.BoxGeometry(0.009, 0.013, 0.135), seams);
     attach(chest, band, at.clone().addScaledVector(up, offset).addScaledVector(back, 0.041),
       new THREE.Quaternion().setFromUnitVectors(axisY, up));
   }
@@ -311,9 +262,9 @@ export function buildRider(model, mounts, color = '#384655') {
   const baseColor = new THREE.Color(color);
   const cloth = baseColor.clone().lerp(new THREE.Color('#1e2630'), 0.30);
   const { group, bones } = modelInstance(model, cloth);
-  group.name = 'Piloto Body-kun';
+  group.name = 'Piloto ' + group.name;
   const pelvis = bones.get('pelvis');
-  const hips = point(mounts.seat).add(point([0.018, model === 'female' ? 0.073 : 0.080, 0]));
+  const hips = point(mounts.seat).add(point([0.018, 0.080, 0]));
   const restFeet = ['L', 'R'].map((side) => worldRotation(bones.get('foot' + side)));
   const restHead = worldRotation(bones.get('head'));
   pelvis.position.copy(pelvis.parent.worldToLocal(hips));
@@ -331,19 +282,21 @@ export function buildRider(model, mounts, color = '#384655') {
   for (const [index, side] of ['L', 'R'].entries()) {
     const sign = index === 0 ? -1 : 1;
     const wrist = point(mounts.grips[index]).add(point([-0.069, 0.043, 0]));
-    const peg = point(mounts.footrests[index]).add(point([-0.082, model === 'female' ? 0.137 : 0.180, 0]));
-    reach(bones, ['upper_arm', 'elbow', 'forearm', 'hand'].map((name) => name + side), wrist, point([-0.30, -0.57, sign * 0.83]));
-    setRotation(bones.get('hand' + side), handRotation);
+    const peg = point(mounts.footrests[index]).add(point([-0.082, 0.110, 0]));
+    reach(bones, ['upper_arm', 'elbow', 'hand'].map((name) => name + side), wrist, point([-0.30, -0.57, sign * 0.83]));
+    setRotation(bones.get('hand' + side), handRotation.clone().multiply(palmFrame(side)));
     grip(bones, side);
-    reach(bones, ['thigh', 'knee', 'shin', 'foot'].map((name) => name + side), peg, point([1, 0.09, sign * 0.65]));
+    reach(bones, ['thigh', 'knee', 'foot'].map((name) => name + side), peg, point([1, 0.09, sign * 0.65]));
     setRotation(bones.get('foot' + side), new THREE.Quaternion().setFromAxisAngle(axisZ, -0.10).multiply(restFeet[index]));
   }
 
   const head = bones.get('head');
   const tilt = new THREE.Quaternion().setFromAxisAngle(axisZ, -0.10);
   setRotation(head, tilt.clone().multiply(restHead));
-  attach(head, helmet(baseColor), position(head), tilt);
-  ridingSuit(bones, baseColor, model);
+  // The UAL head pivot is at the neck. Centre the shell over the skull.
+  const crown = position(head).add(point([0.010, 0.104, 0]).applyQuaternion(tilt));
+  attach(head, helmet(baseColor), crown, tilt);
+  ridingSuit(bones, baseColor);
   group.updateMatrixWorld(true);
   group.userData.lowPolyRider = true;
   const rest = [...bones.values()].map(bone => ({ bone, position: bone.position.clone(), quaternion: bone.quaternion.clone(), scale: bone.scale.clone() }));
@@ -370,10 +323,10 @@ export function buildRider(model, mounts, color = '#384655') {
         const hand = anchors.find(anchor => anchor.name === 'hand' + side);
         const foot = anchors.find(anchor => anchor.name === 'foot' + side);
         const rootRotation = worldRotation(group);
-        reach(bones, ['upper_arm', 'elbow', 'forearm', 'hand'].map(name => name + side),
+        reach(bones, ['upper_arm', 'elbow', 'hand'].map(name => name + side),
           group.localToWorld(hand.target.clone()), point([-.30, -.57, sign * .83]).applyQuaternion(rootRotation));
         setRotation(bones.get(hand.name), rootRotation.clone().multiply(hand.orientation));
-        reach(bones, ['thigh', 'knee', 'shin', 'foot'].map(name => name + side),
+        reach(bones, ['thigh', 'knee', 'foot'].map(name => name + side),
           group.localToWorld(foot.target.clone()), point([1, .09, sign * .65]).applyQuaternion(rootRotation));
         setRotation(bones.get(foot.name), rootRotation.clone().multiply(foot.orientation));
       }
@@ -390,16 +343,16 @@ export function buildRider(model, mounts, color = '#384655') {
 
 export function buildSeatedActor(model, color = '#52627a', driving = false, action = null) {
   const { group, bones } = modelInstance(model, color);
-  group.name = 'Body-kun sentado';
+  group.name += ' sentado';
   // Pose once in model space: car translation must never trigger the pedestrian gait.
   const pelvis = bones.get('pelvis');
   pelvis.position.copy(pelvis.parent.worldToLocal(point([0, .80, 0])));
   group.updateMatrixWorld(true);
   for (const [side, sign] of [['L', -1], ['R', 1]]) {
-    reach(bones, ['thigh', 'knee', 'shin', 'foot'].map(name => name + side),
+    reach(bones, ['thigh', 'knee', 'foot'].map(name => name + side),
       point([.46, .32, sign * .15]), point([1, .05, sign * .12]));
     const hand = driving ? [.48, 1.04, sign * .18] : [.28, .95, sign * .15];
-    reach(bones, ['upper_arm', 'elbow', 'forearm', 'hand'].map(name => name + side),
+    reach(bones, ['upper_arm', 'elbow', 'hand'].map(name => name + side),
       point(hand), point([-.2, -.7, sign * .4]));
     grip(bones, side, driving ? .75 : .35);
   }
@@ -438,8 +391,8 @@ export function buildSeatedActor(model, color = '#52627a', driving = false, acti
         const handLength = .06 * group.getWorldScale(new THREE.Vector3()).x;
         const wrist = contact.clone().addScaledVector(axisY.clone().applyQuaternion(handOrientation), -handLength);
         const bendDirection = point([-.2, -.8, side === 'L' ? -.5 : .5]).applyQuaternion(worldAim);
-        reach(bones, ['upper_arm', 'elbow', 'forearm', 'hand'].map(name => name + side), wrist, bendDirection);
-        setRotation(bones.get('hand' + side), handOrientation);
+        reach(bones, ['upper_arm', 'elbow', 'hand'].map(name => name + side), wrist, bendDirection);
+        setRotation(bones.get('hand' + side), handOrientation.multiply(palmFrame(side)));
         grip(bones, side, .55);
       }
       group.updateWorldMatrix(true, true);
@@ -487,13 +440,15 @@ function supportedPose(bones) {
   };
 }
 
-function prepareContactPalm(group, bones, rightFingers, open, local, supported) {
+function prepareContactPalm(group, bones, rightFingers, open, local, supported, rigid, female) {
   const balance = supported && supportedPose(bones);
   const recover = supported === 'recovery' && recoveryRig(group,bones);
   const stance = (supported === 'balanced' || recover) && stanceEstimator(group,bones);
-  const arm = ['upper_armR', 'elbowR', 'forearmR', 'handR'];
+  const arm = ['upper_armR', 'elbowR', 'handR'];
   const hand = bones.get('handR');
   const joints = [...arm.map(name => bones.get(name)), ...rightFingers];
+  const clavicle = bones.get('clavicleR');
+  if (female) joints.push(clavicle);
   const rest = joints.map(bone => bone.quaternion.clone());
   const wristAtRest = group.worldToLocal(position(hand));
   const scaleAtRest = hand.scale.clone();
@@ -502,7 +457,7 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
   group.updateMatrixWorld(true);
   // Sample vertices bound to the articulated hand so thickness follows the skinned mesh.
   let support;
-  const points = [];
+  const points = [], seam = [];
   const palmCenter = new THREE.Vector3();
   let palmCount = 0;
   const vertex = new THREE.Vector3();
@@ -519,8 +474,13 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
         if (palmJoints.has(bone)) sum += weight;
         if (bone === hand) palmWeight += weight;
       }
-      if (sum < .999) continue;
-      const local = hand.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(i, vertex)));
+      if (sum < .999) {
+        // Wrist vertices blend the forearm and palm. They follow the patch
+        // under compression, but cannot define a fixed hand-space target.
+        if (sum >= .5) seam.push([mesh, i, false]);
+        continue;
+      }
+      const local = hand.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(i, vertex))).applyQuaternion(palmFrame('R'));
       if (!support || local.z > support.point.z) support = { mesh, index: i, point: local.clone() };
       const isPalm = palmWeight >= .5;
       if (isPalm) { palmCenter.add(local); palmCount++; }
@@ -533,8 +493,15 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
   // Align the anatomical palm in the contact plane. Limit depth by the full hand, including fingers.
   const alignment = palmCenter.clone();
   alignment.z = support.point.z;
-  const surfacePatch = local ? palmSurface(points, alignment, hand) : null;
-  return (target, direction, approach, compression, response, index) => {
+  // Rigid pair contacts require the same point of support on both hulls.
+  // Use the exposed point instead of a projected centre on the palm.
+  if (rigid) alignment.copy(support.point);
+  // Allow for the model-specific projection of the wrist beyond the rigid
+  // palm when bent. Raise the small pad above that seam on opening.
+  if (!rigid) alignment.z += female ? .006 : .003;
+  points.push(...seam);
+  const surfacePatch = rigid ? null : palmSurface(points, alignment, hand);
+  return (target, direction, approach, compression, response, index, withdrawing = false) => {
     const tilt = balance && balance(direction, response?.tilt_pair?.[index] ?? response?.tilt_per_m ?? 0, target.y);
     const step = recover && recover(response.step,direction);
     if (stance && response.correction) {
@@ -543,7 +510,9 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
       setRotation(spine, delta.multiply(worldRotation(spine)));
     }
     joints.forEach((bone, i) => bone.quaternion.copy(rest[i]));
-    rightFingers.forEach((bone, i) => bone.quaternion.slerp(open[i], approach));
+    // Turn the long fingers up before the wrist reaches the contact plane.
+    const opening = THREE.MathUtils.smoothstep(approach, 0, .62);
+    rightFingers.forEach((bone, i) => bone.quaternion.slerp(open[i], opening));
     hand.scale.copy(scaleAtRest);
     group.updateWorldMatrix(true, false);
     group.updateMatrixWorld(true);
@@ -555,28 +524,61 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
     // Leave half a micrometre per side for float32 skinning, including at release.
     const skinMargin = 5e-7;
     if (response) pad.z -= response.wrist_advance_m - skinMargin;
-    else pad.z *= 1 - compression;
+    else pad.z = pad.z * (1 - compression) + skinMargin;
     const wrist = target.clone().sub(pad.applyQuaternion(orientation));
     const restOrientation = worldRotation(hand);
-    const bend = point([-.25, -.8, .35]).applyQuaternion(worldRotation(group));
+    const bend = point([-.25, -.8, rigid ? (female ? .95 : .85) : .35]).applyQuaternion(worldRotation(group));
     if (approach > 0) {
       const goal = group.localToWorld(wristAtRest.clone()).lerp(wrist, approach);
+      if (female && !rigid) {
+        // Protract the shoulder for longer reaches, without lengthening either bone.
+        const shoulder = position(joints[0]), pivot = position(clavicle);
+        const axis = shoulder.clone().sub(pivot).cross(goal.clone().sub(pivot)).normalize();
+        const extension = shoulder.distanceTo(wrist) / group.getWorldScale(new THREE.Vector3()).x;
+        const angle = .38 * opening * THREE.MathUtils.smoothstep(extension, .478, .546);
+        setRotation(clavicle, new THREE.Quaternion().setFromAxisAngle(axis, angle).multiply(worldRotation(clavicle)));
+      }
       if (response?.arm) {
         const axis = goal.clone().sub(position(joints[0])).normalize();
         bend.applyAxisAngle(axis, -response.arm.swivel_rad * approach);
       }
+      const rotation = restOrientation.slerp(orientation.multiply(palmFrame('R')), opening);
+      if (withdrawing) {
+        // Let the fingertips swing to the outside instead of crossing the
+        // other palm while the wrist descends. The left arm mirrors this.
+        rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(axisX, direction * Math.PI / 2));
+      }
       reach(bones, arm, goal, bend);
-      setRotation(hand, restOrientation.slerp(orientation, approach));
+      setRotation(hand, rotation);
+      if (rigid && !withdrawing) {
+        // Solve the final few mm on the posed mesh. Its most exposed
+        // vertex may be shared with the forearm instead of the thumb.
+        for (let pass = 0; pass < 4; pass++) {
+          group.updateMatrixWorld(true);
+          let edge = null;
+          for (const [mesh, i] of points) {
+            mesh.localToWorld(mesh.getVertexPosition(i, vertex));
+            if (!edge || direction * (vertex.x - edge.x) > 0) edge = vertex.clone();
+          }
+          // Half the solver's allowed penetration per actor prevents
+          // round-off in the convex hull from preloading resting hands.
+          const shift = target.clone().sub(edge).addScaledVector(normal, -.00035);
+          if (shift.lengthSq() < 1e-14) break;
+          reach(bones, arm, goal.add(shift), bend);
+          setRotation(hand, rotation);
+        }
+      }
       // At zero travel the IK pole and authored elbow need not coincide.
       if (local && approach < .15) {
         const mix = THREE.MathUtils.smoothstep(approach, 0, .15);
         for (let i=0; i<arm.length; i++) joints[i].quaternion.slerp(rest[i], 1-mix);
       }
-      if (!response) hand.scale.z *= 1 - compression;
+      if (!response) hand.scale.x *= 1 - compression;
     }
     // SkinnedMesh refreshes its attached bind inverse in updateMatrixWorld.
     group.updateMatrixWorld(true);
-    const deformation = surfacePatch?.(target.x + response.plane_offset_m - direction*skinMargin, direction, response.depths_m[index], approach);
+    const deformation = surfacePatch?.(target.x + (response?.plane_offset_m ?? 0) - direction * skinMargin,
+      direction, response?.depths_m[index] ?? 0, approach);
     let surface = -Infinity, palmSurface = -Infinity;
     const center = new THREE.Vector3();
     for (const [mesh, index, isPalm,, rise] of points) {
@@ -588,26 +590,30 @@ function prepareContactPalm(group, bones, rightFingers, open, local, supported) 
       }
     }
     center.divideScalar(palmCount);
-    return { ...(step ? {step} : stance && {stance:stance(direction,response.force_n,target.y)}), ...(balance && {tilt_rad:tilt, wrist_error_m:position(hand).distanceTo(wrist)}), ...(deformation && {deformation, elbow: position(bones.get("elbowR")).toArray()}), surface_x: direction * surface, palm_surface_x: direction * palmSurface,
+    return { ...(step ? {step} : stance && {stance:stance(direction,response.force_n,target.y)}), ...(balance && {tilt_rad:tilt, wrist_error_m:position(hand).distanceTo(wrist)}), ...(local && deformation && {deformation, elbow: position(bones.get("elbowR")).toArray()}), surface_x: direction * surface, palm_surface_x: direction * palmSurface,
       palm_center: center.toArray(), wrist: position(hand).toArray() };
   };
 }
 
 export function buildStandingActor(model, color = '#52627a', carry = false) {
   const { group, bones } = modelInstance(model, color);
-  group.name = 'Body-kun';
   const waist = position(bones.get('pelvis')).y;
-  const rightFingers = [...bones.values()].filter(bone => /^(thumb|index|middle|ring|pinky)0[123]R$/.test(bone.name));
-  const open = rightFingers.map(bone => bone.quaternion.clone());
+  const rightFingers = [...bones].filter(([name]) => /^(thumb|index|middle|ring|pinky)0[1234]R$/.test(name)).map(([, bone]) => bone);
+  // Spread the native thumb into the palm plane at full contact.
+  const open = rightFingers.map(bone => {
+    const q = bone.quaternion.clone();
+    return bone.name === 'thumb_01_r' ? q.premultiply(new THREE.Quaternion().setFromAxisAngle(axisZ, -.51)) : q;
+  });
   for (const [side, sign] of [['L', -1], ['R', 1]]) {
-    const wrist = point([0.049, waist - 0.034, sign * (model === 'female' ? 0.136 : 0.195)]);
-    reach(bones, ['upper_arm', 'elbow', 'forearm', 'hand'].map((name) => name + side),
+    const wrist = point([0.049, waist - 0.008, sign * 0.245]);
+    reach(bones, ['upper_arm', 'elbow', 'hand'].map((name) => name + side),
       wrist, point([-0.71, -0.05, sign * 0.31]));
     grip(bones, side, 0.24);
   }
   group.updateMatrixWorld(true);
-  group.userData.prepareContactPalm = (local,supported) => prepareContactPalm(group, bones, rightFingers, open, local,supported);
-  // Reuse the original 63-bone rig. Cache each sagittal axis in its bone's rest frame, not an assumed bone roll.
+  group.userData.prepareContactPalm = (local, supported, rigid = false) =>
+    prepareContactPalm(group, bones, rightFingers, open, local, supported, rigid, isFemale(model));
+  // Reuse the original UAL rig. Cache each sagittal axis in its bone's rest frame, not an assumed bone roll.
   const names = ['thighL', 'thighR', 'kneeL', 'kneeR', 'footL', 'footR',
     'upper_armL', 'upper_armR', 'elbowL', 'elbowR', 'pelvis', 'spine01', 'chest', 'neck'];
   const upright = new Set(['pelvis', 'spine01', 'chest', 'neck']);
@@ -672,7 +678,7 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
       // Crouch only spans grab→walk; after the stop the actor stands back up.
       const crouch = smoothProgress(seconds, action.grab_at, action.walk_at)
         * (1 - smoothProgress(seconds, action.stop_at, action.stop_at + .45));
-      pelvis.position.addScaledVector(localUp, -(model === 'female' ? .14 : .12) * crouch + .012 * Math.sin(Math.PI * swing) ** 2);
+      pelvis.position.addScaledVector(localUp, -(.12) * crouch + .012 * Math.sin(Math.PI * swing) ** 2);
       const leftArm = joints.get('upper_armL');
       leftArm.bone.quaternion.multiply(turn.setFromAxisAngle(leftArm.axis, .18 * Math.sin(Math.PI * travel)));
       group.updateWorldMatrix(true, true);
@@ -700,7 +706,7 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
         const target = offset.clone().multiplyScalar(worldScale).add(root);
         target.x += forward;
         target.y += liftArc;
-        reach(bones, ['thigh', 'knee', 'shin', 'foot'].map(name => name + side), target, point([1, 0, 0]));
+        reach(bones, ['thigh', 'knee', 'foot'].map(name => name + side), target, point([1, 0, 0]));
         setRotation(bone, rotation);
         if (!lifting) supports.push({ side, actual: position(bone).toArray(), expected: target.toArray() });
       }
@@ -710,7 +716,7 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
         * (1 - smoothProgress(seconds, action.release_at, recoveryEnd));
       const gripPoint = point(pose.center).add(point(carryHandle(box).offset));
       if (amount > 0) {
-        const rotation = worldRotation(rightHand).slerp(holdRotation, amount);
+        const rotation = worldRotation(rightHand).slerp(holdRotation.clone().multiply(palmFrame('R')), amount);
         const restingWrist = position(rightHand);
         const target = gripPoint.clone().addScaledVector(fingerDirection, -.06 * worldScale);
         if (seconds < action.grab_at) {
@@ -735,7 +741,7 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
         const bend = armBend.rest.clone()
           .lerp(armBend.carry, smoothProgress(seconds, action.reach_at, action.grab_at))
           .lerp(armBend.rest, seconds > action.release_at ? smoothProgress(seconds, action.release_at, recoveryEnd) : 0);
-        reach(bones, ['upper_armR', 'elbowR', 'forearmR', 'handR'], target, bend);
+        reach(bones, ['upper_armR', 'elbowR', 'handR'], target, bend);
         setRotation(rightHand, rotation);
         grip(bones, 'R', .55 * amount);
       }
@@ -749,8 +755,6 @@ export function buildStandingActor(model, color = '#52627a', carry = false) {
   return group;
 }
 
-export function buildAnimatedBodyKun(model, color, motion) {
-  const base = model === 'universal_female' || model === 'female' ? 'female' : 'male';
-  const group = buildStandingActor(base, color ?? '#52627a');
-  return applyUniversalMotion(group, motion);
+export function buildAnimatedActor(model, color, motion) {
+  return buildUniversalMannequin(color, motion, model);
 }

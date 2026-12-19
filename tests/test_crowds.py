@@ -38,7 +38,12 @@ class CrowdTests(unittest.TestCase):
         self.assertEqual([x.model_dump() for x in a],[x.model_dump() for x in b])
         self.assertEqual(len(a),24)
         self.assertEqual(len({o.id for o in a}),24)
-        self.assertEqual({o.actor.model for o in a},{"male","female"})
+        self.assertEqual({o.actor.model for o in a},{"universal_pro","universal_female"})
+        for fraction, model in [(0, "universal_pro"), (1, "universal_female")]:
+            _, cast = generate_crowd(self.scene, p.model_copy(update={"female_fraction":fraction}))
+            self.assertEqual({o.actor.model for o in cast}, {model})
+            self.assertEqual([(o.keyframes, o.location, o.actor.color) for o in a],
+                             [(o.keyframes, o.location, o.actor.color) for o in cast])
         self.assertTrue(all(len(set(o.scale))==1 for o in a))
         self.assertTrue(any(o.keyframes[-1].location[1]>o.location[1] for o in a))
         self.assertTrue(any(o.keyframes[-1].location[1]<o.location[1] for o in a))

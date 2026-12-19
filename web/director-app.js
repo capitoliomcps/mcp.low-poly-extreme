@@ -19,7 +19,7 @@ import { attachDropEditor } from './drop-editor.js';
 import { attachPropEditor } from './prop-editor.js';
 import { attachVehicleResponseControls } from './vehicle-response-controls.js';
 import { attachWorldProfileControls } from './world-profile-controls.js';
-import { attachObjectSpeedControls, screenFrameForSourceSeconds } from './object-speed-controls.js';
+import { attachObjectSpeedControls, rhythmFrame } from './object-speed-controls.js';
 import { sourceFrameAt } from './motion-offsets.js';
 import { describeTransportClock, editorialFrameAt } from './transport-clock.js';
 import { version } from '../package.json';
@@ -303,7 +303,7 @@ objectSpeed = attachObjectSpeedControls({
   call: async (name, args) => structured(await callTool(name, {
     project, scene_id: sceneId, base_revision: revision, ...args,
   }, 120000)),
-  async showPreview(result, isCurrent, seekSeconds) {
+  async showPreview(result, isCurrent, seekSeconds, targetId) {
     const draft = await unpackScene(result);
     if (!isCurrent()) return null;
     if (!draft || !Array.isArray(result?.contacts?.contacts)) {
@@ -313,7 +313,7 @@ objectSpeed = attachObjectSpeedControls({
     if (!isCurrent()) return null;
     swapViewer(draft);
     if (Number.isFinite(seekSeconds)) {
-      const frame = screenFrameForSourceSeconds(seekSeconds, draft.animation);
+      const frame = rhythmFrame(draft, targetId, seekSeconds);
       seekFrame(Math.max(1, frame));
     }
     play();
@@ -356,12 +356,18 @@ const pathEditor = attachPathEditor({
     rehearsal.key = key;
     rehearsal.path = path;
     rehearsal.clear = clear;
-    applyRehearsal();
-    pathLibrary?.render();
+    const accepted = applyRehearsal();
+    // Let the editor clear a rejected preview before the library queries currentForSave.
+    queueMicrotask(() => pathLibrary?.render());
+    return accepted;
   },
   onView(mode, key, redirectFrame) {
     rehearsal.view = mode;
-    if (rehearsal.key && rehearsal.key !== key) showPublishedRoute(rehearsal.key);
+    if (rehearsal.key && rehearsal.key !== key) {
+      showPublishedRoute(rehearsal.key);
+      rehearsal.path = null;
+      rehearsal.clear = false;
+    }
     rehearsal.key = key;
     // Plan: the canvas shows the map, so the transport rests. Scene: play and scrub the draft through the camera.
     if (mode === 'plan') pause();
@@ -491,14 +497,30 @@ function showPublishedRoute(key) {
 
 // Same evaluator and clock as the export: the draft path is set on the engine and the frame is redrawn.
 function applyRehearsal() {
-  if (!viewer || !sceneSpec || !rehearsal.key) return;
-  viewer.setGroundPath(rehearsal.key, rehearsal.clear ? null : rehearsal.path ?? sceneSpec.ground_paths?.[rehearsal.key] ?? null,
-    !rehearsal.clear && !rehearsal.path);
+  if (!viewer || !sceneSpec || !rehearsal.key) return false;
+  // A legacy viewer only mounts its active camera. The plan draws the other
+  // camera's draft itself until onView mounts that camera for playback.
+  const mapOnly = rehearsal.view === 'plan' && !sceneSpec.direction && rehearsalSpec(rehearsal.key);
+  if (!mapOnly) {
+    const path = rehearsal.clear ? null : rehearsal.path ?? sceneSpec.ground_paths?.[rehearsal.key] ?? null;
+    let accepted;
+    try {
+      accepted = viewer.setGroundPath(rehearsal.key, path, !rehearsal.clear && !rehearsal.path);
+    } catch (error) {
+      console.warn(error.message);
+    }
+    if (!accepted) {
+      rehearsal.path = null;
+      rehearsal.clear = false;
+      return false;
+    }
+  }
   if (rehearsal.view === 'scene') draw(currentFrame);
   else {
     viewer.pose(currentFrame);
     pathEditor.redraw();
   }
+  return true;
 }
 
 // Cancel or Apply: the viewer goes back to the published scene (Apply then receives the new revision).
@@ -786,17 +808,25 @@ function updateTransportReadout() {
   drawContacts(pair);
   contactOut.hidden = !contact && !fall && !pair;
   if (pair) {
-    const labels = {support:'Apoio', step:'Passo', fall:'Queda'};
-    contactOut.value = pair.phases.map(p=>labels[p]).join(' / ') + ' · ' + pair.force_n.toFixed(1) + ' N';
-    contactOut.title = pair.actors.map((actor,i)=>actor+' · '+labels[pair.phases[i]]+
-      ' · piso '+(pair.floor_m[i]*1000).toFixed(2)+' mm').join(' / ');
+    const labels = {
+      support: 'Apoio', step: 'Passo', fall: 'Queda',
+      walk: 'Marcha', run: 'Corrida', stumble: 'Tropeço',
+      still: 'Parado', recover: 'Recuperação', rise: 'Levantar',
+      kneel: 'Ajoelhar', assist: 'Amparo',
+    };
+    const force = Number.isFinite(pair.force_n) ? pair.force_n : 0;
+    const floors = pair.floor_m ?? [];
+    contactOut.value = pair.phases.map(p => labels[p] ?? p).join(' / ') + ' · ' + force.toFixed(1) + ' N';
+    if (pair.authority) contactOut.value += pair.authority === 'reference' ? ' · Guiada' : ' · Física';
+    contactOut.title = pair.actors.map((actor, i) => actor + ' · ' + (labels[pair.phases[i]] ?? pair.phases[i]) +
+      ' · piso ' + (((Number.isFinite(floors[i]) ? floors[i] : 0)) * 1000).toFixed(2) + ' mm').join(' / ');
     if (pair.contacts) {
-      const active=pair.contacts.filter(c=>c.force_n>0);
-      const states={stick:'aderência', slip:'deslizamento', cap:'limite de compressão'};
-      contactOut.value+=' · '+active.length+(active.length===1?' contato':' contatos');
-      if(active.some(c=>c.state==='slip')) contactOut.value+=' · deslizando';
-      for(const c of active) contactOut.title+='\n'+c.a+' ↔ '+c.b+' · '+(states[c.state]??c.state)+
-        ' · '+c.force_n.toFixed(1)+' N · '+c.depth_m.map(d=>(d*1000).toFixed(2)).join(' / ')+' mm';
+      const active = pair.contacts.filter(c => c.force_n > 0);
+      const states = { stick: 'aderência', slip: 'deslizamento', cap: 'limite de compressão' };
+      contactOut.value += ' · ' + active.length + (active.length === 1 ? ' contato' : ' contatos');
+      if (active.some(c => c.state === 'slip')) contactOut.value += ' · deslizando';
+      for (const c of active) contactOut.title += '\n' + c.a + ' ↔ ' + c.b + ' · ' + (states[c.state] ?? c.state) +
+        ' · ' + c.force_n.toFixed(1) + ' N · ' + c.depth_m.map(d => (d * 1000).toFixed(2)).join(' / ') + ' mm';
     }
   } else contactOut.removeAttribute('title');
   if (fall) contactOut.value = fall.phase==='gait' ? 'Marcha dirigida' : fall.phase==='step' ? 'Passo assistido' : 'Queda articulada · '+fall.seconds.toFixed(2)+' s';
@@ -823,6 +853,17 @@ function updateTransportReadout() {
       contactOut.title = 'Força estimada. '+stats.map((s,i)=>
         'Ator '+(i+1)+' · carga E/D '+s.foot_share.map(x=>Math.round(x*100)+'%').join('/')).join(' · ');
     }
+  }
+  const seat = viewer?.getSeatState?.();
+  if (seat) {
+    contactOut.hidden = false;
+    const issue = seat.issues[0];
+    const state = seat.seatGap <= .003 ? 'Assento' : 'Piso';
+    contactOut.value = (issue ? issue.surface + ' · ' + issue.reason : state + ' · apoio geométrico') + ' · carga não verificada';
+    const hit = seat.issues.find(i => i.triangles);
+    contactOut.title = seat.actor + (hit ? ' · ' + hit.surface + ' · triângulos em invasão: ' + hit.triangles : '') +
+      ' · vértices ao assento ' + (1000 * seat.seatGap).toFixed(1) + ' mm · ' +
+      seat.feet.map(f => f.side + ' ' + (f.state === 'plant' ? 'apoio' : 'passo')).join(' / ');
   }
   const flightOut = panel['flight-state'];
   const flight = viewer?.getFlightState();
@@ -1035,8 +1076,9 @@ function showScene(state) {
   panel.stage.dataset.hasScene = 'true';
   panel.stage.dataset.dropEdit = String(Boolean(spec.physics_drop && !spec.physics_carry));
   panel.stage.dataset.empty = String(spec.preset === 'studio' && !spec.objects?.length && !spec.camera &&
-    spec.lighting === 'clay' && !Object.values(spec.palette ?? {}).some(Boolean) && !spec.animation?.camera_orbit &&
-    !spec.active_camera && !Object.keys(spec.ground_paths ?? {}).length);
+    !spec.light_rig && !spec.scenery?.groups?.length && spec.lighting === 'clay' &&
+    !Object.values(spec.palette ?? {}).some(Boolean) && !spec.animation?.camera_orbit && !spec.active_camera &&
+    !Object.keys(spec.ground_paths ?? {}).length);
   panel['empty-stage'].hidden = true;
   panel['stage-caption'].textContent = 'Palco vazio';
   const catalogEntry = sceneManager.activeScenes.find(item => item.scene_id === state.scene_id);
@@ -1135,6 +1177,7 @@ function setProject(name, pinnedScene) {
   pendingDuplicate = null;
   duplicating = false;
   sceneRequest += 1;
+  clearTake();
   project = name;
   projectPicker.reset();
   sceneManager.reset();
@@ -1894,12 +1937,135 @@ panel.dropzone.addEventListener('drop', (event) => {
   void attachFiles([...event.dataTransfer.files]);
 });
 
+// A take is a separate still viewer. Never pass its payload to applyState,
+// setProject, the transport clock or the live scene.
+let takeSequence = 0, takeTimer, takeExpiry;
+function clearTake() {
+  takeSequence++;
+  clearTimeout(takeTimer);
+  clearTimeout(takeExpiry);
+  panel['take-image'].hidden = panel['take-stop'].hidden = panel['take-frames'].hidden = true;
+  panel['take-image'].removeAttribute('src');
+  panel['take-frames'].onchange = null;
+  panel['take-frames'].replaceChildren();
+  panel['take-job'].value = '';
+  panel['take-status'].textContent = 'Cole o identificador do ensaio neste projeto.';
+}
+async function showTake(jobId, cancel = false) {
+  clearTake();
+  panel['take-preview'].open = true;
+  const seq = takeSequence, args = { project, job_id: jobId };
+  const active = () => !stopped && seq === takeSequence && project === args.project;
+  const note = panel['take-status'], select = panel['take-frames'], image = panel['take-image'];
+  const unavailable = () => {
+    if (!active()) return;
+    clearTake();
+    note.textContent = 'Ensaio indisponível ou expirado. Mantenha a proposta no chat deste projeto.';
+  };
+  if (!/^[0-9a-f]{32}$/.test(jobId)) return unavailable();
+  panel['take-job'].value = jobId;
+  note.textContent = 'Consultando ensaio…';
+  try {
+    const caps = structured(await callTool('get_low_poly_capabilities', {}))?.cinema;
+    if (!active()) return;
+    if (!caps?.panel) return unavailable();
+    const refresh = async () => {
+      const report = structured(await callTool(cancel ? 'cancel_low_poly_take_job' : 'get_low_poly_take_job', args));
+      cancel = false;
+      if (!active()) return;
+      if (!report?.temporary_take || report.project !== project || report.job_id !== jobId) return unavailable();
+      const remaining = Date.parse(report.expires_at) - Date.now();
+      if (!(remaining > 0)) return unavailable();
+      clearTimeout(takeExpiry);
+      takeExpiry = setTimeout(unavailable, remaining);
+      if (['running','queued'].includes(report.status)) {
+        note.textContent = 'Ensaio em andamento · ' + report.progress.percent + '%';
+        panel['take-stop'].hidden = false;
+        takeTimer = setTimeout(() => refresh().catch(unavailable), 1200);
+        return;
+      }
+      panel['take-stop'].hidden = true;
+      if (report.status !== 'succeeded') {
+        note.textContent = report.status === 'interrupted' ? 'Ensaio interrompido.' : 'A captura falhou.';
+        return;
+      }
+      const labels = {passed:'passou',failed:'falhou',inconclusive:'inconclusiva',not_run:'não executada'};
+      const roles = {displayed:'exibida', declared:'declarada', alternative:'alternativa', source_layer:'camada de origem'};
+      const transitions = {black:'preto',white:'branco',dissolve:'dissolução'};
+      const {technical, by_role, preferred_by_role, mixed_outputs} = report.result;
+      const summary = ['Visibilidade na seleção'];
+      for (const [kind, readings] of [['Obrigatória', by_role], ['Preferencial (não bloqueia)', preferred_by_role]]) {
+        for (const role of ['displayed','declared','alternative']) {
+          const visibility = readings === by_role ? 'required' : 'preferred';
+          if (report.result.windows.some(w => w.role === role && w.rule.visibility === visibility))
+            summary.push(kind + ' · ' + roles[role] + ' ' + labels[readings[role]]);
+        }
+      }
+      if (mixed_outputs.length) summary.push('Transição sem composição · saída inconclusiva');
+      if (summary.length === 1) summary.push(labels[technical]);
+      summary.push('Parecer artístico pendente');
+      note.textContent = summary.join(' · ');
+      const rank = c => Math.min(...c.occurrences.flatMap(o => o.roles.map(role =>
+        ['displayed','source_layer','declared','alternative'].indexOf(role))));
+      const captures = [...report.result.captures].sort((a,b) => rank(a)-rank(b));
+      if (!captures.length) return;
+      for (const c of captures) {
+        const positions = c.occurrences.map(o => [
+          o.output_frame ? 'saída Q'+o.output_frame : 'fora da montagem', o.clip && 'trecho '+o.clip,
+          o.roles.map(r => roles[r]).join('/'), o.transition && transitions[o.transition],
+          o.layer && (o.layer === 'incoming' ? 'entrada' : 'saída da camada'),
+        ].filter(Boolean).join(' '));
+        const label = [c.scene_id, c.revision, ...positions, 'origem Q'+c.frame, c.camera, c.mode, c.width+'×'+c.height,
+          c.format === 'crop' ? 'recorte' : '', ...c.rows.map(r => [r.event, r.anchor,
+            r.visibility === 'preferred' ? 'preferencial' : 'obrigatória', labels[r.status]].join(' '))].filter(Boolean).join(' · ');
+        select.add(new Option(label, c.artifact_id));
+      }
+      select.hidden = false;
+      let request = 0;
+      const showImage = async () => {
+        const artifact_id = select.value, turn = ++request;
+        image.hidden = true;
+        image.removeAttribute('src');
+        const expected = captures.find(c => c.artifact_id === artifact_id);
+        const result = await callTool('get_low_poly_take_job', {...args,artifact_id});
+        if (!active() || request !== turn) return;
+        const data = structured(result);
+        const png = result.content?.find(item => item.type === 'image' && item.mimeType === 'image/png');
+        if (data?.project !== project || data.job_id !== jobId || data.target_hash !== report.target_hash ||
+            data.result?.captures?.[0]?.artifact_id !== artifact_id || !png) return unavailable();
+        const bytes = Uint8Array.from(atob(png.data), char => char.charCodeAt(0));
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        if (!active() || request !== turn) return;
+        const hash = Array.from(digest, byte => byte.toString(16).padStart(2,'0')).join('');
+        if (hash !== expected.sha256 || hash !== data.result.captures[0].sha256) return unavailable();
+        image.src = 'data:image/png;base64,' + png.data;
+        image.hidden = false;
+      };
+      select.onchange = () => showImage().catch(unavailable);
+      await showImage();
+    };
+    await refresh();
+  } catch { unavailable(); }
+}
+panel['take-open'].onclick = () => showTake(panel['take-job'].value.trim());
+panel['take-stop'].onclick = () => showTake(panel['take-job'].value.trim(), true);
+panel['take-job'].oninput = () => {
+  const value = panel['take-job'].value;
+  clearTake();
+  panel['take-job'].value = value;
+};
+
 app.ontoolinput = ({ arguments: args }) => {
+  if (args?.job_id || args?.plan_hash || args?.target?.kind) return;
   if (manuallySwitched || !args || args.new_project && !args.parent_folder) return;
   setProject(typeof args.project === 'string' ? args.project : 'default', args.scene_id ?? undefined);
 };
 app.ontoolresult = (result) => {
   const state = structured(result);
+  if (state?.temporary_take) {
+    if (state.project === project && state.job_id) void showTake(state.job_id);
+    return;
+  }
   if (state?.project_setup) {
     if (!project) setProject('default', undefined);
     void projectPicker.showProjects(true);
@@ -1929,6 +2095,7 @@ const presence = 'IntersectionObserver' in window ? new IntersectionObserver(([e
 presence?.observe(document.documentElement);
 app.onteardown = () => {
   stopped = true;
+  clearTake();
   clearTimeout(pollTimer);
   presence?.disconnect();
   pathEditor.dispose();

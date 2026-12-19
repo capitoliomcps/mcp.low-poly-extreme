@@ -5,20 +5,31 @@ const regions = new Map(SEGMENTS.flatMap(({name,bones}) =>
   bones.map(bone=>[bone,name.replace(/^hand/,'palm').replace(/^upper_arm/,'shoulder')])));
 const travel = {palm:.004,forearm:.006,shoulder:.008,foot:.005};
 
-// Original rigs have one rigid skin weight per vertex. Weld displacement only,
-// never normals or vertices on different bones, even when two joints coincide.
+import { owner, skinMatrix, skins } from './ual-rig.js';
+
 export function contactSurface(root, actor) {
-  let mesh;
-  root.traverse(node=>{if(node.isSkinnedMesh) mesh=node;});
+  const patches = skins(root).map(mesh => contactPatch(mesh, actor));
+  return {
+    reset() { for (const p of patches) p.reset(); },
+    solve(contacts) {
+      const states = patches.map(p => p.solve(contacts));
+      return { penetration: Math.max(...states.map(s => s.penetration)),
+        compression: Math.max(...states.map(s => s.compression)) };
+    },
+  };
+}
+
+function contactPatch(mesh, actor) {
+  const scratch = new THREE.Matrix4();
   const base=mesh.geometry;
   const geometry=mesh.geometry=base.clone();
   const {position,normal,skinIndex,skinWeight}=geometry.attributes;
-  const skeleton=mesh.skeleton;
   const groups=new Map(), byRegion=new Map(), matrices=new Map();
   for(let i=0;i<position.count;i++){
-    const j=skinIndex.getX(i);
-    const region=regions.get(skeleton.bones[j].name);
-    if(!region || skinWeight.getX(i)!==1) throw Error('Mapa de pele incompatível com o manequim.');
+    // Only weld coincident points with identical skin transforms.
+    const j = [0,1,2,3].map(k => skinIndex.getComponent(i,k)+'/'+skinWeight.getComponent(i,k)).join(',');
+    const region = regions.get(owner(mesh, i));
+    if (!region) throw Error('Mapa de pele incompatível com o manequim.');
     const bind=new THREE.Vector3().fromBufferAttribute(position,i);
     const key=j+':'+bind.toArray().map(n=>Math.round(n*1e6)).join(',');
     if(!groups.has(key)){
@@ -27,7 +38,7 @@ export function contactSurface(root, actor) {
       groups.set(key,group);
       if(!byRegion.has(region)) byRegion.set(region,[]);
       byRegion.get(region).push(group);
-      if(!matrices.has(j)) matrices.set(j,{world:new THREE.Matrix4(), inverse:new THREE.Matrix3()});
+      if(!matrices.has(j)) matrices.set(j,{i,world:new THREE.Matrix4(), inverse:new THREE.Matrix3()});
     }
     groups.get(key).indices.push(i);
   }
@@ -49,8 +60,8 @@ export function contactSurface(root, actor) {
   function solve(contacts){
     reset();
     affected.fill(0);
-    for(const [j,m] of matrices){
-      m.world.multiplyMatrices(skeleton.bones[j].matrixWorld,skeleton.boneInverses[j]).multiply(mesh.bindMatrix);
+    for(const m of matrices.values()){
+      skinMatrix(mesh, m.i, m.world, scratch);
       m.inverse.setFromMatrix4(m.world).invert();
     }
     for(const g of groups.values()){

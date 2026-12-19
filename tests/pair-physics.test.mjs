@@ -198,7 +198,7 @@ test('refuses interactions the pilot does not cover', () => {
   };
   refuse((s) => { delete s.body_interaction; }, /não tem body_interaction/);
   refuse((s) => { s.body_interaction.actors = [ACTORS[0], ACTORS[0]]; }, /dois atores distintos/);
-  refuse((s) => { s.objects[1].actor.model = 'universal_female'; }, /manequim original/);
+  refuse((s) => { s.objects[1].actor.model = 'unknown'; }, /manequim UAL/);
   refuse((s) => { s.objects[0].keyframes = [{ frame: 1, location: [-.36, 0, 0] }]; }, /em pé e parado/);
   refuse((s) => { s.soft_contact = example.soft_contact ?? {}; }, /sem soft_contact ou fall/);
   refuse((s) => { s.body_interaction.at = 4; }, /at maior que zero, antes do fim/);

@@ -9,19 +9,43 @@ async function start() {
   const toggle = document.querySelector("#toggle");
   const seek = document.querySelector("#seek");
   const counter = document.querySelector("#counter");
-  const frames = spec.animation?.frames ?? 1;
-  const fps = spec.animation?.fps ?? 24;
   const capture = location.hash === "#capture";
 
   document.title = spec.name;
   document.querySelector("h1").textContent = spec.name;
   document.body.classList.toggle("capture", capture);
-  document.body.style.setProperty("--scene-ratio", spec.width / spec.height);
+  await preloadRiders(spec);
+  // Only the offline sequence renderer opts into this bridge. It caches
+  // display transforms, never a live rig, a mixer or a WebGL resource.
+  const sequence = capture && window.lowPolySequence === true;
+  let saved, sample, restored;
+  function captureWorld(placed, sourceFrame, actorFrame, evaluate) {
+    const nodes = [];
+    for (const { object } of placed.values()) object.traverse(node => nodes.push(node));
+    if (saved) {
+      if (saved.sourceFrame !== sourceFrame || saved.actorFrame !== actorFrame ||
+          saved.values.length !== nodes.length*10 || !saved.values.every(Number.isFinite))
+        throw Error('Amostra de mundo incompatível.');
+      nodes.forEach((node,i) => {
+        node.position.fromArray(saved.values, i*10);
+        node.quaternion.fromArray(saved.values, i*10+3);
+        node.scale.fromArray(saved.values, i*10+7);
+      });
+      sample = saved;
+      restored = true;
+    } else {
+      evaluate();
+      const values = [];
+      for (const node of nodes) values.push(...node.position, ...node.quaternion, ...node.scale);
+      sample = {sourceFrame, actorFrame, values};
+    }
+  }
+  const viewer = createScene(canvas, spec, {mask:capture && window.lowPolyMask, profile:capture,
+    captureWorld:sequence && spec.direction && !spec.direction.continuation ? captureWorld : undefined});
+  const {width: renderWidth, height, frames, fps} = viewer;
+  document.body.style.setProperty("--scene-ratio", renderWidth / height);
   seek.max = frames;
   seek.disabled = toggle.disabled = frames === 1;
-
-  await preloadRiders(spec);
-  const viewer = createScene(canvas, spec, {mask:capture && window.lowPolyMask, profile:capture});
   let current = 1;
   let playback;
 
@@ -71,7 +95,7 @@ async function start() {
     return draw(frame);
   };
   window.lowPolyDrawAuthoredFrame = (frame) => { pause(); return draw(frame, true); };
-  window.lowPolyMetadata = Object.freeze({ width: spec.width, height: spec.height, frames, fps });
+  window.lowPolyMetadata = Object.freeze({ width: renderWidth, height, frames, fps });
   window.lowPolySetViewMode = mode => { pause(); return viewer.setViewMode(mode); };
   window.lowPolyGetViewMode = viewer.getViewMode;
   window.lowPolySetDepthSettings = settings => { pause(); return viewer.setDepthSettings(settings); };
@@ -96,6 +120,47 @@ async function start() {
       ...(carry && { carry }), ...(flight && { flight }), ...(softContact && { soft_contact: softContact }),
       ...(viewer.getPairState() && {body_interaction: viewer.getPairState()}) };
   };
+  // A capture-only bridge. Pose, visibility and PNG come from one draw,
+  // before the browser can present or clear the drawing buffer.
+  if (capture) window.lowPolyTakeSample = ({ frame, camera, mode, rules, crop_width }) => {
+    pause();
+    if (!spec.direction && viewer.cameraKey !== camera) throw Error('Câmera inativa.');
+    if (viewer.getViewMode() !== mode) viewer.setViewMode(mode);
+    const authored = editorialFrameAt(frame, spec.animation?.editorial_reverse);
+    viewer.draw(authored, camera);
+    const pose = viewer.getCameraPose();
+    const width = crop_width ?? renderWidth;
+    if (canvas.width !== renderWidth || canvas.height !== height || viewer.renderer.getContext().isContextLost())
+      throw Error('Imagem indisponível.');
+    function image() {
+      const copy = document.createElement('canvas');
+      copy.width = width;
+      copy.height = height;
+      copy.getContext('2d').drawImage(canvas, (width-renderWidth)/2, 0);
+      return copy.toDataURL('image/png');
+    }
+    const png = image();
+    const rows = viewer.readGestureVisibility(rules, { cropWidth: width });
+    if (image() !== png || viewer.renderer.getContext().isContextLost() ||
+        viewer.getViewMode() !== mode || JSON.stringify(viewer.getCameraPose()) !== JSON.stringify(pose))
+      throw Error('Amostra instável.');
+    return { frame, authored, camera, mode, pose, width, height, rows, png };
+  };
+  if (sequence) {
+    window.lowPolySequenceFrame = ({ frame, camera, world }) => {
+      if (!spec.direction && camera !== viewer.cameraKey) throw Error('Câmera inativa.');
+      restored = false;
+      saved = world;
+      const before = viewer.getEvaluationCounts().world;
+      try {
+        viewer.draw(editorialFrameAt(frame, spec.animation?.editorial_reverse), camera);
+        return { restored, evaluations:viewer.getEvaluationCounts().world-before,
+          world:world ? undefined : sample, legend:viewer.getLegend(), pose:viewer.getCameraPose() };
+      } finally { saved = undefined; }
+    };
+    window.lowPolySequenceEvaluations = () => viewer.getEvaluationCounts().world;
+    window.lowPolySequenceDispose = () => viewer.dispose();
+  }
   window.lowPolyReady = true;
 }
 

@@ -26,7 +26,7 @@ for(const model of ['male','female']) test(model+' articulated fall and cuts',as
    root.updateMatrixWorld(true);
    const a=[];
    root.traverse(b=>{if(b.isBone)a.push(...b.matrixWorld.elements)});
-   assert.equal(a.length,63*16);
+   assert.equal(a.length,65*16);
    return a;
  }
  function compare(a,b){

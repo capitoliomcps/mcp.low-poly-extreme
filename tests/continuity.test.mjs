@@ -230,6 +230,75 @@ test('mixed collisions preserve a third driver and moving solid with contact his
   await capture(src,46,'scene','vehicles',runtime,['azul']);
 });
 
+test('vehicle replay trims the old segment on a retimed mark without shifting the solver clock',async()=>{
+  const {simulateImpacts}=await import('../scripts/simulate-impacts.mjs');
+  const src=JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+  src.animation={fps:24,frames:97,speed_windows:[{start:.17,end:.57,rate:3.5}]};
+  src.objects=[{...src.objects[0],location:[-12,0,0],keyframes:[{frame:97,location:[12,0,0],rotation_z:0}]},
+    {id:'caixa',kind:'cube',location:[0,0,0]}];
+  src.pose_events={caixa:[{at:1,location:[0,0,0],rotation_z:0},{at:64,location:[8,0,0],rotation_z:0}]};
+  src.impact_poses=await simulateImpacts(src);
+  const result=await capture(src,40,'scene','vehicles',runtime);
+  assert.equal(result.summary.source_frame,63.99999999999999);
+  assert.deepEqual(result.scene.pose_events.caixa.map(e=>e.at),[1]);
+  assert.deepEqual(result.scene.prop_resume.caixa.velocity,[0,0,0]);
+  const replay=await replayEncounter(src,result);
+  assert.deepEqual(replay.tracks.caixa.map(t=>t.at),[1]);
+  assert.deepEqual(replay.tracks.caixa[0].poses.slice(0,50),src.impact_poses.tracks.caixa[1].poses.slice(0,50));
+});
+
+test('sub-grid marks on both sides of the next frame keep their poses in restart and replay',async()=>{
+  const {simulateImpacts}=await import('../scripts/simulate-impacts.mjs');
+  const src=JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+  src.animation={fps:24,frames:97};
+  src.objects=[{...src.objects[0],location:[-12,0,0],keyframes:[{frame:97,location:[12,0,0],rotation_z:0}]},
+    {id:'caixa',kind:'cube',location:[0,0,0]}];
+  const times=[1,40+1e-14,40+1e-11,40+2e-11,41-1e-11,41,41+1e-14,41+1e-11];
+  src.pose_events={caixa:times.map((at,i)=>({at,location:[i?i+7:0,0,0],rotation_z:0}))};
+  src.impact_poses=await simulateImpacts(src);
+  const original=structuredClone(src);
+  const result=await capture(src,40,'scene','vehicles',runtime);
+  const starts=result.scene.pose_events.caixa.map(e=>e.at);
+  assert.equal(starts.length,times.length);
+  assert.equal(starts[0],1);
+  assert.equal(starts[5],2);
+  assert.equal(starts[6],2.000000001);
+  assert.ok(starts.every((at,i)=>!i || at>starts[i-1]));
+  const reference=runtime.buildScene(src);
+  for(const tracks of [await simulateImpacts(result.scene),await replayEncounter(src,result)]) {
+    assert.deepEqual(tracks.tracks.caixa.map(t=>t.at),starts);
+    const view=runtime.buildScene({...result.scene,impact_poses:tracks});
+    for(const q of [1,2,3]) {
+      const a=reference.getPosePosition('caixa',q+39).location;
+      const b=view.getPosePosition('caixa',q).location;
+      assert.ok(Math.hypot(...a.map((x,j)=>x-b[j])) < (q===1 ? 1e-6 : .001));
+    }
+  }
+  assert.deepEqual(src,original);
+});
+
+test('restart and replay stop pose segments at the last displayed mark, including Q97 and Q240',async()=>{
+  const {simulateImpacts}=await import('../scripts/simulate-impacts.mjs');
+  for (const frames of [97,240]) {
+    const src=JSON.parse(await readFile(new URL('../examples/fio-de-ariadne.json',import.meta.url)));
+    src.animation={fps:24,frames,speed_windows:[{start:2,end:4,rate:2}]};
+    src.objects=[{...src.objects[0],location:[-12,0,0],keyframes:[{frame:97,location:[12,0,0],rotation_z:0}]},
+      {id:'caixa',kind:'cube',location:[0,0,0]}];
+    const last=frames+39;
+    const marks=[1,last-1e-9,last,last+1e-9];
+    src.pose_events={caixa:marks.map((at,i)=>({at,location:[i?10+i:0,0,0],rotation_z:0}))};
+    src.impact_poses=await simulateImpacts(src);
+    const result=await capture(src,40,'scene','vehicles',runtime);
+    const expected=[1,frames-1e-9,frames,frames+1e-9];
+    assert.deepEqual(result.scene.pose_events.caixa.map(e=>e.at),expected);
+    for (const tracks of [await simulateImpacts(result.scene),await replayEncounter(src,result)]) {
+      assert.deepEqual(tracks.tracks.caixa.map(t=>t.at),expected.slice(0,3));
+      const view=runtime.buildScene({...result.scene,impact_poses:tracks});
+      assert.equal(view.getPosePosition('caixa',frames).location[0],12);
+    }
+  }
+});
+
 test('25 fps runway cuts preserve departure and wind-driven glide on the original integration grid',async()=>{
   const src=JSON.parse(await readFile(new URL('../examples/extreme-voo-controlado.json',import.meta.url)));
   src.animation={fps:25,frames:251};
@@ -271,5 +340,111 @@ test('full history preserves both cars through an off-centre landing at 35 m/s',
       assert.ok(a.position.distanceTo(b.position) < 1e-6, id + ' position ' + frame);
       assert.ok(a.quaternion.angleTo(b.quaternion) < 1e-6, id + ' rotation ' + frame);
     }
+  }
+});
+
+const walkFixture = JSON.parse(await readFile(new URL('fixtures/ual-stop-24.json', import.meta.url)));
+function directedWalk(model = 'universal_female', smooth = true) {
+  const src = structuredClone(walkFixture), [obj] = src.objects;
+  obj.actor.model = model;
+  src.direction = { version: 'direction/1', performances: [{ actor: obj.id, root: 'trajectory' }] };
+  if (smooth) {
+    obj.interpolation = 'smooth';
+    const [a, b, c] = obj.keyframes;
+    obj.keyframes = [{frame:61, location:[-.36,0,0]}, a, b, {frame:133, location:[.36,0,0]}, c];
+  }
+  return src;
+}
+
+function directedPose(view, frame, camera = 'camera') {
+  view.draw(frame, camera);
+  view.scene.updateMatrixWorld(true);
+  const bones = {};
+  view.getSceneObject('atriz').traverse(b => {
+    if (b.isBone) bones[b.name] = b.matrixWorld.toArray();
+  });
+  assert.equal(Object.keys(bones).length, 65);
+  return { state: view.getDirectedState('atriz'), bones };
+}
+
+for (const model of ['universal_female', 'universal_pro']) for (const smooth of [false, true]) {
+  test('directed cut keeps the original steps, feet and 65 matrices: ' + model + (smooth ? ' smooth' : ' linear'), async () => {
+    const src = directedWalk(model, smooth), before = structuredClone(src);
+    const captured = await capture(src, 67, 'video', 'motion', runtime);
+    assert.deepEqual(src, before);
+    const saved = JSON.parse(JSON.stringify(captured.scene));
+    assert.equal(saved.animation.frames, 126);
+    assert.deepEqual(saved.objects, src.objects);
+    saved.cameras = [{id:'b', name:'B', location:[4,-3,2], target:[0,0,1], lens:50}];
+    const original = runtime.buildScene(src), cut = runtime.buildScene(saved);
+    const pause = [];
+    for (let q = 1; q <= 126; q++) {
+      const actual = directedPose(cut, q);
+      assert.deepEqual(actual, directedPose(original, q + 66));
+      if (!actual.state.transition.weight) pause.push(q);
+    }
+    assert.deepEqual(pause, Array.from({length:49}, (_, i) => 7 + i));
+    const data = cut.getSceneObject('atriz').children.find(child => child.userData.updateWalk).userData;
+    const update = data.updateWalk;
+    let calls = 0;
+    data.updateWalk = (...args) => { calls++; return update(...args); };
+    for (const q of [55, 7, 1, 60.25, 126, 1]) {
+      assert.deepEqual(directedPose(cut, q, 'camera:b'), directedPose(original, q + 66));
+      assert.deepEqual(directedPose(cut, q), directedPose(original, q + 66));
+    }
+    assert.equal(calls, 6);
+    const nested = (await capture(saved, 61, 'scene', 'motion', runtime)).scene;
+    assert.equal(nested.direction.continuation.frame, 127);
+    assert.deepEqual(nested.direction.continuation.animation, src.animation);
+    const again = runtime.buildScene(nested);
+    for (let q = 1; q <= 66; q++) assert.deepEqual(directedPose(again, q), directedPose(original, q + 126));
+    const pose = (await capture(saved, 61, 'video', 'pose', runtime)).scene;
+    const still = runtime.buildScene(pose);
+    for (const q of [1, 126, 36]) assert.deepEqual(directedPose(still, q), directedPose(original, 127));
+    const held = runtime.buildScene((await capture(pose, 10, 'scene', 'motion', runtime)).scene);
+    assert.deepEqual(directedPose(held, 117), directedPose(original, 127));
+  });
+}
+
+test('directed cut preserves the original clocks and route beyond a 240-frame window', async () => {
+  const src = directedWalk();
+  src.animation = {fps:24, frames:420, speed_windows:[{start:0,end:1,rate:.7},{start:4,end:5,rate:0}],
+    editorial_reverse:{start_frame:61,end_frame:90}};
+  src.object_speed_windows = {atriz:[{start:1,end:2,rate:.5},{start:12,end:13,rate:2}]};
+  src.ground_paths = {atriz:{keyframes:[{frame:1,position:[-3,0]},{frame:73,position:[0,0]},
+    {frame:395,position:[9,0]}]}};
+  const original = runtime.buildScene(src);
+  for (const timeline of ['video','scene']) {
+    const {scene, summary} = await capture(src, 67, timeline, 'motion', runtime);
+    assert.equal(summary.truncated, true);
+    assert.equal(scene.animation.frames, 240);
+    const cut = runtime.buildScene(scene);
+    for (const q of [1, 23, 24, 25, 31, 40, 54, 133, 240, 2]) {
+      const authored = timeline === 'video' && q <= 24 ? 85 - q : 66 + q;
+      assert.deepEqual(directedPose(cut, q), directedPose(original, authored));
+      assert.deepEqual(cut.getRoutePosition('atriz', q), original.getRoutePosition('atriz', authored));
+    }
+    const nested = (await capture(scene, 5, 'scene', 'motion', runtime)).scene;
+    assert.equal(nested.animation.frames, 236);
+    const again = runtime.buildScene(nested);
+    for (const q of [1, 20, 21, 236]) assert.deepEqual(directedPose(again, q), directedPose(cut, q + 4));
+  }
+});
+
+test('directed cuts refuse a second writer, stale clocks and nested sources', async () => {
+  const {scene} = await capture(directedWalk(), 67, 'video', 'motion', runtime);
+  for (const change of [
+    s => s.objects[0].captured_walk = [[0,true]],
+    s => s.direction.continuation.frame++,
+    s => s.direction.continuation.animation.fps++,
+    s => s.direction.continuation.animation.direction = s.direction,
+    s => s.direction.continuation.mode = 'unknown',
+    s => s.animation.frames--,
+    s => s.animation.speed_windows = [{start:0,end:1,rate:2}],
+    s => s.animation.editorial_reverse = {start_frame:1,end_frame:12},
+  ]) {
+    const stale = structuredClone(scene);
+    change(stale);
+    assert.throws(() => runtime.buildScene(stale), /Continuação dirigida|Marcha UAL/);
   }
 });

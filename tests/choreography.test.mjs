@@ -75,8 +75,8 @@ test('original male and female riders crouch and rise with deterministic mounted
     await preloadRiders(spec); const view = buildScene(spec);
     let rider; view.scene.getObjectByName('bike').traverse(node => { if (node.userData.lowPolyRider) rider = node; });
     const snapshot = () => { const result = []; rider.traverse(node => { if (node.isBone) result.push(...node.position.toArray(), ...node.quaternion.toArray()); }); return result; };
-    view.draw(1); const base = snapshot(); const headHeight = rider.getObjectByName('head').getWorldPosition(new THREE.Vector3()).y;
-    view.draw(13); assert.ok(rider.getObjectByName('head').getWorldPosition(new THREE.Vector3()).y < headHeight);
+    view.draw(1); const base = snapshot(); const headHeight = rider.getObjectByName('Head').getWorldPosition(new THREE.Vector3()).y;
+    view.draw(13); assert.ok(rider.getObjectByName('Head').getWorldPosition(new THREE.Vector3()).y < headHeight);
     const crouched = snapshot();
     for (const anchor of rider.userData.riderAnchors) assert.ok(anchor.error_m < .025, `${model} ${anchor.name} preserves mount: ${anchor.error_m}`);
     view.draw(25); const raised = snapshot();

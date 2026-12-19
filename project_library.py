@@ -17,6 +17,8 @@ LOCAL = {'id', 'project_asset', 'location', 'rotation_z', 'pitch', 'roll', 'keyf
 
 def definition(obj):
     data = SceneObject.model_validate(obj).model_dump(mode='json', exclude=LOCAL)
+    if (data.get('actor') or {}).get('seat_exit'):
+        raise ValueError('Sitting_Exit depende das superfícies da cena. Remova o vínculo antes de publicar o ator.')
     if data.get('articulations'):
         raise ValueError('Publique um objeto sem articulações vinculadas à cena.')
     return data

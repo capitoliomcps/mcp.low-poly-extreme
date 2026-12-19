@@ -16,17 +16,18 @@ def asset_method(category="all"):
         },
         "vehicles":{
             "reference": "Escolha a categoria e a silhueta antes de mudar dimensões: sedan, taxi, utility, bus, truck/flatbed ou motorcycle/amber.",
-            "construction": "Reutilize a biblioteca nativa: carroceria, cabine, vidros, rodas e eixos já montados. Motorcycle pode usar o piloto Body-kun original.",
+            "construction": "Reutilize a biblioteca nativa: carroceria, cabine, vidros, rodas e eixos já montados. Motorcycle pode usar pilotos UAL dos dois modelos.",
             "variation": "Varie cor, variante e escala uniforme. Não alongue apenas um eixo para inventar outro modelo; modele a categoria ausente de forma autoral e confira perfil, frente e vista de cima.",
             "placement": "Oriente o veículo pela pista. Planeje velocidade e distância de seguimento; verifique rodas no piso, sentido da carroceria e conflitos com pedestres antes de exportar.",
             "execution": "Use kind=car/bus/truck/motorcycle e uma variant válida, com escala uniforme. Para um modelo Awbmecreations comprado e instalado localmente, consulte list_low_poly_library_assets(category=vehicles) e insira o ID com add_low_poly_vehicle_asset. O visualizador HTML com GLB fica no computador do proprietário; compartilhe PNG/MP4 renderizados.",
             "example": {"id":"carro-01","kind":"car","variant":"sedan","location":[0,0,0],"scale":[1,1,1],"rotation_z":0},
         },
         "characters":{
-            "reference": "A malha visível é sempre o Body-kun original masculino ou feminino, com seus 63 ossos. Os clipes Quaternius Pro transferem movimento ao rig, sem substituir a aparência do personagem.",
-            "construction": "Escala uniforme e rig preservado. Defina actor.motion num Body-kun male/female para usar um clipe incluído, consultado em list_low_poly_character_motions. Os aliases universal_male/female aplicam caminhada/corrida Pro por distância. Cenas antigas continuam com animação procedural.",
+            "reference": "Use universal_female para o manequim feminino da UAL 2 Standard ou universal_pro para o masculino da UAL Pro. Os dois modelos Quaternius têm 65 ossos.",
+            "construction": "Use escala uniforme e actor.color para a cor do corpo. As juntas dos manequins UAL são azul-acinzentadas no modo Color. Cenas antigas também usam o manequim UAL.",
             "placement": "Use corredores e obstáculos declarados; uma multidão não ocupa automaticamente toda a caixa de uma malha arquitetônica.",
-            "execution": "Use model=male/female e motion=<clipe Pro>, ou universal_male/female para gait Pro automático. O pacote Pro local fornece 120 clipes; 24 movimentos úteis estão embutidos. Pilotos de moto e seated_action usam animação original. Confira contato dos pés e ritmo; não há cinemática inversa de terreno nesta versão.",
+            "execution": "Defina o modelo em actor.model ou rider.model. Escolha actor.motion em list_low_poly_character_motions ou deixe motion vazio para caminhada e corrida por distância. Para pilotos, atuação com adereço, transporte e física corporal omita motion. Confira os apoios e o ritmo na tomada.",
+            "example": {"id":"ator","kind":"actor","actor":{"model":"universal_pro","motion":"Jump_Land"}},
         },
     }
     selected=rules if category=="all" else {category:rules[category]}

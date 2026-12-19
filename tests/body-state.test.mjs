@@ -8,7 +8,7 @@ import { RIG_BONES, captureBodyState, restoreBodyState } from '../web/body-state
 
 const templates = {};
 for (const model of ['male', 'female']) {
-  const bytes = await readFile(new URL(`../web/assets/body-kun-${model}.glb`, import.meta.url));
+  const bytes = await readFile(new URL(`../web/assets/universal-mannequin${model === 'female' ? '-female' : ''}.glb`, import.meta.url));
   templates[model] = (await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')).scene;
 }
 
@@ -36,14 +36,14 @@ function scramble({ group, bones }, seed) {
 }
 
 const worldMatrices = ({ bones }) => bones.flatMap((bone) => bone.matrixWorld.elements);
-function skinnedVertices({ mesh }) {
+function skinnedVertices({ group }) {
   const out = [], vertex = new THREE.Vector3();
-  for (let i = 0; i < mesh.geometry.attributes.position.count; i++) out.push(...mesh.getVertexPosition(i, vertex).toArray());
+  for (const mesh of group.getObjectsByProperty('isSkinnedMesh', true)) for (let i = 0; i < mesh.geometry.attributes.position.count; i++) out.push(...mesh.getVertexPosition(i, vertex).toArray());
   return out;
 }
 const maxGap = (a, b) => a.reduce((worst, value, i) => Math.max(worst, Math.abs(value - b[i])), 0);
 
-test('captures the 63 bones of both original rigs with identity and topology', () => {
+test('captures the 65 bones of the native UAL rig with identity and topology', () => {
   const [male, female] = ['male', 'female'].map((model) => captureBodyState(rig(model).group));
   for (const state of [male, female]) {
     assert.equal(state.bones.length, RIG_BONES);
@@ -54,10 +54,13 @@ test('captures the 63 bones of both original rigs with identity and topology', (
   }
   assert.deepEqual(male.rig.names, female.rig.names, 'same bone names');
   assert.deepEqual(male.rig.parents, female.rig.parents, 'same hierarchy');
-  assert.deepEqual([male.rig.armature, female.rig.armature], ['CHAR_Homem_RIG', 'CHAR_Mulher_RIG']);
-  assert.notEqual(male.rig.bind, female.rig.bind, 'the bind matrices tell the two bodies apart');
+  assert.deepEqual([male.rig.armature, female.rig.armature], ['Armature', 'Armature']);
+  assert.notEqual(male.rig.bind, female.rig.bind, 'the UAL2 arms have a different bind pose');
+  assert.throws(() => restoreBodyState(rig('female').group, male), /outro rig/);
   // The rest pose itself carries scale: dropping it would deform the body.
-  assert.ok(male.bones.filter(([, , , , , , , sx, sy, sz]) => sx !== 1 || sy !== 1 || sz !== 1).length > 40);
+  const native = rig('male').bones;
+  assert.ok(native.some(b => b.scale.toArray().some(x => x !== 1)));
+  assert.deepEqual(male.bones.map(b => b.slice(7)),native.map(b => b.scale.toArray()));
   assert.equal(captureBodyState(rig('male').group).rig.bind, male.rig.bind, 'every clone of one rig shares its identity');
 });
 
@@ -97,7 +100,7 @@ test('a posed state crosses JSON into another clone of the same rig exactly', (t
 
 test('restoring moves only the bones; the frame and attached pieces follow their bone', () => {
   const body = rig('male');
-  const hand = body.bones.find((bone) => bone.name === 'handL');
+  const hand = body.bones.find((bone) => bone.name === 'hand_l');
   const glove = new THREE.Object3D();
   glove.position.set(.02, .05, 0);
   hand.add(glove);
@@ -114,15 +117,17 @@ test('refuses another rig, another topology, a broken state and a group without 
   const male = rig('male'), female = rig('female');
   const state = captureBodyState(male.group);
   const untouched = captureBodyState(female.group);
-  assert.throws(() => restoreBodyState(female.group, state), /outro rig \(CHAR_Homem_RIG\), não deste \(CHAR_Mulher_RIG\)/);
+  const foreign = structuredClone(state);
+  foreign.rig.armature = 'foreign';
+  assert.throws(() => restoreBodyState(female.group, foreign), /outro rig/);
   assert.deepEqual(captureBodyState(female.group), untouched, 'a refused restore moves nothing');
 
   const renamed = structuredClone(state);
   [renamed.rig.names[8], renamed.rig.names[9]] = [renamed.rig.names[9], renamed.rig.names[8]];
   assert.throws(() => restoreBodyState(male.group, renamed), /outra topologia/);
   const reparented = rig('male');
-  const elbow = reparented.bones.find((bone) => bone.name === 'elbowL');
-  reparented.bones.find((bone) => bone.name === 'chest').attach(elbow);
+  const elbow = reparented.bones.find((bone) => bone.name === 'lowerarm_l');
+  reparented.bones.find((bone) => bone.name === 'spine_03').attach(elbow);
   assert.throws(() => restoreBodyState(reparented.group, state), /outra topologia/);
 
   for (const [change, message] of [
@@ -141,19 +146,21 @@ test('refuses another rig, another topology, a broken state and a group without 
   }
   assert.deepEqual(captureBodyState(male.group), state, 'no refused restore moved a bone');
 
-  assert.throws(() => captureBodyState(new THREE.Group()), /exatamente uma SkinnedMesh.*encontradas 0/);
-  // Another skeleton (a universal character, a prop rig): not one of the original 63-bone bodies.
+  assert.throws(() => captureBodyState(new THREE.Group()), /duas SkinnedMesh.*encontradas 0/);
+  // Another skeleton (a universal character, a prop rig): not one of the original 65-bone bodies.
   const small = new THREE.Group(), bones = [new THREE.Bone(), new THREE.Bone(), new THREE.Bone()];
   bones[0].add(bones[1]); bones[1].add(bones[2]);
   const strange = new THREE.SkinnedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
-  small.add(bones[0], strange);
+  small.add(bones[0], strange, strange.clone());
   strange.bind(new THREE.Skeleton(bones));
-  assert.throws(() => captureBodyState(small), /tem 63 ossos; este esqueleto tem 3/);
+  assert.throws(() => captureBodyState(small), /tem 65 ossos; este esqueleto tem 3/);
   const pair = new THREE.Group();
   pair.add(rig('male').group, rig('female').group);
-  assert.throws(() => captureBodyState(pair), /encontradas 2/);
+  assert.throws(() => captureBodyState(pair), /encontradas 4/);
   const borrowed = new THREE.Group();
   borrowed.add(new THREE.SkinnedMesh(male.mesh.geometry, male.mesh.material));
+  borrowed.add(borrowed.children[0].clone());
+  borrowed.children[1].bind(male.mesh.skeleton);
   borrowed.children[0].bind(male.mesh.skeleton);
   assert.throws(() => restoreBodyState(borrowed, state), /não pertencem a este grupo/);
 });

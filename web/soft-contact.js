@@ -27,7 +27,7 @@ export function createSoftContact(config, placed) {
   const levers = config.activation && actors.map((pose,i)=>{
     const p = placed.get(config.actors[i]).object;
     p.updateMatrixWorld(true);
-    const hips = ['thighL','thighR'].map(name=>p.getObjectByName(name).getWorldPosition(new THREE.Vector3()).y);
+    const hips = ['thigh_l','thigh_r'].map(name=>p.getObjectByName(name).getWorldPosition(new THREE.Vector3()).y);
     return Math.max(0,z-(hips[0]+hips[1])/2);
   });
   const pair = levers && bilateral(config,pressure,levers);

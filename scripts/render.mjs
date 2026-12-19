@@ -65,11 +65,12 @@ function validateMetadata({ width, height, frames, fps }, video) {
   }
 }
 
-function outputArgs(staging) {
+function outputArgs(staging, fps) {
   const codec = attempt.encoder === 'videotoolbox'
     ? ['-c:v','h264_videotoolbox','-allow_sw','0','-q:v','75']
     : ['-c:v','libx264','-preset','fast','-crf','16'];
-  return [...codec, "-pix_fmt", "yuv420p",
+  // A 1 kHz movie header rounds some 24 fps trims down (e.g. five frames).
+  return [...codec, "-pix_fmt", "yuv420p", "-movie_timescale", String(1000*fps),
     "-movflags", "+faststart", join(staging, "scene.mp4")];
 }
 
@@ -78,7 +79,7 @@ function outputArgs(staging) {
 async function streamVideo(page, staging, { first, frames, fps, width, height }) {
   const ff = spawn(process.env.LOW_POLY_FFMPEG || "ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2pipe",
-    "-framerate", String(fps), "-vcodec", "png", "-i", "pipe:0", ...outputArgs(staging),
+    "-framerate", String(fps), "-vcodec", "png", "-i", "pipe:0", ...outputArgs(staging, fps),
   ], { stdio: ["pipe", "ignore", "pipe"] });
   let log = "", failure;
   ff.stderr.on("data", chunk => { log = (log + chunk).slice(-2000); });
@@ -185,6 +186,7 @@ async function capture(input, staging, video, selectedFrame, mode, clip = null, 
     if (clip?.transition_frames) await page.evaluate("window.mixFrames = "+composite.toString());
     let inspection;
     for (let frame = first; frame <= lastFrame; frame++) {
+      const frameStart = now();
       await page.evaluate(async number => {
         await window.lowPolyDrawFrame(number);
         if (document.querySelector('#viewport').getContext('webgl2')?.isContextLost())
@@ -217,6 +219,7 @@ async function capture(input, staging, video, selectedFrame, mode, clip = null, 
         await viewport.screenshot({ path, animations: "disabled" });
         if (shotPath) await copyFile(path,shotPath);
       }
+      if (!clip && video) attempt.frame_ms.push(now()-frameStart);
       await progress({ phase: 'rendering', frame:frame-first+1, total_frames: metadata.frames, percent: video ? 90 * (frame-first+1) / metadata.frames : 90 });
     }
     if (clip) return metadata;
@@ -234,7 +237,7 @@ async function encode(staging, { fps }) {
     await run(ffmpeg, [
       "-hide_banner", "-loglevel", "error", "-nostdin",
       "-framerate", String(fps), "-start_number", "1", "-i", join(staging, "frame-%06d.png"),
-      ...outputArgs(staging),
+      ...outputArgs(staging, fps),
     ]);
   } catch (error) {
     if (error.code === "ENOENT") throw new Error("FFmpeg indisponível. Instale-o ou configure LOW_POLY_FFMPEG.");
@@ -275,6 +278,10 @@ async function main() {
   try {
     const shots = [];
     const clips = JSON.parse(await readFile(values.sequence, "utf8"));
+    if (clips.schema === 'timeline/1') {
+      const {renderTimeline} = await import('./timeline-render.mjs');
+      return await renderTimeline(clips, values.out, values.mode, values.shots, progressFile, startBrowser, progress);
+    }
     let offset = 0, meta;
     for (const [index,clip] of clips.entries()) {
       offset -= clip.transition_frames ?? 0;
@@ -377,6 +384,7 @@ async function renderSingle(values, requested) {
         if (cache && !failures.length) await saveCache(cache,staging,names);
       }
       const sorted = attempt.frame_ms.sort((a,b)=>a-b);
+      attempt.median_ms = (sorted[Math.floor((sorted.length-1)/2)] + sorted[Math.floor(sorted.length/2)]) / 2;
       attempt.p95_ms = sorted[Math.ceil(sorted.length*.95)-1];
       delete attempt.frame_ms;
       const report = {...attempt,requested,failures,total_ms:now()-start};

@@ -767,3 +767,31 @@ test('Duplicate awaiting approval keeps selector unlocked and timeout recovers v
   assert.match(await frame.locator('#scene-status').textContent(), /Cena duplicada: Cena A \(cópia\)/);
   assert.deepEqual(errors, []);
 });
+
+test('the empty artwork stays off for studio scenery or a light rig alone', async t => {
+  const browser = await launchBrowser(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const { frame, evalInFrame, errors } = await mountPanel(browser);
+  const scenery = { groups: [{ id: 'wall', instances: [[0,0,0]],
+    parts: [{ kind: 'box', size: [2,.2,2], offset: [0,0,1], color: '#448877' }] }] };
+  const light_rig = { sky_color: '#142132', fog_color: '#332211', fog_density: 0, exposure: 1,
+    ambient: { sky: '#ddddff', ground: '#aaaaaa', intensity: 1 },
+    lights: [{ id: 'lamp', kind: 'point', color: '#ffeeaa', intensity: 10, distance: 4, location: [0,0,2] }] };
+  for (const [id, revision, content, empty] of [
+    ['cena-a', 'aaaa11110002', { scenery }, false],
+    ['cena-b', 'bbbb22220002', { light_rig }, false],
+    ['cena-a', 'aaaa11110003', {}, true],
+  ]) {
+    await evalInFrame(({ id, revision, content }) => {
+      const entry = window.mockStore.scenes.get(id);
+      entry.head_revision = revision;
+      entry.scene = { name: id, preset: 'studio', lighting: 'clay', width: 320, height: 180,
+        objects: [], cameras: [], animation: { fps: 24, frames: 1 }, ...content };
+    }, { id, revision, content });
+    await frame.locator('#scene-select').selectOption(id);
+    await frame.locator(`#revision[title="${revision}"]`).waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await frame.locator('#stage').getAttribute('data-empty'), String(empty), revision);
+    assert.equal(await frame.locator('#empty-art').isVisible(), empty, revision);
+  }
+  assert.deepEqual(errors, []);
+});

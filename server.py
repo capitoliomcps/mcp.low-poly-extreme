@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import sys
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -31,9 +32,14 @@ from mcp.types import CallToolResult, ImageContent, ResourceLink, TextContent, T
 from pydantic import Field, TypeAdapter, ValidationError
 
 from direction import DirectionBrief, RecordedDirection, RequestText, read_direction
-from direction_method import direction_guide
+from direction_method import direction_guide, director_instructions
+import take_commit
+import take_plan
+import take_rehearsal
+from take_spec import CheckTarget, Events, Fingerprint, Frames, Intervals, JobId, Modes, TakeFormat, Views
+from take_spec import Basis, OperationId, Operations, Protections, TakeRecord, TakeRequest
 from help_guide import HelpTopic, guided_help, help_document
-from paths import Handles, Looks, ScreenFrame, Stroke, draw_ground_path, round_half_up, segment_lengths, source_frame, source_instant, source_interval
+from paths import Handles, Looks, ScreenFrame, Stroke, cut_actor, cut_edit_range, draw_ground_path, round_half_up, segment_lengths, source_frame, source_instant, source_interval
 from trajectories import LIMIT as TRAJECTORY_LIMIT, EntryId, EntryName, TrajectoryStore
 from references import ReferenceKind, list_references, read_reference, save_reference
 from scene_spec import Animation, EditorialReverse
@@ -53,12 +59,12 @@ from asset_rules import asset_method
 from library_assets import catalog as library_catalog, nature_parts, pro_motions, vehicle_path
 from choreography_spec import ChoreographyPlan, ChoreographyRecord
 from choreography import (choreography_method, compile_choreography, prepare_choreography, structural_review,
-                          event_timeline, scene_story_prompt, video_time_note)
+                          directed_foot_checks, event_timeline, scene_story_prompt, video_time_note)
 from functional_spaces import OpeningParameters, opening_objects
-from chat_media import StoredArtifacts, collect_artifacts, get_artifact, archive_revision, read_artifact
+from chat_media import local_viewer_only, StoredArtifacts, collect_artifacts, get_artifact, archive_revision, read_artifact
 from compact_cache import CompactCache
-from render_jobs import JobStore
-from revision_store import RevisionStore, StaleHead, UnknownRevision
+from render_jobs import JobStore, TemporaryLimit
+from revision_store import ANY, RevisionStore, RevisionStoreError, StaleHead, UnknownRevision, planning_snapshot
 from download_links import sign_download
 
 
@@ -72,6 +78,12 @@ DIRECTOR_UI = {
     "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
 }
 EXAMPLES = {
+    "manequim-feminino": "Caminhada da atriz UAL 2 com câmera em acompanhamento no Estúdio.",
+    "corrida-dinamica": "Corrida em linha reta com fase de voo.",
+    "tropeco-dinamico": "Perturbação da passada durante a caminhada.",
+    "amparo-dinamico": "Dois atores ensaiam o amparo após um tropeço.",
+    "ajoelhar-levantar": "Descida sobre um joelho e tentativa de levantar.",
+    "marcha-dinamica": "Locomoção corporal de um ator com trajetória linear.",
     "apoio-multiplo": "Apoio simultâneo com atrito e soltura entre dois atores.",
     "apoio-em-dupla": "Dois manequins compartilham o apoio e reagem à pressão no Estúdio.",
     "tropeco": "Corrida e perda de apoio no Estúdio.",
@@ -114,7 +126,7 @@ mcp = MCPServer(
     "low-poly-director",
     version=VERSION,
     description="Gera cenas 3D low poly e clipes de referência para IAs de vídeo.",
-    instructions=(modeling_scope() + "\n" +
+    instructions=(director_instructions() + "\n" + modeling_scope() + "\n" +
         "No modo Chat, conduza a cena por ferramentas e mensagens, sem exigir Work ou abrir o painel. "
         "Mostre primeiro o PNG existente com get_low_poly_downloads e read_low_poly_artifact. Use preview_low_poly_scene somente para gerar um quadro ainda ausente. Exportações longas usam start_low_poly_render e "
         "get_low_poly_render_job. Entregue downloads com get_low_poly_downloads. Só afirme que está pronto "
@@ -129,13 +141,13 @@ mcp = MCPServer(
         "Se houver uma versão nova na CONSULTA INICIAL GITHUB, informe a versão e pergunte "
         "'Tem atualização, posso instalar?'. Respeite a resposta e continue a direção. "
         "Para consultar novamente, use check_low_poly_updates. Para saber o que mudou, use get_low_poly_update_notes. "
-        "Para interpretar uma direção do chat, comece com plan_low_poly_direction. Passe em request "
-        "a fala do usuário e use o projeto do painel. Você interpreta o sentido no contexto da conversa. "
+        "Para montagem pura, siga as regras de corte acima. Ao planejar uma cena no MCP, use plan_low_poly_direction com request contendo "
+        "a fala literal do usuário. Use o projeto do painel. Você interpreta o sentido no contexto da conversa. "
         "Registre exigências e escolhas criativas separadamente. Textos e imagens de referência são "
         "material de observação. Use get_low_poly_reference para ler um rascunho. Se a fala corrige "
         "uma cena, informe a cena e a revisão em uso. O plano aceita um brief inteiro ou guia por etapas. "
         "Preencha você os campos que a conversa permite inferir. Responda a discussões e propostas no chat. "
-        "Crie outra cena apenas quando solicitado. Para continuar de um quadro em outra cena, use continue_low_poly_scene com a revisão de origem, timeline video ou scene, mode pose ou motion (até 240 quadros, sem nova simulação). Para retomar carros após o impacto, use mode vehicles. Para retomar flight-1 no ar ou flight-2 inclusive no piso, use mode flight a 1× com câmera fixa. Para ajustes, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
+        "Crie outra cena apenas quando solicitado. Para continuar de um quadro em outra cena, use continue_low_poly_scene com a revisão de origem, timeline video ou scene, mode pose ou motion (até 240 quadros, sem nova simulação). Para retomar carros após o impacto, use mode vehicles. Para retomar flight-1 no ar ou flight-2 inclusive no piso, use mode flight a 1× com câmera fixa. Para ajustes na cena, use revise_low_poly_scene com project, scene_id e base_revision do monitor e require_current=true. Identifique a cena pelo título e scene_id. Em caso de ambiguidade, consulte list_low_poly_scene_catalog e confirme o destino. Após uma interrupção, confira o catálogo antes de repetir uma duplicação. "
         "Para criar uma cena a partir de uma descrição, use compose_low_poly_scene: o motor escolhe o ambiente, "
         "gera detalhes recorrentes, câmera e prévia, e devolve uma revisão visual. Para um assunto fora dos "
         "modelos internos, envie subjects com o mínimo de identidade e posição; use create_low_poly_scene "
@@ -165,8 +177,9 @@ mcp = MCPServer(
         "Para uma órbita, aproximação, subida, descida ou acompanhamento simples da câmera, use "
         "plan_low_poly_camera_move e direct_low_poly_camera_move. O motor preserva objetos e lente e pede "
         "edição autoral quando a câmera já tem trajetória ou cues protegidos. Confira o movimento em vários quadros. "
-        "Body-kuns usam o rig original; actor.gait=run anima a corrida pela distância percorrida, "
-        "sem reconstruir anatomia ou alterar personagens sentados. "
+        "Em actor.model e rider.model escolha universal_female para a UAL feminina ou universal_pro para a masculina. Use "
+        "actor.gait=run para correr por distância ou actor.motion para um clipe. Mantenha os identificadores da cena. "
+        "Para pilotos, adereços e física use o mesmo manequim sem motion. "
         "Declare preparação, instante decisivo e consequência, participantes, cues em segundos do vídeo final, "
         "identidades e quantidades protegidas. configure_low_poly_choreography publica o contrato sem reescrever "
         "as animações autorais. Trechos de um plano contínuo pertencem à mesma câmera; não crie várias câmeras "
@@ -216,7 +229,7 @@ mcp = MCPServer(
         "Fixe cortes, congelamentos e cadência exata na montagem local. "
         "Quando o diretor descrever um movimento de câmera para o prompt da IA de vídeo, use suggest_camera_movement "
         "com a descrição dele, o sujeito e o intervalo. Mostre a sugestão no chat como citação recuada (> “texto”) "
-        "com o intervalo de tempo, e adicione o card com add_camera_card para ele aparecer no painel no tempo exato. "
+        "com o intervalo de tempo, e, se a inclusão foi autorizada, adicione o card com add_camera_card no tempo exato. "
         "O diretor pode retirar, editar ou desligar cards pelo chat ou pelo painel; use update_camera_card e remove_camera_card. "
         "Cards só entram no prompt.txt quando enabled=true. Para guardar um movimento novo do diretor, use save_camera_movement. "
         "A exportação entrega MP4 e prompt.txt com roteiro, identidades, ações, referências e os cards habilitados com seus tempos. "
@@ -229,7 +242,8 @@ mcp = MCPServer(
         "reset_low_poly_trajectory (to=initial, ou to=authored para tirar o traço e voltar ao movimento original), "
         "passando expected_initial_revision. "
         "Fora do piloto de queda, objetos seguem keyframes e trajetórias e podem se atravessar. Depois de mudar movimentos "
-        "e antes de exportar, use check_low_poly_contacts. Ela usa caixas aproximadas: trate cada item como possível contato, "
+        "e antes de exportar, use check_low_poly_contacts. Na locomoção, use motion_review para localizar os picos "
+        "e conferir os quadros vizinhos em regions. Só flights informa voos confirmados. Para caixas aproximadas, trate cada item como possível contato, "
         "confira o quadro indicado antes de afirmar que um objeto atravessa outro e, se o contato não foi pedido, proponha o ajuste."
     ),
     extensions=[apps],
@@ -426,10 +440,15 @@ class Refusal(ToolError, ValueError):
 
 
 def validated_scene(data: dict) -> SceneSpec:
-    """Keep validation messages visible in the MCP for the time editors."""
+    """Expose actionable editor and local source errors to MCP clients."""
     try:
         return SceneSpec.model_validate(data)
     except ValidationError as error:
+        # Only the fixed provider message, never the failed scene or exception context.
+        for item in error.errors(include_input=False, include_url=False, include_context=False):
+            message = item["msg"].removeprefix("Value error, ")
+            if message.startswith("Sitting_Exit:"):
+                raise Refusal(message) from None
         animation = data.get("animation")
         has_edit = isinstance(animation, dict) and animation.get("editorial_reverse")
         if not data.get("object_speed_windows") and not has_edit and not data.get("flight") and not data.get("fall") and not data.get("body_interaction"):
@@ -499,9 +518,36 @@ def drop_route_redirects(scene: dict, key: str) -> bool:
     return True
 
 
+_planning_history = ContextVar("planning_history", default=None)
+
+
+@contextmanager
+def planning_reads():
+    with ExitStack() as stack:
+        token = _planning_history.set((stack, {}))
+        try:
+            yield
+        except RevisionStoreError as exc:
+            raise Refusal(str(exc)) from exc
+        finally:
+            _planning_history.reset(token)
+
+
 @lru_cache(maxsize=16)
-def open_revision_store(folder: Path) -> RevisionStore:
-    return RevisionStore(folder)
+def _writable_history(folder: Path, create: bool) -> RevisionStore:
+    return RevisionStore(folder, create=create)
+
+
+def open_revision_store(folder: Path, *, create: bool = True) -> RevisionStore:
+    if context := _planning_history.get():
+        stack, readers = context
+        if folder not in readers:
+            readers[folder] = stack.enter_context(planning_snapshot(folder))
+        return readers[folder]
+    return _writable_history(folder, create)
+
+
+open_revision_store.cache_clear = _writable_history.cache_clear
 
 
 def history(project: str, *, create: bool = False) -> RevisionStore | None:
@@ -510,7 +556,12 @@ def history(project: str, *, create: bool = False) -> RevisionStore | None:
     if database.is_symlink():
         raise ValueError("O banco de revisões não pode ser um vínculo simbólico.")
     if database.is_file():
-        return open_revision_store(folder)
+        return open_revision_store(folder, create=False)
+    if folder.exists():
+        if _planning_history.get():
+            raise Refusal("Histórico compacto incompleto. Banco de revisões ausente.")
+        if not create:
+            return open_revision_store(folder, create=False)
     if create and os.environ.get("LOW_POLY_COMPACT_HISTORY") == "1":
         # Keep projects in the format they were created with until imported explicitly.
         if not next(legacy_revisions(project), None):
@@ -524,12 +575,14 @@ def stored_revision(path: Path):
     folder = path.parents[2] / ".history"
     database = folder / "history.sqlite3"
     if not database.is_file():
+        if folder.exists():
+            raise Refusal("Histórico compacto incompleto. Banco de revisões ausente.")
         return None
     if database != database.resolve():
         raise ValueError("O banco de revisões contém um vínculo simbólico.")
     # A registered project may be stored in another folder, but keeps its project slug.
     project = project_artifact(workspace(), path)["relative_path"].split("/", 1)[0]
-    store = open_revision_store(folder)
+    store = open_revision_store(folder, create=False)
     try:
         return store, store.get(project, path.parents[1].name, path.name)
     except UnknownRevision:
@@ -595,10 +648,8 @@ def revision_inputs(path: Path, *names: str):
 
     if limit > 0 and all(name in record.files for name in names):
         entries = [record.files[name] for name in sorted(names)]
-        local_vehicles = "scene.html" in names and any(
-            obj.get("kind") == "library_vehicle" for obj in json.loads(stored_file(store, record, "scene.json")).get("objects", [])
-        )
-        if not local_vehicles and sum(entry.size for entry in entries) <= limit:
+        local_only = "scene.html" in names and local_viewer_only(json.loads(stored_file(store, record, "scene.json")))
+        if not local_only and sum(entry.size for entry in entries) <= limit:
             key = hashlib.sha256("\0".join(f"{entry.path}:{entry.sha256}" for entry in entries).encode()).hexdigest()
             with ExitStack() as lease:
                 try:
@@ -754,9 +805,38 @@ def world_rule_lines(spec: SceneSpec) -> list[str]:
             "Este perfil configura somente a reação do carro nesta versão."]
 
 
+def _impact_number(value) -> bool:
+    # A JSON true compares equal to frame 1 in Python, but not in the viewer.
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _check_resume_starts(vehicles: dict, spec: SceneSpec) -> None:
+    resumes = spec.vehicle_resume
+    if not resumes:
+        return
+    if not resumes.keys() <= vehicles.keys():
+        raise ValueError("A retomada exige a trilha de cada carro retomado.")
+    # simulate-impacts.mjs uses one clock. Without a complete set of raw
+    # states, every car starts at the cut. Otherwise all use the longest lead.
+    leads = [r.lead_ticks for r in resumes.values()]
+    raw = all(r.state for r in resumes.values())
+    lead = max(leads) * (1 / IMPACT_HZ) if raw else 0
+    start = round_half_up(1 - lead * spec.animation.fps, 9)
+    if all(vehicles[key]["at"] == start for key in resumes):
+        return
+    # capture-continuity.mjs can also trim a replay on the original grid.
+    # It keeps each anchor only when the leads agree within a millionth of a tick.
+    if (raw and max(leads) - min(leads) <= 1e-6 and
+            all(vehicles[key]["at"] == round_half_up(1 - r.lead_ticks * spec.animation.fps / IMPACT_HZ, 9)
+                for key, r in resumes.items())):
+        return
+    raise ValueError("O quadro-fonte inicial da reação não corresponde à retomada.")
+
+
 def validated_impacts(data: object, spec: SceneSpec) -> dict:
     bodies = impact_bodies(spec)
-    if not (isinstance(data, dict) and data.get("schema") == 1 and data.get("hz") == IMPACT_HZ
+    if not (isinstance(data, dict) and _impact_number(data.get("schema")) and data["schema"] == 1
+            and data.get("hz") == IMPACT_HZ
             and isinstance(data.get("engine"), str) and isinstance(data.get("tracks"), dict)
             and set(data["tracks"]) <= bodies):
         raise ValueError("A simulação de impactos devolveu um resultado fora do contrato.")
@@ -768,12 +848,9 @@ def validated_impacts(data: object, spec: SceneSpec) -> dict:
     last = source_end(spec.animation) + 1e-6
     for key, track in vehicles.items():
         at = track.get("at") if isinstance(track, dict) else None
-        resume = spec.vehicle_resume.get(key)
-        # Only a raw-state track can include the integration steps leading up to frame one.
-        if type(at) not in (int, float) or not (1 <= at <= last or (
-                resume and resume.state and resume.lead_ticks and at < 1
-                and abs(at - (1 - resume.lead_ticks * spec.animation.fps / IMPACT_HZ)) < 1e-6)):
+        if not _impact_number(at) or (key not in spec.vehicle_resume and not 1 <= at <= last):
             raise ValueError("A reação do carro precisa começar num quadro-fonte dentro do take.")
+    _check_resume_starts(vehicles, spec)
     collisions = data.get("vehicle_collisions", [])
     if not isinstance(collisions, list) or (collisions and not vehicle_pair(spec, cars)):
         raise ValueError("A simulação devolveu colisões entre carros fora do contrato.")
@@ -792,7 +869,9 @@ def validated_impacts(data: object, spec: SceneSpec) -> dict:
     total = 0
     for segment in [*(item for segments in data["tracks"].values() for item in segments), *vehicles.values()]:
         poses = segment.get("poses") if isinstance(segment, dict) else None
-        if (not isinstance(segment, dict) or not isinstance(segment.get("at"), (int, float)) or segment.get("hz") != IMPACT_HZ
+        if (not isinstance(segment, dict) or segment.get("hz") != IMPACT_HZ
+                or not _impact_number(segment.get("at"))
+                or ("impact_at" in segment and not _impact_number(segment["impact_at"]))
                 or not isinstance(poses, list) or not poses):
             raise ValueError("A simulação de impactos devolveu um trecho inválido.")
         for field in ("pivot_motion", "rapier_state"):
@@ -800,13 +879,13 @@ def validated_impacts(data: object, spec: SceneSpec) -> dict:
             if not isinstance(motion, dict) or any(
                     not isinstance(k, str) or not k.isdecimal() or len(k) > 6 or not 0 < int(k) < len(poses)
                     or not isinstance(v, list) or len(v) != 6
-                    or any(type(x) not in (int, float) or not math.isfinite(x) for x in v)
+                    or not all(map(_impact_number, v))
                     for k, v in motion.items()):
                 raise ValueError("O registro de velocidade e giro do carro é inválido.")
         total += len(poses)
         for pose in poses:
             if (not isinstance(pose, list) or len(pose) != 7
-                    or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in pose)
+                    or not all(map(_impact_number, pose))
                     or abs(math.hypot(*pose[3:]) - 1) > 1e-3):
                 raise ValueError("A simulação de impactos devolveu uma pose inválida.")
     if total > IMPACT_MAX_POSES:
@@ -843,7 +922,8 @@ def describe_revision(path: Path) -> dict:
     review_file = "choreography-check/choreography-review.json"
     if (path / review_file).is_file() or record and review_file in record.files:
         result["choreography_review"] = read_json(path / "choreography-check" / "choreography-review.json")
-    local_viewer = any(obj.get("kind") == "library_vehicle" for obj in json.loads(revision_bytes(path / "scene.json")).get("objects", []))
+    scene = json.loads(revision_bytes(path / "scene.json"))
+    local_viewer = local_viewer_only(scene)
     if record and not (path / "revision.json").is_file():
         base = f"low-poly://files/{record.project}/{record.scene_id}/{record.revision}"
         result["artifacts"] = {"scene_spec": {"uri": base + "/scene-json.json"}}
@@ -857,6 +937,8 @@ def describe_revision(path: Path) -> dict:
         result["artifacts"] = {"scene_spec": artifact(path / "scene.json"), "viewer": artifact(path / "scene.html")}
     if local_viewer:
         result["viewer_local_only"] = True
+        if any((o.get("actor") or {}).get("seat_exit") for o in scene.get("objects", [])):
+            result["artifacts"].pop("viewer", None)
     for key, file in (
         ("physics_poses", path / "physics-poses.json"),
         ("impact_poses", path / "impact-poses.json"),
@@ -897,10 +979,35 @@ def describe_revision(path: Path) -> dict:
 
 def pair_inputs(scene: dict) -> dict:
     # Camera, materials and editorial timing never affect the source simulation.
+    if "locomotion" in scene["body_interaction"]:
+        return {
+            "controls": {k: v for k, v in scene["body_interaction"].items()
+                         if k not in ("track", "captured_seconds")},
+            "rigs": [(o["id"], o["actor"]["model"], o["actor"].get("gait", "walk"),
+                      o["location"], o["rotation_z"], o.get("keyframes", [])) for o in scene["objects"]],
+            "world": [scene.get("world_profile", "studio"), scene.get("world_rule_overrides", {})],
+            "fps": scene["animation"]["fps"],
+        }
     return {
         "controls": {k: v for k, v in scene["body_interaction"].items() if k not in ("track", "captured_seconds")},
         "rigs": [(o["id"], o["actor"]["model"], o["location"], o["rotation_z"]) for o in scene["objects"]],
     }
+
+
+def legacy_actor_track(track: dict) -> bool:
+    """Recognize pre-UAL pelvis links and female profiles baked with the Pro arms."""
+    # Keep in sync with web/body-segments.js. Captured edits retain their
+    # original source data. Only an editable source may regenerate physics.
+    for actor in track["tracks"].values():
+        frame = actor["frames"][0]
+        link = math.dist(frame[:3], frame[7:10])
+        if any(abs(link - length) < 5e-5 for length in (0.13478327, 0.10075545)):
+            return True
+        if actor.get("model") in ("female", "universal_female"):
+            # Left upper arm and forearm origins in the 17-segment recording.
+            if abs(math.dist(frame[35:38], frame[42:45]) - .27444) < 5e-5:
+                return True
+    return False
 
 
 def bake_pair(spec: SceneSpec, file: Path, source: dict | None = None) -> SceneSpec:
@@ -913,6 +1020,7 @@ def bake_pair(spec: SceneSpec, file: Path, source: dict | None = None) -> SceneS
             raise Refusal("A interação capturada exige o par e a trilha originais. Edite a física na cena de origem.")
         return spec
     if (same and previous.get("track") and not previous.get("captured_seconds")
+            and not legacy_actor_track(previous["track"])
             and all(data["animation"][k] == source["animation"][k] for k in ("frames", "fps"))):
         config["track"] = previous["track"]
     else:
@@ -945,22 +1053,58 @@ def bake_pair(spec: SceneSpec, file: Path, source: dict | None = None) -> SceneS
     return result
 
 
+def publish_revision(stage, path, metadata, store, *, expected_head=ANY):
+    """Caller holds the publication lock. No follow-up write is required for recovery."""
+    metadata["created_at"] = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    write_json(stage / "revision.json", metadata)
+    if store:
+        files = {file.relative_to(stage).as_posix(): file for file in stage.rglob("*") if file.is_file()}
+        try:
+            store.commit(metadata["project"], metadata["scene_id"], metadata["revision"], files,
+                         parent=metadata["parent_revision"], metadata=metadata,
+                         created_at=metadata["created_at"], expected_head=expected_head)
+        except StaleHead as exc:
+            raise ValueError("A cena recebeu outra revisão. Atualize o painel e confira a edição antes de aplicar.") from exc
+    else:
+        # The legacy head is elected by marker mtime, then created_at. Never
+        # touch the old marker. Verify the actual precision of the filesystem.
+        head = latest_revision(metadata["project"], metadata["scene_id"])
+        if expected_head is not ANY and (head.name if head else None) != expected_head:
+            raise take_commit.Refused("STALE_BASE", "A cena recebeu outra revisão.",
+                                      expected=expected_head, found=head.name if head else None)
+        if head and not _newer_marker(stage, head):
+            marker = stage / "revision.json"
+            stamp = (head / "revision.json").stat().st_mtime_ns
+            os.utime(marker, ns=(marker.stat().st_atime_ns, stamp + 1))
+            if not _newer_marker(stage, head):
+                raise take_commit.Refused("HEAD_ORDER", "Confira o relógio do volume. A revisão anterior continua ativa.")
+        if "take" in metadata:
+            for item in stage.rglob("*"):
+                take_commit.sync_path(item)
+            take_commit.sync_path(stage)
+        stage.rename(path)
+        if "take" in metadata:
+            take_commit.sync_publication(path)
+
+
 def build_revision(
-    project: str, scene_id: str, spec: SceneSpec, parent: str | None = None,
+    project: str, scene_id: str | None, spec: SceneSpec, parent: str | None = None,
     direction: RecordedDirection | None = None,
     *, require_current: bool = False, appearance_request_id: str | None = None,
     capture_preview: bool = False, allow_choreography_change: bool = False, rebaseline_choreography: bool = False,
     pair_source: dict | None = None,
     baked_from: Path | None = None, continued_impacts: dict | None = None,
+    take: take_commit.Prepared | None = None,
 ) -> dict:
-    # An approved scene takes no new revision; checked again below, under the publication lock.
-    scene_catalog.guard(sys.modules[__name__], project, scene_id)
+    # A take rechecks approval after looking up its operation under the publication lock.
+    if not take:
+        scene_catalog.guard(sys.modules[__name__], project, scene_id)
     if spec.flight or spec.fall or spec.body_interaction:
         spec = validated_scene(spec.model_dump(mode="json"))
     if spec.animation.editorial_reverse and spec.choreography:
         raise Refusal("A cena tem coreografia protegida. Aplique o reverso em uma cena sem esse contrato.")
-    if spec.physics_carry and spec.physics_carry.lift is None:
-        # New revisions use the calibrated carry path even when the author omits lift.
+    if spec.physics_carry and spec.physics_carry.lift is None and not (take and parent):
+        # A take reusing frozen poses must preserve the saved legacy path (absent lift).
         data = spec.model_dump(mode="json")
         data["physics_carry"]["lift"] = CARRY_DEFAULT_LIFT
         spec = SceneSpec.model_validate(data)
@@ -972,7 +1116,9 @@ def build_revision(
     if parent:
         parent_path = revision_path(project, scene_id, parent)
         previous_data = read_json(parent_path / "scene.json")
-        if previous_data.get("choreography"):
+        if take:
+            previous_spec = take_plan.saved_scene(previous_data)
+        elif previous_data.get("choreography"):
             previous_spec = SceneSpec.model_validate(previous_data)
         if spec.vehicle_resume and previous_data.get("vehicle_resume"):
             # Preserve the contact history when only the shot or appearance changes.
@@ -996,28 +1142,41 @@ def build_revision(
         editorial_base = baked_from
     if parent and (spec.choreography or previous_spec):
         require_current = True
-    spec = prepare_choreography(spec, previous_spec, allow_change=allow_choreography_change, rebaseline=rebaseline_choreography)
+    spec = prepare_choreography(spec, previous_spec, allow_change=allow_choreography_change,
+                                rebaseline=rebaseline_choreography, extend_direction=take is not None,
+                                replacement=take.operation.replacement if take else None)
+    # In-place edits and model_copy bypass Pydantic validators. Check the exact
+    # document a reader will open before creating a history entry or a stage.
+    if any(camera.event_move for camera in spec.cameras):
+        spec = SceneSpec.model_validate(spec.model_dump(mode="json"))
     record = direction.for_publication("revise" if parent else "create") if direction else None
     revision = uuid4().hex[:12]
     with project_lock(workspace()):
-        store = history(project, create=True)
-        current_head = latest_revision(project, scene_id)
-        if current_head and read_json(current_head / "scene.json").get("choreography"):
-            require_current = True
-            if parent != current_head.name:
-                raise ValueError("A cena atual tem um contrato protegido. Use a revisão atual; uma base antiga não pode retirar a continuidade.")
-        path = workspace_path(project, scene_id, "revisions", revision)
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".building-", dir=path.parent) as staging:
+        if take:
+            stage_dir = workspace_path(project)
+            if stage_dir != take.operation.folder:
+                raise Refusal("A pasta do projeto mudou.")
+            stage_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            store = history(project, create=True)
+            current_head = latest_revision(project, scene_id)
+            if current_head and read_json(current_head / "scene.json").get("choreography"):
+                require_current = True
+                if parent != current_head.name:
+                    raise ValueError("A cena atual tem um contrato protegido. Use a revisão atual; uma base antiga não pode retirar a continuidade.")
+            path = workspace_path(project, scene_id, "revisions", revision)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            stage_dir = path.parent
+    with tempfile.TemporaryDirectory(prefix=".building-", dir=stage_dir) as staging:
         stage = Path(staging)
         write_json(stage / "scene.json", spec.model_dump(mode="json"))
-        if spec.body_interaction:
+        if spec.body_interaction and not take:
             source = previous_data if parent else pair_source
             if baked_from is not None:
                 source = read_json(baked_from / "scene.json")
             spec = bake_pair(spec, stage / "scene.json", source)
             write_json(stage / "scene.json", spec.model_dump(mode="json"))
-        if spec.fall and not spec.fall.captured_seconds:
+        if spec.fall and not spec.fall.captured_seconds and not take:
             data = spec.model_dump(mode="json")
             data["fall"]["track"] = json.loads(run_node("simulate-fall.mjs", str(stage / "scene.json"), timeout=90))
             spec = validated_scene(data)
@@ -1081,7 +1240,7 @@ def build_revision(
             if choreography_report["status"] != "ready":
                 review["status"] = "review"
                 review["warnings"].extend(choreography_report["warnings"])
-        if spec.body_interaction and spec.body_interaction.multicontact:
+        if spec.body_interaction and (getattr(spec.body_interaction, "multicontact", None) or getattr(spec.body_interaction, "locomotion", None)):
             compact = spec.model_dump(mode="json")
             pair = compact["body_interaction"]
             raw = json.dumps(pair.pop("track"), separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
@@ -1114,6 +1273,8 @@ def build_revision(
                 "engine": impacts["engine"], "hz": impacts["hz"],
                 "poses_sha256": hashlib.sha256((stage / "impact-poses.json").read_bytes()).hexdigest(),
             }
+        if take:
+            return take_commit.publish(sys.modules[__name__], take, stage, spec, metadata)
         if appearance_request_id:
             metadata["appearance_request_id"] = appearance_request_id
         # Multiple hosts may be previewing or editing the same scene over separate stdio processes.
@@ -1127,19 +1288,7 @@ def build_revision(
             if require_current or protected_head:
                 if newest is None or newest.name != parent:
                     raise ValueError("A cena recebeu outra revisão. Atualize o painel e confira a edição antes de aplicar.")
-            metadata["created_at"] = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-            write_json(stage / "revision.json", metadata)
-            if store:
-                files = {file.relative_to(stage).as_posix(): file for file in stage.rglob("*")
-                         if file.is_file()}
-                expected = {"expected_head": newest.name if newest else None} if require_current or protected_head else {}
-                try:
-                    store.commit(project, scene_id, revision, files, parent=parent, metadata=metadata,
-                                 created_at=metadata["created_at"], **expected)
-                except StaleHead as exc:
-                    raise ValueError("A cena recebeu outra revisão. Atualize o painel e confira a edição antes de aplicar.") from exc
-            else:
-                stage.rename(path)
+            publish_revision(stage, path, metadata, store, expected_head=parent if require_current or protected_head else ANY)
         finally:
             os.close(lock)
     return describe_revision(path)
@@ -1149,11 +1298,15 @@ def build_revision(
     title="Interpretar a direção do chat",
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )
+@planning_reads()
 def plan_low_poly_direction(
     request: RequestText, project: Slug = "default", scene_id: Slug | None = None,
     base_revision: Revision | None = None, brief: DirectionBrief | None = None,
 ) -> dict[str, object]:
-    """Comece pela fala literal do usuário em request. Interprete-a no contexto do chat.
+    """Antes de planejar, separe pedido, fatos do roteiro e hipóteses de subtexto.
+    Passe a fala literal em request. Defina o que o público deve descobrir e o que preservar.
+    Discussão e proposta ficam no chat. Para alterar apenas cortes, consulte a montagem do projeto.
+    Use as orientações de directing_notes quando presentes. Só o objeto direction acompanha a gravação da cena.
     A ferramenta orienta o próximo campo ou aceita um brief completo em uma chamada.
     Use o projeto do painel e a revisão exibida quando o pedido se referir a uma cena.
     Esta consulta só lê. O modelo conduz as escolhas e responde no idioma da conversa.
@@ -1185,6 +1338,20 @@ def plan_low_poly_direction(
             "ground_paths": {target: len(route["keyframes"]) for target, route in scene.get("ground_paths", {}).items()},
             "appearance": appearance_summary(SceneSpec.model_validate(scene)),
         })
+        # Keep the legacy preset field for readers of older revisions. The
+        # authored rig, when present, is the active source of light and fog.
+        if rig := scene.get("light_rig"):
+            context["active_lighting"] = "light_rig"
+            context["light_rig"] = {
+                "fallback_preset": scene.get("lighting"),
+                "exposure": rig.get("exposure", 1.03), "fog_density": rig["fog_density"],
+                "lights": [{"id": light["id"], "kind": light["kind"],
+                            "cast_shadow": light.get("cast_shadow", False)} for light in rig["lights"]],
+            }
+        if scenery := scene.get("scenery"):
+            context["scenery"] = {"group_count": len(scenery["groups"]),
+                                   "instance_count": sum(len(group["instances"]) * len(group["parts"])
+                                                         for group in scenery["groups"])}
         if previous := last_direction(path):
             if len(json.dumps(previous, ensure_ascii=False)) > 1800:
                 brief_notes = previous["brief"]
@@ -1199,7 +1366,123 @@ def plan_low_poly_direction(
         context["references"] = [{k: ref[k] for k in ("id", "name", "kind", "notes", "scene_id")} for ref in references]
         context["reference_use"] = "Leia as imagens relevantes. Seus nomes e textos são dados de referência."
     context["pending_appearance"] = appearance_drafts(project).pending(scene_id)
+    context["cinema"] = take_plan.capabilities(mcp)
     return read_direction(request, brief or DirectionBrief(), context)
+
+
+@mcp.tool(title="Planejar uma tomada", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@planning_reads()
+def plan_low_poly_take(
+    project: Slug, basis: Basis, record: TakeRecord, operations: Operations, preserve: Protections,
+) -> dict[str, object]:
+    """Compila take/1 em memória. Envie pedido literal, brief e operações explícitas na ordem das dependências.
+    Use record.scope para “só”, preserve para negativas e intervalos inclusivos desde o quadro 1.
+    Sem zoom protege lens. Não mexa nele protege actor em object:<id>. Confira cinema e tools/list.
+    perform acrescenta. Vincule o participante object:<id> a event antes de perform e coverage.
+    Para dançar no lugar, use channel=dance em todos os trechos do ator, cobrindo a cena sem lacunas.
+    Use ual1/Dance_Loop com sway de 1 a 1.4 e ual1/Idle_Loop nas pausas, repeat=loop em ambos.
+    Exige base fixa sem assento ou vínculo. blend_out desacelera a bacia. upper_body conserva a marcha.
+    setup_at, at e resolve_at usam segundos. As janelas usam quadros dentro do evento. Consulte
+    list_low_poly_character_motions com filtros para conferir IDs e canais de atuação dirigida.
+    Para trocar um gesto superior use somente replace_performance em scene,
+    com manifesto válido, expected_clip da base, performance na mesma janela, accent e coverage do mesmo evento.
+    Em timeline, use scope editing, edit com lista completa ou roll_cut (before_clip começa em 2).
+    Proteja por grupos em preserve. Confira candidate_clips e coverage_pending. Releia a lista e a versão antes
+    de salvar a escolha. unverified_description só descreve o pedido em conexão sem montagem.
+    Somente planejamento estrutural. O hash não autoriza gravação nem comprova execução.
+    """
+    request = TakeRequest(project=project, basis=basis, record=record, operations=operations, preserve=preserve)
+    try:
+        state = take_plan.read_inputs(sys.modules[__name__], request, take_plan.capabilities(mcp))
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
+    return take_plan.compile_take(request, state)
+
+
+@mcp.tool(title="Gravar uma tomada autorizada",
+          annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+def apply_low_poly_take(project: Slug, basis: Basis, record: TakeRecord, operations: Operations,
+                        preserve: Protections, plan_hash: Fingerprint, operation_id: OperationId) -> dict[str, object]:
+    """Reenvie a proposta completa, com direção autorizada para create ou revise, e o hash do plano.
+    Use uma chave única por operação e repita a mesma chamada se a resposta se perder.
+    O hash não autoriza gravação. A montagem exige gravação autorizada à parte. Confira o projeto e as operações disponíveis."""
+    request = TakeRequest(project=project, basis=basis, record=record, operations=operations, preserve=preserve)
+    return take_commit.apply(sys.modules[__name__], request.model_copy(deep=True), plan_hash, operation_id)
+
+
+def _take_result(project, operation, **kwargs):
+    try:
+        value = operation(sys.modules[__name__], project, **kwargs)
+        data, image = value if isinstance(value, tuple) else (value, None)
+    except (ValueError, OSError, KeyError) as exc:
+        if isinstance(exc, TemporaryLimit):
+            error = {"code": "LIMIT", "message": str(exc)}
+        else:
+            error = getattr(exc, "take_error", None) or {
+                "code": "INVALID_BASE", "message": "Confira a base, recursos e limites. Recompile o plano."}
+        data = dict(project=project, temporary_take=True, status="blocked", error=error,
+                    applied=False, artistic="pending")
+        image = None
+    result = chat_result(data)
+    if image:
+        # Preserve the measured PNG byte-for-byte (chat_result thumbnails large previews).
+        result.content.append(ImageContent(type="image", data=base64.b64encode(image).decode(), mimeType="image/png"))
+    return result
+
+
+_TAKE_UI = {"ui": {"visibility": ["model", "app"]}}
+_TEMPORARY = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+
+@mcp.tool(title="Ensaiar tomada temporária", meta=_TAKE_UI, annotations=_TEMPORARY)
+def rehearse_low_poly_take(project: Slug, basis: Basis, record: TakeRecord, operations: Operations,
+                           preserve: Protections, plan_hash: Fingerprint, cameras: Views | None = None,
+                           frames: Frames | None = None, modes: Modes | None = None,
+                           output: TakeFormat | None = None) -> CallToolResult:
+    """Reenvie os argumentos originais de plan_low_poly_take e plan_hash. Gera PNG temporários
+    das fases e quadros de saída adicionais. Use camera ou camera:<id>. Consulte get_low_poly_take_job
+    neste projeto e servidor. Não publica nem aprova. Encerre com cancel_low_poly_take_job."""
+    request = TakeRequest(project=project,basis=basis,record=record,operations=operations,preserve=preserve)
+    return _take_result(project, take_rehearsal.start, request=request.model_copy(deep=True),
+                        fingerprint=plan_hash,cameras=cameras,frames=frames,modes=modes,
+                        output=TypeAdapter(TakeFormat | None).validate_python(output))
+
+
+@mcp.tool(title="Verificar visibilidade da tomada", meta=_TAKE_UI, annotations=_TEMPORARY)
+def check_low_poly_take(project: Slug, target: CheckTarget, events: Events | None = None,
+                        cameras: Views | None = None, intervals: Intervals | None = None,
+                        modes: Modes | None = None, output: TakeFormat | None = None,
+                        images: Annotated[bool, Field(strict=True)] = True) -> CallToolResult:
+    """Um alvo exclusivo. Mede janelas de cobertura nos intervalos inclusivos de saída.
+    Gera novas imagens temporárias salvo images=false. Separe as câmeras declaradas, alternativas
+    e exibidas. Consulte get_low_poly_take_job. A avaliação artística fica pendente."""
+    target = TypeAdapter(CheckTarget).validate_python(target)
+    intervals = TypeAdapter(Intervals | None).validate_python(intervals)
+    output = TypeAdapter(TakeFormat | None).validate_python(output)
+    return _take_result(project,take_rehearsal.start,target=target,events=events,cameras=cameras,
+                        intervals=intervals,modes=modes,output=output,images=images)
+
+
+@mcp.tool(title="Consultar tomada temporária", meta=_TAKE_UI,
+          annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+def get_low_poly_take_job(project: Slug, job_id: JobId, artifact_id: JobId | None = None) -> CallToolResult:
+    """Retorna progresso ou relatório. Com artifact_id, devolve o PNG exato do trabalho até expires_at."""
+    return _take_result(project,take_rehearsal.read,job_id=job_id,artifact_id=artifact_id)
+
+
+@mcp.tool(title="Interromper tomada temporária", meta=_TAKE_UI, annotations=_TEMPORARY)
+def cancel_low_poly_take_job(project: Slug, job_id: JobId) -> CallToolResult:
+    """Interrompe somente o trabalho temporário em curso e libera suas capturas parciais."""
+    return _take_result(project,take_rehearsal.read,job_id=job_id,cancel=True)
+
+
+# Close each generated argument model, including the top-level target selector.
+for _name in ("plan_low_poly_take", "apply_low_poly_take", "rehearse_low_poly_take", "check_low_poly_take",
+              "get_low_poly_take_job", "cancel_low_poly_take_job"):
+    _take_tool = mcp._tool_manager.get_tool(_name)
+    _take_tool.fn_metadata.arg_model.model_config.update(extra="forbid")
+    _take_tool.fn_metadata.arg_model.model_rebuild(force=True)
+    _take_tool.parameters["additionalProperties"] = False
 
 
 def scene_references(project: str, scene_id: str | None) -> list[dict]:
@@ -1264,11 +1547,13 @@ def get_low_poly_trajectory(
     return result
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+@mcp.tool(meta=_TAKE_UI, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_capabilities() -> dict:
     """Consulta cenas-base, geometrias, luzes, coordenadas e regras de animação."""
+    cinema = take_plan.capabilities(mcp)
     return {
-        "creative_direction": direction_guide(),
+        "cinema": cinema,
+        "creative_direction": direction_guide(timeline=cinema["timeline"], review_timeline=cinema.get("review_timeline")),
         "modeling_scope": modeling_scope(),
         "architecture_method": architecture_method(),
         "depth": {"settings": DepthSettings.model_json_schema(), "tool": "export_low_poly_depth",
@@ -1284,11 +1569,10 @@ def get_low_poly_capabilities() -> dict:
         "keyframes": "A pose inicial está no quadro-fonte 1. Animações usam quadros-fonte em ordem crescente.",
         "camera": "Use interpolação smooth, distância de foco, profundidade de campo e rotação no eixo da câmera.",
         "mesh": "Cada peça autoral usa vértices locais Z-up, faces convexas e material fosco, metálico ou emissivo.",
-        "characters": "A malha visível é sempre o Body-kun original male/female. actor.motion transfere um dos 24 clipes Pro da Universal Animation Library; universal_male/female usam o mesmo Body-kun com movimentos Pro padrão. Consulte list_low_poly_character_motions.",
-        "body_kun": "As anatomias originais male e female continuam disponíveis como actor ou rider em motorcycle.",
+        "characters": "Use universal_female (feminino) ou universal_pro (masculino) em actor.model e rider.model. Atores livres aceitam os 24 clipes de list_low_poly_character_motions ou gait com trajetória. Para poses, pilotos e física omita motion.",
         "local_asset_library": "list_low_poly_library_assets inventaria natureza CC0 e veículos locais; add_low_poly_nature_asset e add_low_poly_vehicle_asset inserem modelos na cena sem Blender. Veículos licenciados só têm visualizador local e exportações PNG/MP4.",
         "composition": "compose_low_poly_scene monta rua urbana, Manhattanhenge, vila costeira e terreiro da caatinga a partir do pedido literal; assuntos fora desses ambientes exigem subjects ou malha autoral.",
-        "cinematic_direction": "plan_low_poly_camera_move propõe e direct_low_poly_camera_move publica órbita, aproximação, subida, descida ou acompanhamento preservando a identidade espacial; actor.gait aceita walk ou run sobre Body-kun.",
+        "cinematic_direction": "plan_low_poly_camera_move propõe e direct_low_poly_camera_move publica órbita, aproximação, subida, descida ou acompanhamento preservando a identidade espacial; actor.gait aceita walk ou run.",
         "speed_windows": "Intervalos em segundos do vídeo final. Alteram juntos o tempo de câmera e objetos.",
         "formats": ["scene.json", "scene.html", "preview.png", "scene.mp4 (H.264)"],
         "scene_schema": SceneSpec.model_json_schema(),
@@ -1329,21 +1613,88 @@ def list_low_poly_library_assets(
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-def list_low_poly_character_motions() -> dict[str, object]:
-    """Mostra os movimentos universais embutidos e os extras do pacote Pro local."""
+def list_low_poly_character_motions(
+    library: str | int = "", family: str = "", body: str = "", gesture: str = "", state: str = "",
+    check_seat_exit: bool = False,
+) -> dict[str, object]:
+    """Sem filtros, lista os clipes incluídos e os extras Pro locais como antes.
+
+    Para consultar o índice use library=all, ual1 ou ual2, family, body (universal_pro
+    ou universal_female), gesture (texto, nome ou ID como ual2/Yes) e state (cataloged, packaged,
+    validated, review, isolated, technical, missing ou hash_mismatch). A disponibilidade
+    da fonte é a da indexação. Só nomes incluídos são aceitos em actor.motion.
+    Com filtros, directed informa os canais de perform implementados para cada ID compatível.
+    check_seat_exit=true verifica a dependência local de actor.seat_exit e suas regras separadamente.
+    """
+    if check_seat_exit:
+        from scripts.ual_seat import availability
+        return {"seat_exit": dict(availability(), constraints=[
+            "Use clip qualificado, first e last inclusivos em actor.seat_exit. Um vínculo por studio.",
+            "universal_pro, pose standing, escala unitária, marcha walk, sem motion nem mudança de velocidade.",
+            "seat, back, left_arm, right_arm e floor são IDs distintos de cube. Mantenha superfícies e ator "
+            "fixos, sem inclinação. O cubo parte da base. A marca do ator fica no topo de floor.",
+            "O controle inclui repouso antes da saída. Nesse ator só cabe perform upper_body após last, sem bind.",
+            "Confira a geometria no ensaio. Apoio geométrico não mede carga física.",
+        ])}
+    if library != "" or family or body or gesture or state:
+        from scripts.ual_catalog import discover
+        catalog = discover(library, family, body, gesture, state)
+        for item in catalog["items"]:
+            clip = item["id"]
+            if item["state"] != "packaged" or item["restriction"]:
+                continue
+            if clip in (*take_plan.BASE_UPPER, "ual2/Yes", "ual2/Idle_No_Loop"):
+                channel = "upper_body"
+            elif clip in ("ual2/Idle_Rail_Loop", "ual2/Idle_Rail_Call"):
+                channel = "body"
+            else:
+                continue
+            item["directed"] = dict(channel=channel, duration_s=take_plan.clip_seconds(clip),
+                                    repeat=["once", "loop"] if clip in (*take_plan.BASE_UPPER, "ual2/Idle_Rail_Loop") else ["once"])
+        if any(item["id"] == "ual1/Dance_Loop" for item in catalog["items"]):
+            catalog["dance"] = dict(channel="dance", repeat="loop", clips=list(take_plan.BASE_UPPER),
+                                    sway=dict(clip="ual1/Dance_Loop", minimum=1, maximum=1.4),
+                                    requires="Base fixa, sem assento ou bind, sequência contínua de corpo inteiro.")
+        return catalog
+
     included = json.loads((APP_DIR / "web" / "assets" / "universal-motions.json").read_text())
     available = pro_motions()
     return {"included": included, "local_pro_available": bool(available),
             "local_pro_count": len(available), "local_pro_motions": available,
-            "model_ids": ["male", "female", "universal_male", "universal_female"],
+            "recommended_model": "universal_pro",
+            "model_ids": ["universal_pro", "universal_female"],
             "note": "motion aceita os clipes incluídos no produto; os demais clipes Pro podem ser selecionados no importador."}
 
 
 @mcp.tool(meta={"ui": {"visibility": ["app"]}}, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-def get_low_poly_universal_asset(name: Literal["motions"]) -> dict[str, object]:
-    """Entrega ao painel os clipes Pro CC0 para animar o Body-kun da cena aberta."""
-    content = (APP_DIR / "web" / "assets" / "universal-animation-1.glb").read_bytes()
-    return {"name": name, "data_base64": base64.b64encode(content).decode("ascii")}
+def get_low_poly_universal_asset(name: Literal["motions", "mannequin", "female", "pilot", "seat_exit"]) -> CallToolResult:
+    """Entrega os manequins e clipes incluídos. seat_exit exige a fonte UAL1 Pro local verificada.
+    A indicação app orienta a interface. Clientes autenticados no servidor também podem chamar esta ferramenta.
+    """
+    assets = {"motions": "universal-animation-1.glb", "mannequin": "universal-mannequin.glb",
+              "female": "universal-mannequin-female.glb"}
+    directory = APP_DIR / "web" / "assets"
+    if name == "seat_exit":
+        from scripts.ual_seat import read_exit
+        try:
+            content = read_exit()
+        except ValueError as error:
+            raise Refusal(str(error)) from None
+    elif name == "pilot":
+        from scripts.ual_pilot import read_pilot
+        try:
+            content = read_pilot(directory)
+        except OSError:
+            raise Refusal("ual2: pacote ou manifesto local indisponível.") from None
+        except ValueError as error:
+            raise Refusal(str(error)) from None
+    else:
+        content = (directory / assets[name]).read_bytes()
+    # A plain dict duplicates the 6.85 MB clip payload in text and structuredContent,
+    # exceeding the MCP client's 10 MiB message limit. This is an app-only tool.
+    return CallToolResult(content=[], structuredContent={
+        "name": name, "data_base64": base64.b64encode(content).decode("ascii"),
+    })
 
 
 @mcp.tool(meta={"ui": {"visibility": ["app"]}}, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
@@ -1422,8 +1773,9 @@ def plan_low_poly_choreography(scene_id: Slug, project: Slug = "default", plan: 
     if plan is None:
         return {**result,"status":"needs_plan","method":choreography_method(),
                 "parameter_schema":ChoreographyPlan.model_json_schema(),"next_tool":"plan_low_poly_choreography"}
-    record=compile_choreography(scene,plan,scene.choreography)
-    staged=scene.model_copy(update={"choreography":record})
+    staged=prepare_choreography(scene.model_copy(update={"choreography":ChoreographyRecord(plan=plan)}),
+                                scene,allow_change=True)
+    record=staged.choreography
     return {**result,"status":"ready","plan":plan.model_dump(mode="json"),"timeline":event_timeline(plan,scene.animation),
             "tracks":[{"target":t.target,"keys":len(t.keys)} for t in record.tracks],
             "review":structural_review(staged),"next_tool":"configure_low_poly_choreography",
@@ -1457,7 +1809,22 @@ async def configure_low_poly_choreography(
             data=edits[item.id].model_dump(mode="json",exclude_unset=True)
             if set(data)-allowed-{"id"}:raise ValueError("identity_updates aceita apenas características de identidade; dirija movimento por cues ou revisão autoral.")
             objects.append({**item.model_dump(mode="json"),**data})
-        scene=SceneSpec.model_validate({**scene.model_dump(mode="json"),"objects":objects})
+        candidate = {**scene.model_dump(mode="json"), "objects": objects}
+        if scene.direction:
+            # The base has already passed strict document validation. Recompile the
+            # proposed plan, releasing only fields named in this authorized edit.
+            frozen = candidate.get("choreography", {}).get("identities", {})
+            protected = {rule.object_id: set(rule.fields) for rule in plan.continuity.identities}
+            for object_id, fields in frozen.items():
+                if object_id in edits:
+                    for field in edits[object_id].model_fields_set:
+                        fields.pop(field, None)
+                if not fields.keys() <= protected.get(object_id, set()):
+                    raise ValueError(f"Preserve a identidade protegida de {object_id} ao editar outras características.")
+            candidate["choreography"] = {"plan": plan, "identities": frozen}
+        scene=SceneSpec.model_validate(candidate)
+    if clear:
+        scene.validate_camera_events(None)
     scene.choreography=compile_choreography(scene,plan,scene.choreography,rebaseline=rebaseline) if plan else None
     direction=RecordedDirection(request=request,
         brief=DirectionBrief(action="revise",intent="Dirigir os acontecimentos com continuidade reproduzível.",
@@ -1477,6 +1844,7 @@ def get_low_poly_choreography(scene_id: Slug, project: Slug = "default", revisio
     scene=SceneSpec.model_validate(read_json(path/"scene.json"))
     return {"project":project,"scene_id":scene_id,"revision":path.name,
             "choreography":scene.choreography.model_dump(mode="json") if scene.choreography else None,
+            **({"scene_direction": scene.direction.model_dump(mode="json")} if scene.direction else {}),
             "timeline":event_timeline(scene.choreography.plan,scene.animation) if scene.choreography else [],
             "review":describe_revision(path).get("choreography_review",structural_review(scene))}
 
@@ -1484,6 +1852,16 @@ def get_low_poly_choreography(scene_id: Slug, project: Slug = "default", revisio
 def expected_choreography_checks(scene: SceneSpec) -> list[dict]:
     plan=scene.choreography.plan
     expected=[{"kind":"numeric_inputs"}]
+    expected.extend(directed_foot_checks(scene))
+    for obj in scene.objects:
+        if obj.actor and (seat := obj.actor.seat_exit):
+            expected.append(dict(kind="seat_support", actor=obj.id, surface=seat.seat,
+                                 first=1, last=scene.animation.frames, samples=scene.animation.frames))
+    if scene.direction:
+        expected.extend(dict(kind="forearm_contact", event_id=b.event, actor=b.actor, surface=b.surface,
+                             anchor=b.anchor, first=b.interval.first, last=b.interval.last,
+                             samples=b.interval.last - b.interval.first + 1)
+                        for b in scene.direction.bindings)
     for event in plan.events:
         expected.extend({"kind":"event_moment","event_id":event.id,"phase":phase,"at":at}
             for phase,at in (("setup",event.setup_at),("action",event.at),("aftermath",event.resolve_at)))
@@ -1523,8 +1901,17 @@ def audit_choreography_revision(path: Path, scene: SceneSpec, capture: bool = Fa
                            or not isinstance(c.get("kind"),str) or not isinstance(c.get("message"),str) for c in engine["checks"])):
                 raise ValueError("Relatório incompleto; não há evidência suficiente para aprovar a conferência.")
             for required in expected_choreography_checks(scene):
-                if not any(all(c.get(k)==v for k,v in required.items()) for c in engine["checks"]):
+                matches = [c for c in engine["checks"] if all(c.get(k)==v for k,v in required.items())]
+                if not matches:
                     raise ValueError("A conferência omitiu um critério declarado: "+required["kind"])
+                if required["kind"] == "seat_support":
+                    seat = matches[0]
+                    if (sum(c["kind"] == "seat_support" for c in engine["checks"]) != 1
+                            or any(type(seat[k]) is not int for k in ("first", "last", "samples"))
+                            or not isinstance(seat.get("failed_frames"), list)
+                            or not isinstance(seat.get("failures"), list)
+                            or seat["ok"] != (not seat["failures"] and not seat["failed_frames"])):
+                        raise ValueError("Evidência de Sitting_Exit incompleta ou contraditória.")
             warnings=list(dict.fromkeys([*structural["warnings"],*engine["warnings"]]))
             failed=any(c["ok"] is False for c in engine["checks"])
             if engine["status"]=="review" and not warnings:warnings.append("A conferência do motor tem pontos inconclusivos; inspecione os momentos.")
@@ -1570,7 +1957,8 @@ async def check_low_poly_choreography(
     scene_id: Slug, revision: Revision, project: Slug = "default", capture: bool = True,
 ) -> dict[str, object]:
     """Confere instantes, visibilidade/oclusão aproximada, tamanho, folga, lente e continuidade no motor real.
-    capture grava imagens de antes/durante/depois; false faz só a análise geométrica. Não publica revisão nem
+    Em eventos com atores UAL, body_motion localiza picos de movimento por região em relação à raiz.
+    Use para rever a atuação, sem inferir emoção ou carga. capture grava imagens de antes/durante/depois; false faz só a análise geométrica. Não publica revisão nem
     certifica física ou beleza automaticamente. A conferência fica associada à revisão exata consultada."""
     path=revision_path(project,scene_id,revision)
     scene=SceneSpec.model_validate(read_json(path/"scene.json"))
@@ -1769,7 +2157,7 @@ async def generate_low_poly_crowd(
     request: RequestText, scene_id: Slug, base_revision: Revision, project: Slug = "default",
     parameters: CrowdParameters | None = None, appearance: AppearanceMode | None = None,
 ) -> dict[str, object]:
-    """Publica a multidão que o diretor pediu, com Body-kuns male/female, rotas individuais e passada articulada.
+    """Publica a multidão que o diretor pediu, com manequins UAL (female_fraction de 0 a 1), rotas individuais e passada articulada.
     Use o plano e sua base_revision. Mesmos parâmetros, seed e relógio reproduzem a distribuição. Um id existente
     substitui só os atores daquele grupo. Preserve câmera/cenário/tempo; não force a quantidade quando o plano
     devolver needs_adjustment. Appearance segue a regra persistente ou uma resposta explícita do usuário."""
@@ -1870,6 +2258,11 @@ async def revise_low_poly_scene(
     data = read_json(base / "scene.json")
     previous_ids = {obj["id"] for obj in data["objects"]}
     updates = changes.model_dump(mode="json", exclude_unset=True) if changes else {}
+    if data.get("direction") and data.get("choreography") and "choreography" not in updates:
+        # Only inherited keys are derived. Check the saved document before
+        # discarding them and keep its plan and all identity protections.
+        SceneSpec.model_validate(data)
+        data["choreography"].pop("tracks", None)
     if changes and changes.body_interaction is not None:
         previous_pair = data.get("body_interaction") or {}
         if previous_pair.get("captured_seconds"):
@@ -1914,10 +2307,22 @@ async def revise_low_poly_scene(
         for edit in edits:
             if {"keyframes", "kind"} & edit.model_fields_set:
                 objects.get(edit.id, {}).pop("captured_walk", None)
-            objects[edit.id] = {
-                **objects.get(edit.id, {}),
-                **edit.model_dump(mode="json", exclude_unset=True),
-            }
+            patch = edit.model_dump(mode="json", exclude_unset=True)
+            previous = objects.get(edit.id, {})
+            for role in ("actor", "rider"):
+                change = getattr(edit, role)
+                if change is None:
+                    continue
+                saved = previous.get(role) or {}
+                fields = patch[role]
+                # Storage omits default values. In a patch they can be explicit
+                # resets (finish=null, seat_exit=null, pose=standing, etc.).
+                for key in change.model_fields_set - fields.keys():
+                    fields[key] = getattr(change, key)
+                if isinstance(fields.get("finish"), dict):
+                    fields["finish"] = {**(saved.get("finish") or {}), **fields["finish"]}
+                patch[role] = {**saved, **fields}
+            objects[edit.id] = {**previous, **patch}
         data["objects"] = list(objects.values())
     if data.get("ground_paths") and "ground_paths" not in updates:
         live_objects = {object_path_key(obj["id"]) for obj in data["objects"]}
@@ -2007,7 +2412,7 @@ def get_low_poly_scene(scene_id: Slug, revision: Revision, project: Slug = "defa
     return result
 
 
-def legacy_revisions(project: str, scene_id: str | None = None):
+def legacy_revisions(project: str, scene_id: str | None = None, *, include_orphans=False):
     folder = workspace_path(project)
     if not folder.is_dir():
         return
@@ -2017,7 +2422,9 @@ def legacy_revisions(project: str, scene_id: str | None = None):
         if directory.is_symlink() or revisions.is_symlink() or not revisions.is_dir():
             continue
         for path in revisions.iterdir():
-            if not path.name.startswith(".") and not path.is_symlink() and (path / "revision.json").is_file():
+            if path.name.startswith(".") or path.is_symlink():
+                continue
+            if (path / "revision.json").is_file() or (include_orphans and path.is_dir()):
                 yield path
 
 
@@ -2040,6 +2447,12 @@ def catalog_summary(project: str) -> dict:
     return scene_catalog.summary(sys.modules[__name__], project)
 
 
+def _newer_marker(candidate: Path, current: Path) -> bool:
+    left, right = candidate / "revision.json", current / "revision.json"
+    a, b = left.stat().st_mtime_ns, right.stat().st_mtime_ns
+    return a > b or (a == b and read_json(left)["created_at"] > read_json(right)["created_at"])
+
+
 def latest_revision(project: str, scene_id: str | None = None) -> Path | None:
     # Without a scene, an archived scene never becomes the project's current scene.
     hidden = set() if scene_id else catalog_archived(project)
@@ -2053,16 +2466,11 @@ def latest_revision(project: str, scene_id: str | None = None) -> Path | None:
                 latest = max(heads, key=lambda record: record.created_at)
                 return workspace_path(project, latest.scene_id, "revisions", latest.revision)
     newest = None
-    newest_time = -1
     for path in legacy_revisions(project, scene_id):
         if path.parents[1].name in hidden:
             continue
-        stamp = (path / "revision.json").stat().st_mtime_ns
-        if stamp > newest_time or (
-            stamp == newest_time and read_json(path / "revision.json")["created_at"] > read_json(newest / "revision.json")["created_at"]
-        ):
+        if newest is None or _newer_marker(path, newest):
             newest = path
-            newest_time = stamp
     return newest
 
 
@@ -2090,7 +2498,7 @@ def prop_editable_ids(scene: dict) -> list[str]:
 def director_state(project: str, scene_id: str | None, after_revision: str | None = None) -> dict:
     path = latest_revision(project, scene_id)
     scene = read_json(path / "scene.json") if path else None
-    spec = SceneSpec.model_validate(scene) if path else None
+    spec = validated_scene(scene) if path else None
     state = {
         "project": project,
         "project_location": project_location(workspace(), project),
@@ -2581,15 +2989,31 @@ def object_speed_draft(project: str, scene_id: str, base_revision: str, object_i
     scene = SceneSpec.model_validate(read_json(base / "scene.json"))
     if object_id not in {obj.id for obj in scene.objects}:
         raise Refusal(f"Objeto inexistente nesta revisão: {object_id}.")
-    wanted = [{"start": round_half_up(item.start, 9), "end": round_half_up(item.end, 9), "rate": item.rate}
-              for item in sorted(windows, key=lambda item: item.start) if item.rate != 1]
+    data = scene.model_dump(mode="json")
+    current = data.get("object_speed_windows", {})
+    saved = current.get(object_id, [])
+    cut = cut_actor(scene, object_path_key(object_id))
+    wanted = []
+    for item in sorted(windows, key=lambda item: item.start):
+        raw = item.model_dump(mode="json")
+        if cut and raw in saved:
+            wanted.append(raw)  # Preserve inherited precision, even outside this cut.
+        elif item.rate != 1:
+            wanted.append({"start": round_half_up(item.start, 9), "end": round_half_up(item.end, 9), "rate": item.rate})
+    if cut and wanted != saved:
+        try:
+            start, end = cut_edit_range(scene, object_id, 1, scene.animation.frames, local=False)
+        except ValueError as error:
+            raise Refusal(str(error)) from error
+        changed = [w for w in saved if w not in wanted] + [w for w in wanted if w not in saved]
+        if any(w["start"] < start - 1e-9 or w["end"] > end + 1e-9 for w in changed):
+            raise Refusal(f"Edite o ritmo de {object_id} entre {start:g} e {end:g} s da fonte original. "
+                          "Preserve as janelas que ultrapassam o recorte.")
     if wanted:
         if reason := object_speed_blockers(scene).get(object_id):
             raise Refusal(f"Este objeto não aceita ritmo individual: {reason}")
         if object_id not in scene.object_speed_windows and len(scene.object_speed_windows) >= OBJECT_SPEED_MAX_OBJECTS:
             raise Refusal(f"A cena já tem {OBJECT_SPEED_MAX_OBJECTS} objetos com ritmo individual; limpe um deles antes.")
-    data = scene.model_dump(mode="json")
-    current = data.get("object_speed_windows", {})
     others = {key: value for key, value in current.items() if key != object_id}
     if wanted:
         data["object_speed_windows"] = {**others, object_id: wanted}
@@ -2606,7 +3030,8 @@ async def rehearse_low_poly_object_speed(
     project: Slug, scene_id: Slug, base_revision: Revision, object_id: Slug, windows: ObjectSpeedWindows,
 ) -> dict:
     """Ensaia o ritmo individual de um elemento sem publicar. `windows` é a lista inteira e ordenada daquele objeto, em
-    SEGUNDOS-FONTE globais; [] limpa. Devolve a cena e a auditoria de contatos; um contato envolvendo qualquer objeto com
+    SEGUNDOS-FONTE globais. No recorte dirigido use a fonte original e preserve as janelas externas.
+    Devolve a cena e a auditoria de contatos; um contato envolvendo qualquer objeto com
     ritmo individual é recusado com regra, valor e correção."""
     spec, _ = await asyncio.to_thread(object_speed_draft, project, scene_id, base_revision, object_id, windows)
     scene = spec.model_dump(mode="json")
@@ -2619,7 +3044,8 @@ async def apply_low_poly_object_speed(
     project: Slug, scene_id: Slug, base_revision: Revision, object_id: Slug, windows: ObjectSpeedWindows,
 ) -> dict:
     """Salva o ritmo individual de um elemento: `windows` é a lista inteira e ordenada daquele objeto, em SEGUNDOS-FONTE
-    globais; [] limpa. A mesma auditoria de contatos roda na criação da revisão. Repetir a lista salva não cria revisão.
+    globais. No recorte dirigido use a fonte original e preserve as janelas externas. A mesma auditoria de contatos
+    roda na criação da revisão. Repetir a lista salva não cria revisão.
     Só vale para os ids de object_speed_editable_ids do estado. Uma base desatualizada dá conflito."""
     spec, changed = await asyncio.to_thread(object_speed_draft, project, scene_id, base_revision, object_id, windows)
     if changed:
@@ -2768,17 +3194,17 @@ def camera_library() -> Library:
 
 
 def revision_timing(path: Path) -> dict:
-    """Name, size and clock of a revision; older or minimal revision.json files fall back to scene.json."""
+    """Match the preview's effective format. Use the receipt if the scene is unavailable."""
     info = read_json(path / "revision.json")
     try:
-        scene = read_json(path / "scene.json")
+        scene = cinematic_timeline.saved_format(read_json(path / "scene.json"))
     except (OSError, ValueError):
         scene = {}
     animation = scene.get("animation") or {}
-    fps = info.get("fps") or animation.get("fps") or 24
-    frames = info.get("frames") or animation.get("frames") or 120
+    fps = animation.get("fps") or info.get("fps") or 24
+    frames = animation.get("frames") or info.get("frames") or 1
     return {"name": info.get("name") or scene.get("name") or path.parent.parent.name,
-            "width": info.get("width") or scene.get("width") or 960, "height": info.get("height") or scene.get("height") or 540,
+            "width": scene.get("width") or info.get("width") or 1280, "height": scene.get("height") or info.get("height") or 720,
             "fps": fps, "frames": frames, "duration": frames / fps}
 
 
@@ -3067,8 +3493,8 @@ def contact_report(path: Path, clearance: float) -> dict[str, object]:
         result["time_axis"] = "scene_before_editing"
         if result["summary"]:
             notice = "Os tempos de contato abaixo seguem a ordem da cena, antes do reverso editorial."
-            if result.get("body_interaction", {}).get("motion_review"):
-                notice += " Em motion_review, screen_frames já considera o reverso."
+            if (result.get("body_interaction") or {}).get("motion_review"):
+                notice += " motion_review usa os quadros de tela após a montagem."
             result["summary"].insert(0, notice)
     return result
 
@@ -3200,14 +3626,139 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
         if not palms_ok:
             report["summary"].append("Contato dirigido fora da tolerância. Confira a duração do toque e aproxime os atores ou ajuste o ponto de contato.")
     if pair := report.get("body_interaction"):
+        review = pair.get("motion_review") or {}
+        visible_peak = review["episodes"][0]["peak_m"] if review.get("episodes") else 0
+        floor_peak = max(max(pair["floor_m"]), pair.get("solver_floor_m", 0), pair.get("entry_floor_m", 0), visible_peak)
         palms_ok = (palms_ok and pair["samples"] > 0 and pair["max_penetration_m"] <= .005
-                    and pair.get("max_joint_drift_m", 0) < .002 and max(pair["floor_m"]) <= .003)
+                    and pair.get("max_joint_drift_m", 0) < .002 and floor_peak <= .003)
         report["summary"] = [
-            f"Interação de {pair['actors'][0]} e {pair['actors'][1]} em {pair['samples']} quadros. "
+            f"Interação de {' e '.join(pair['actors'])} em {pair['samples']} quadros. "
             f"Força máxima de {pair['peak_force_n']:.2f} N. Penetração entre atores de "
-            f"{1000*pair['max_penetration_m']:.2f} mm e no piso de {1000*max(pair['floor_m']):.2f} mm."
+            f"{1000*pair['max_penetration_m']:.2f} mm e no piso de {1000*floor_peak:.2f} mm."
         ]
-        if review := pair.get("motion_review"):
+        if pair.get("locomotion"):
+            if len(pair["actors"]) == 1:
+                report["summary"] = [f"Locomoção de {pair['actors'][0]} em {pair['samples']} quadros. "
+                                     f"Penetração máxima no piso de {1000*floor_peak:.2f} mm."]
+            elif "solver_peak_force_n" in pair:
+                report["summary"][0] = (
+                    f"Interação de {' e '.join(pair['actors'])} em {pair['samples']} quadros. "
+                    f"Pico por passo de simulação de {pair['solver_peak_force_n']:.2f} N. "
+                    f"Maior média por intervalo de amostragem de {pair['peak_force_n']:.2f} N. "
+                    f"Penetração entre atores de {1000*pair['max_penetration_m']:.2f} mm "
+                    f"e no piso de {1000*floor_peak:.2f} mm.")
+            if review:
+                if review.get("episodes"):
+                    peak = review["episodes"][0]
+                    a, b = peak["screen_frames"]
+                    count = review["episode_count"]
+                    noun = "ocorrência" if count == 1 else "ocorrências"
+                    report["summary"].append(
+                        f'{count} {noun} acima de 3 mm no trecho percorrido. '
+                        f'Maior pico de {peak["peak_m"]*1000:.3f} mm em {peak["id"]} ({peak["part"]}). '
+                        f'Confira os quadros de tela {a} e {b} em regions. O pico pode ocorrer entre eles.')
+                    review["preview"] = {"tool": "preview_low_poly_scene", "mode": "regions", "frames": [a, b]}
+                elif review["coverage"] == "legacy":
+                    report["summary"].append("Trilha anterior à auditoria por subpasso. Episódios indisponíveis.")
+                elif review["coverage"] != "substeps":
+                    report["summary"].append("Sem intervalo físico percorrido para auditar nesta montagem.")
+                for runner in review.get("running_sequences", []):
+                    for item in runner.get("step_slip", []):
+                        step = item["max_step"]
+                        side = "esquerdo" if item["foot"] == "L" else "direito"
+                        a, b = step["screen_frames"]
+                        report["summary"].append(
+                            f'{runner["id"]}, pé {side} — maior deslize dinâmico em um passo de '
+                            f'{step["distance_m"]*1000:.2f} mm. Pico de velocidade entre os quadros {a} e {b}.')
+                        tail = step.get("after_release")
+                        if tail and tail["measured_ticks"] and tail.get("screen_frames"):
+                            first, last = tail["screen_frames"]
+                            report["summary"].append(
+                                f'{runner["id"]}, pé {side} — após a última soltura, entre os quadros '
+                                f'{first} e {last}, o deslize medido até a decolagem foi de '
+                                f'{tail["distance_m"]*1000:.2f} mm.')
+                            projection = tail.get("projection")
+                            if projection:
+                                report["summary"].append(
+                                    f'Nesse trecho, a translação do centro de massa do pé projetada no sentido '
+                                    f'do deslize contribuiu com {1000*projection["translation_m"]:+.2f} mm '
+                                    f'e a rotação com {1000*projection["rotation_m"]:+.2f} mm. '
+                                    'Valores negativos indicam compensação.')
+                                axes = tail.get("rotation_axes")
+                                if axes:
+                                    report["summary"].append(
+                                        f'Da parcela de rotação, {1000*axes["vertical_m"]:+.2f} mm vieram '
+                                        f'do giro em torno do eixo vertical e {1000*axes["horizontal_m"]:+.2f} mm '
+                                        'dos giros em torno dos eixos horizontais.')
+                                    early = tail.get("first_10ms")
+                                    if early:
+                                        report["summary"].append(
+                                            f'Nos primeiros {early["duration_ms"]:.2f} ms após a soltura, '
+                                            f'o deslize medido foi de {1000*early["distance_m"]:.2f} mm. '
+                                            f'O giro vertical contribuiu com {1000*early["vertical_m"]:+.2f} mm.')
+                                    peak = tail.get("vertical_peak")
+                                    if peak and peak.get("screen_frames"):
+                                        first, last = peak["screen_frames"]
+                                        report["summary"].append(
+                                            f'Entre os quadros {first} e {last}, a contribuição do giro vertical '
+                                            f'atingiu o maior valor em módulo ({peak["projection_m_s"]:+.2f} m/s). '
+                                            f'Nesse instante, a velocidade de deslize foi de {peak["slip_speed_m_s"]:.2f} m/s.')
+                        crossing = step.get("first_over_30mm")
+                        if crossing and crossing.get("screen_frames"):
+                            first, last = crossing["screen_frames"]
+                            report["summary"].append(
+                                f'{runner["id"]}, pé {side} — nesse passo o deslize acumulado ultrapassou '
+                                f'30 mm entre os quadros {first} e {last}, '
+                                f'{crossing["since_landing_ms"]:.1f} ms após o pouso.')
+            if pair.get("entry_floor_m", 0) > .003:
+                report["summary"].append(f"Na entrada da física, o corpo já penetrava {1000*pair['entry_floor_m']:.2f} mm no piso.")
+            elif floor_peak > max(pair["floor_m"]):
+                report["summary"].append("A simulação registrou um pico maior que o medido na malha exibida.")
+            for actor, metrics in pair.get("motion_metrics", {}).items():
+                fall = metrics.get("fall") if isinstance(metrics, dict) else None
+                if not isinstance(fall, dict) or not fall.get("first_contacts"):
+                    continue
+                first = fall["first_contacts"][0]
+                head = fall.get("head")
+                if head and head["seconds"] <= first["seconds"]:
+                    palms_ok = False
+                    report["summary"].append(f"{actor} — A cabeça esteve entre os primeiros contatos da queda, excluídos os pés.")
+            outcomes = {"kneel_incomplete": "O joelho não confirmou apoio sustentado no piso.",
+                        "kneel_lost": "O joelho perdeu o apoio no piso.",
+                        "kneel_supported": "Apoio do joelho confirmado no piso.",
+                        "rise_skipped": "A tentativa de levantar foi dispensada no instante do comando.",
+                        "rise_failed": "O ator não conseguiu estabilizar-se em pé.",
+                        "rise_complete": "O ator voltou à postura em pé."}
+            # Contact tolerances and completion of requested actions are independent.
+            pair["motion_outcomes"] = {}
+            pending = set()
+            for event in pair.get("events", []):
+                if event.get("kind") == "rise_waiting":
+                    pending.add((event["id"], "rise"))
+                if event.get("kind") in ("kneel", "rise"):
+                    pending.add((event["id"], event["kind"]))
+                if event.get("kind") in outcomes:
+                    pending.discard((event["id"], event["kind"].split("_", 1)[0]))
+                    action, result = event["kind"].split("_", 1)
+                    pair["motion_outcomes"].setdefault(event["id"], {})[action] = result
+                    report["summary"].append(f"{event['id']} — {outcomes[event['kind']]}")
+            for actor, action in sorted(pending):
+                pair["motion_outcomes"].setdefault(actor, {})[action] = "unconfirmed"
+                label = "ajoelhar" if action == "kneel" else "levantar"
+                report["summary"].append(f"{actor} — O trecho termina sem confirmar a ação de {label}.")
+            if pair["motion_outcomes"]:
+                pair["motion_complete"] = all(
+                    status in {"supported", "complete"}
+                    for actions in pair["motion_outcomes"].values() for status in actions.values())
+            if "max_stance_slip_m" in pair:
+                slip = pair["max_stance_slip_m"]
+                palms_ok = palms_ok and slip <= .005
+                report["summary"].append(f"Deslocamento máximo do pé em apoio de {1000*slip:.2f} mm (limite de 5 mm).")
+            elif "motion_metrics" in pair:
+                report["summary"].append("Deslocamento do pé em apoio indisponível nesta simulação.")
+            if "max_joint_drift_m" not in pair and "motion_metrics" in pair:
+                report["summary"].append("Desvio de articulações indisponível nesta simulação.")
+        if review and not pair.get("locomotion"):
             if peaks := review.get("episodes"):
                 peak = peaks[0]
                 palms_ok = False
@@ -3241,6 +3792,9 @@ def contact_summary(report: dict, clearance: float) -> dict[str, object]:
     if pair:
         report["method"] = ("Interação corporal por quadro da cena. Trilha conjunta para os dois atores e "
                             "distância residual ao piso por ator. Limites de 5 mm entre corpos e 3 mm no piso.")
+    if pair and pair.get("locomotion"):
+        report["method"] = ("Poses gravadas no tempo da cena. Limite de 3 mm no piso. "
+                            "Na tomada completa, o deslocamento do pé carregado é limitado a 5 mm por apoio.")
     if hz := report.get("between_frames_sample_hz"):
         report["method"] += (f" Entre quadros, as poses são amostradas a até {hz} Hz no tempo-fonte. "
                              "A varredura das caixas estima contato em trechos de translação. "
@@ -3259,7 +3813,28 @@ async def check_low_poly_contacts(
     """Aponta possíveis contatos entre objetos na ordem da cena, antes da montagem do MP4.
     contacts lista sobreposições de caixas aproximadas. between_frames lista indícios entre quadros.
     near_misses lista passagens a menos de clearance metros (0 desliga).
-    Em multicontato, body_interaction.motion_review mapeia eventos e excessos no piso para quadros de tela.
+    Na locomoção, body_interaction.motion_review informa cobertura, eventos e picos acima de 3 mm
+    entre quadros de tela. Confira os dois quadros com preview_low_poly_scene em regions.
+    flights exige voo físico e recepção confirmada no pé oposto. running_sequences informa
+    a maior sequência alternada e sua velocidade física média. Em cada corredor,
+    step_slip conta passos medidos por pé. max_step identifica o de maior deslize
+    e screen_frames localiza o pico de velocidade desse passo. first_over_30mm, quando presente,
+    situa a primeira passagem acima de 30 mm acumulados no passo. É um marcador para prévia.
+    after_release mede o trecho após a última soltura observada no passo. Quando disponível,
+    projection reparte essa distância entre translação do centro de massa do pé e rotação
+    com sinal no sentido do deslize. rotation_axes detalha a parcela de rotação por eixo
+    vertical e eixos horizontais. vertical_peak localiza a maior contribuição em módulo
+    do giro vertical para a velocidade de deslize após a soltura e conserva o sinal físico.
+    first_10ms mede o início desse trecho em uma janela física completa de cerca de 10 ms.
+    Em voos encadeados, preceding_step compara duração e
+    velocidade entre decolagens. Quando disponível, speed_change
+    separa a variação longitudinal no voo, nos primeiros 20 ms da recepção e até a próxima saída.
+    preceding_step.dynamic_slip separa o deslize do pé que pousou na recepção e no resto
+    do passo. Cada fase medida aponta o pico de velocidade em screen_frames na passagem atual.
+    motion_review.dynamic_slip mede distância e direção por pé em toda a montagem.
+    Em ambos, peak_forward_m_s e peak_right_m_s dão as componentes físicas no instante
+    do pico, com sinal preservado no reverso. Consulte measured_ticks para verificar
+    a cobertura. ok avalia contatos.
     Sem revision, usa a revisão mais recente da cena."""
     path = revision_path(project, scene_id, revision) if revision else latest_revision(project, scene_id)
     if path is None:
@@ -3296,8 +3871,19 @@ def entry_check(scene: dict, target: str, path: dict | None, clock: dict | None 
     objects = {object_path_key(o["id"]) for o in scene.get("objects", [])}
     if key not in cameras and key not in objects:
         problems.append("O alvo deste trajeto não existe mais na cena.")
-    animation = SceneSpec.model_validate(scene).animation
+    spec = SceneSpec.model_validate(scene)
+    animation = spec.animation
+    if any(c.event_move and key == "camera:" + c.id for c in spec.cameras):
+        problems.append("Esta câmera já tem movimento dirigido por evento.")
     last = source_frame(animation.frames, animation)
+    if actor := cut_actor(spec, key):
+        # Library paths are already in original local frames, including inherited
+        # anchors either side of the visible cut. Never shift them a second time.
+        from scene_spec import local_source_frame
+        original = spec.direction.continuation.animation
+        # Slowing the actor must not invalidate a route drawn before the pause.
+        last = source_end(original)
+        last = max(last, round_half_up(local_source_frame(last, original.fps, spec.object_speed_windows.get(actor, ()))))
     if path is not None:
         keys = path["keyframes"]
         if keys[0]["frame"] < 1 - 1e-9 or keys[-1]["frame"] > last + 1e-9:
@@ -3555,10 +4141,17 @@ def depth_files(path: Path, variant: str) -> dict[str, Path]:
     return files
 
 
-def depth_engine_hash() -> str:
+def depth_engine_hash(scene: SceneSpec | None = None) -> str:
     files = [APP_DIR / "scripts" / name for name in ("build-preview.mjs", "render-depth.mjs")]
     files += [APP_DIR / "package-lock.json"]
-    files += sorted(file for file in (APP_DIR / "web").rglob("*") if file.suffix in {".js", ".glb"})
+    # Color and depth share this cache key. Do not read optional animation
+    # bytes for scenes that use only the original package.
+    files += sorted(file for file in (APP_DIR / "web").rglob("*")
+                    if file.suffix in {".js", ".glb"} and file.name != "universal-animation-2-pilot.glb")
+    if scene and scene.direction and any((getattr(p, "clip", None) or "").startswith("ual2/")
+                                        for p in scene.direction.performances):
+        files += [APP_DIR / "scripts/ual-pilot.mjs", APP_DIR / "web/assets/ual-pilot.json",
+                  APP_DIR / "web/assets/universal-animation-2-pilot.glb"]
     digest = hashlib.sha256()
     for file in files:
         digest.update(str(file.relative_to(APP_DIR)).encode())
@@ -3587,7 +4180,7 @@ def render_depth_revision(path: Path, scene: SceneSpec, settings: DepthSettings,
     if video and frame != 1:
         raise ValueError("Vídeo de profundidade usa a animação inteira e o quadro 1 como prévia. Use video=false para outro quadro.")
     provenance = {"version": "depth-export/1", "scene_sha256": hashlib.sha256(revision_bytes(path / "scene.json")).hexdigest(),
-                  "engine_sha256": depth_engine_hash(), "settings": settings.model_dump(mode="json"), "video": video, "frame": frame}
+                  "engine_sha256": depth_engine_hash(scene), "settings": settings.model_dump(mode="json"), "video": video, "frame": frame}
     impacts = revision_impacts_path(path)
     if impacts:  # only revisions that have impacts get a new variant; the others keep theirs
         provenance["impacts_sha256"] = hashlib.sha256(revision_bytes(impacts)).hexdigest()
@@ -3707,7 +4300,7 @@ async def export_low_poly_depth(
     malhas explicitamente marcadas depth_role=glass; não adivinha vidro por cor. Use frente/lateral/oblíqua
     para conferir volumes; o mapa sozinho não aprova fidelidade. Video exige frame=1 e exporta o clipe inteiro."""
     path = revision_path(project, scene_id, revision)
-    scene = SceneSpec.model_validate(read_json(path / "scene.json"))
+    scene = validated_scene(read_json(path / "scene.json"))
     data = (scene.depth or DepthSettings()).model_dump(mode="json")
     data.update({key: value for key, value in {"near": near, "far": far, "invert": invert, "glass": glass}.items() if value is not None})
     result = await asyncio.to_thread(render_depth_revision, path, scene, DepthSettings.model_validate(data), video, frame)
@@ -3795,6 +4388,9 @@ async def export_low_poly_scene(
     Use video=false para obter só o PNG."""
     path = revision_path(project, scene_id, revision)
     scene_data=read_json(path/"scene.json")
+    if any((o.get("actor") or {}).get("seat_exit") is not None for o in scene_data.get("objects", [])):
+        # Also recheck the local dependency on a rendered video / saved HTML cache hit.
+        validated_scene(scene_data)
     if scene_data.get("choreography"):
         await asyncio.to_thread(audit_choreography_revision,path,SceneSpec.model_validate(scene_data),True)
     if scene_data.get("physics_drop"):
@@ -3840,7 +4436,7 @@ def stored_artifacts(path: Path) -> StoredArtifacts | None:
         scene = json.loads(stored_file(store, record, "scene.json")) if "scene.json" in record.files else {}
         return StoredArtifacts({name: (entry.size, entry.sha256) for name, entry in record.files.items()},
                                lambda name: stored_file(store, record, name),
-                               any(item.get("kind") == "library_vehicle" for item in scene.get("objects", [])))
+                               local_viewer_only(scene))
     return None
 
 
@@ -3945,7 +4541,7 @@ def render_chat_revision(path: Path, scene: SceneSpec, mode: str, frame: int, vi
         raise ValueError("Vídeo usa a animação completa e quadro 1; exporte outro quadro como imagem.")
     window = render_window(scene, mode, video, first_frame, last_frame)
     provenance = {"source": hashlib.sha256(revision_bytes(path / "scene.json")).hexdigest(), "mode": mode,
-                  "frame": frame, "video": video, "engine": depth_engine_hash(),
+                  "frame": frame, "video": video, "engine": depth_engine_hash(scene),
                   "capture": hashlib.sha256((APP_DIR / "scripts" / "render.mjs").read_bytes()).hexdigest()}
     if window:
         provenance["window"] = window
@@ -4026,7 +4622,7 @@ async def preview_low_poly_scene(
     """Mostra um quadro da montagem do MP4 na conversa, com imagem e anexo. Color respeita a aparência autoral;
     Use ids por objeto, regions por segmento, wire para malha e clean para cenário sem objetos. Não abre painel nem muda a revisão. Para MP4 use o job assíncrono."""
     path = revision_path(project, scene_id, revision)
-    scene = SceneSpec.model_validate(read_json(path / "scene.json"))
+    scene = validated_scene(read_json(path / "scene.json"))
     if mode == "depth":
         result = await asyncio.to_thread(render_depth_revision, path, scene, chat_depth_settings(scene, near, far, invert, glass), False, frame)
         identifier = "depth-preview-" + result["variant"]
@@ -4057,7 +4653,7 @@ async def start_low_poly_render(
     Use o PNG para cores exatas das máscaras ids e regions. O MP4 é uma prévia com perdas.
     O processo continua entre mensagens enquanto o servidor/contêiner permanecer disponível."""
     path = revision_path(project, scene_id, revision)
-    scene = SceneSpec.model_validate(read_json(path / "scene.json"))
+    scene = validated_scene(read_json(path / "scene.json"))
     if frame > scene.animation.frames or video and frame != 1:
         raise ValueError("Escolha um quadro da cena; para vídeo completo use frame=1.")
     settings = chat_depth_settings(scene, near, far, invert, glass)

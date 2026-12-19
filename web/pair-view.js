@@ -39,7 +39,7 @@ export function pairView(config, placed, fps) {
       }
       support();
       const floor_m=bodies.map(b=>{
-        if(seconds>=0) applySegmentPoses(b.object,poseAt(b.frames,tick));
+        if(seconds>=0) applySegmentPoses(b.object, poseAt(b.frames, tick), b.frames[0]);
         return b.surface.solve(contacts).penetration;
       });
       return {...sample,seconds,contacts,floor_m,actors:config.actors};
@@ -64,7 +64,7 @@ export function pairView(config, placed, fps) {
       palm(target, i ? -1 : 1, 1, 0, {
         plane_offset_m:0, wrist_advance_m:depths[i], depths_m:depths,
       }, i);
-      applySegmentPoses(object, poseAt(frames, tick));
+      applySegmentPoses(object, poseAt(frames, tick), frames[0]);
       return floor.solve().penetration;
     });
     return {...sample, seconds, floor_m, actors:config.actors};

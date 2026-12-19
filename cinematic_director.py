@@ -97,7 +97,7 @@ def plan_camera_move(
     camera_key = "camera:" + scene.active_camera if scene.active_camera else "camera"
     if camera is None or scene.animation.frames < 3:
         return {"status": "needs_camera", "message": "Defina a câmera e ao menos três quadros antes de dirigir o movimento."}
-    if camera.keyframes or camera_key in scene.ground_paths:
+    if camera.keyframes or getattr(camera, "event_move", None) or camera_key in scene.ground_paths:
         return {"status": "needs_manual_edit", "message": "A câmera já tem um percurso autoral. Edite ou salve esse trajeto antes de substituí-lo."}
     if scene.choreography and any(track.target == camera_key for track in scene.choreography.tracks):
         return {"status": "needs_manual_edit", "message": "A coreografia já controla esta câmera. Ajuste os cues desse contrato para preservar a continuidade."}

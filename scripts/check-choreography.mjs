@@ -5,25 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { build } from 'esbuild';
+import { engine } from './node-scene.mjs';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const run = promisify(execFile);
-
-async function engine() {
-  const built = await build({ stdin: { contents: [
-    "export { buildScene } from './web/scene.js';",
-    "export { preloadRiders } from './web/rider.js';",
-    "export { auditChoreography, choreographyMoments } from './web/choreography.js';",
-  ].join('\n'), resolveDir: root }, bundle: true, platform: 'node', format: 'esm', target: 'node22',
-    write: false, loader: { '.glb': 'binary' }, logLevel: 'silent' });
-  const folder = await mkdtemp(join(tmpdir(), 'low-poly-story-engine-'));
-  try {
-    const path = join(folder, 'engine.mjs'); await writeFile(path, built.outputFiles[0].text);
-    return await import(pathToFileURL(path).href);
-  } finally { await rm(folder, { recursive: true, force: true }); }
-}
 
 async function browser() {
   const options = { headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] };

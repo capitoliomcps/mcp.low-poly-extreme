@@ -1,0 +1,15 @@
+{
+  "file": "universal-animation-2-pilot.glb",
+  "sha256": "f3416775194328817f245de9158ca27dc291fbcc4d9c3931db73bdff5a975527",
+  "source": "Unreal-Godot/UAL2_Standard.glb",
+  "source_sha256": "8cee20ab1bc55130092447e810e26df22dd2803eccc54f52137a7d54d7ab88a8",
+  "author": "Quaternius",
+  "license": "CC0-1.0",
+  "license_sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+  "distribution": "local",
+  "clips": ["Idle_No_Loop", "Idle_Rail_Call", "Idle_Rail_Loop", "Yes"],
+  "model_sha256": {
+    "mannequin": "a4862f4bcdf6471730efc89aaa489cd7d69098361e3568eb320138dc3b296760",
+    "female": "2ee6cc3fe888d9b144afa8cc4b2ab7bfc5d13a0d5b7548df777f61f64ad65fa6"
+  }
+}

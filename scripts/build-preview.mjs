@@ -1,3 +1,6 @@
+import { mannequinAssets } from '../web/actor-mode.js';
+import { readExit } from './ual-seat.mjs';
+import { readPilot } from './ual-pilot.mjs';
 import { loadPairTrack } from './load-pair-track.mjs';
 import { build } from "esbuild";
 import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -99,19 +102,30 @@ async function main() {
     vehicles[id] = (await readFile(path)).toString('base64');
   }
   const vehicleJson = JSON.stringify(vehicles).replaceAll('<', '\\u003c');
-  const universalModels = new Set((scene.objects ?? [])
-    .filter(object => object.kind === 'actor' && (object.actor?.motion || ['universal_male', 'universal_female'].includes(object.actor?.model)))
-    .map(object => object.actor?.model ?? 'universal_male'));
+  const universal = mannequinAssets(scene);
+  let pilot;
+  if (universal.pilot) {
+    try {
+      pilot = (await readPilot()).toString('base64');
+    } catch (error) {
+      throw Error(`${universal.pilot.map(p => p.id).join(', ')}: ${error.message}`);
+    }
+  }
+  const exit = universal.seatExit ? (await readExit()).toString('base64') : null;
   const result = await build({
     entryPoints: [entry],
+    define: { __UAL_SEAT_EXIT__: exit ? JSON.stringify(exit) : 'undefined',
+      __UAL_PILOT__: pilot ? JSON.stringify(pilot) : 'undefined' },
     bundle: true,
     loader: { ".glb": "binary" },
     plugins: [{
       name: 'include-used-universal-models',
       setup(bundler) {
-        bundler.onLoad({ filter: /universal-animation-1\.glb$/ }, args => {
+        bundler.onLoad({ filter: /universal-(?:animation-1|mannequin(?:-female)?)\.glb$/ }, args => {
           const name = args.path.split('/').at(-1);
-          const needed = name === 'universal-animation-1.glb' && universalModels.size > 0;
+          const needed = name === 'universal-mannequin.glb'
+            ? universal.mannequin
+            : name === 'universal-mannequin-female.glb' ? universal.female : universal.motions;
           return needed ? undefined : { contents: 'export default new Uint8Array(0);', loader: 'js' };
         });
       },

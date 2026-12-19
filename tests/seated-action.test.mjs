@@ -25,7 +25,7 @@ test('seated turn and recoil keep both grips attached, preserve legs and support
     const view = buildScene(spec), actor = view.scene.getObjectByName('passenger');
     const rig = actor.children.find(n => n.userData.updateSeatedAction);
     const prop = view.scene.getObjectByName('prop');
-    const names = ['pelvis','thighL','thighR','kneeL','kneeR','shinL','shinR','footL','footR'];
+    const names = ['pelvis','thigh_l','thigh_r','calf_l','calf_r','foot_l','foot_r','ball_l','ball_r'];
     const pose = () => names.flatMap(name => {const n=actor.getObjectByName(name);return [...n.position.toArray(),...n.quaternion.toArray()];});
     view.draw(1);const seated=pose(), samples=new Map();let sawRecoil=false,sawTurn=false;
     for(let frame=1;frame<=360;frame++) {

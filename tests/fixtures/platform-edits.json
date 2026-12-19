@@ -1,0 +1,37 @@
+{
+  "Gesto-yes": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 72, "camera_id": "chamado", "lens": 58},
+    {"first": 73, "last": 144, "camera_id": "escuta", "lens": 50},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ],
+  "Gesto-no": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 72, "camera_id": "chamado", "lens": 58},
+    {"first": 73, "last": 84, "camera_id": "escuta", "lens": 50},
+    {"first": 85, "last": 144, "camera_id": "recusa", "lens": 85},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ],
+  "Dupla-yes": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 144, "camera_id": "dupla", "lens": 40},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ],
+  "Dupla-no": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 144, "camera_id": "dupla", "lens": 40},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ],
+  "Atraso-yes": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 96, "camera_id": "chamado", "lens": 58},
+    {"first": 97, "last": 144, "camera_id": "escuta", "lens": 50},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ],
+  "Atraso-no": [
+    {"first": 1, "last": 48, "camera_id": "geral", "lens": 46},
+    {"first": 49, "last": 96, "camera_id": "chamado", "lens": 58},
+    {"first": 97, "last": 144, "camera_id": "recusa", "lens": 85},
+    {"first": 145, "last": 240, "camera_id": "geral", "lens": 46}
+  ]
+}

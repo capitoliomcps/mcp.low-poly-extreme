@@ -1,0 +1,21 @@
+{
+  "name": "manequim-pro",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 960,
+  "height": 540,
+  "lighting": "cinematic",
+  "sky_color": "#516078",
+  "fog_density": 0.035,
+  "palette": { "terrain": "#27364a" },
+  "animation": { "fps": 30, "frames": 43 },
+  "camera": {
+    "location": [3.6, -3.35, 1.03],
+    "target": [0, 0, 0.91],
+    "lens": 42
+  },
+  "objects": [
+    { "id": "ator", "kind": "actor", "actor": { "model": "universal_pro", "motion": "Jump_Land" } }
+  ]
+}

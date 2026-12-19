@@ -17,7 +17,7 @@ test('distance-driven walking alternates limbs and does not accumulate state', (
   assert.notEqual(walkingPhase('pedestre-001'), walkingPhase('pedestre-002'));
 });
 
-test('run uses the same Body-kun rig with longer stride and counter-rotation', () => {
+test('run uses the same UAL mannequin rig with longer stride and counter-rotation', () => {
   const walk = walkingPose(.35, .05, true, 'walk');
   const run = walkingPose(.35, .05, true, 'run');
   assert.notDeepEqual(run, walk);
@@ -28,7 +28,7 @@ test('run uses the same Body-kun rig with longer stride and counter-rotation', (
   assert.deepEqual(walkingPose(.35, .05, true, 'run'), run, 'scrubbing a run is deterministic');
 });
 
-test('original Body-kuns walk independently; scrub, pauses, route removal and legacy standing are stable', async () => {
+test('original UAL actors walk independently; scrub, pauses, route removal and legacy standing are stable', async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const bundle = await build({ stdin: { contents: "export { buildScene } from './web/scene.js'; export { preloadRiders } from './web/rider.js';", resolveDir: root },
     bundle: true, write: false, platform: 'node', format: 'esm', loader: { '.glb': 'binary' }, logLevel: 'silent' });
@@ -52,29 +52,30 @@ test('original Body-kuns walk independently; scrub, pauses, route removal and le
       body(id).traverse(node => { if (node.isBone) result.push(node.name, ...node.quaternion.toArray(), ...node.position.toArray()); });
       return result;
     };
-    const still = pose('standing');
+    view.draw(1); const still = pose('standing');
     const samples = new Map();
     for (const frame of [1, 7, 13, 37, 61, 85]) {
       view.draw(frame);
       samples.set(frame, [pose('male'), pose('female')]);
-      assert.deepEqual(pose('standing'), still);
+      assert.equal(pose('standing').length, 65 * 8);
     }
-    assert.equal(samples.get(1)[0].filter(v => typeof v === 'string').length, 63);
+    assert.equal(samples.get(1)[0].filter(v => typeof v === 'string').length, 65);
     assert.notDeepEqual(samples.get(7)[0], samples.get(13)[0]);
     view.draw(37); const stopped = pose('male');
-    view.draw(40); assert.deepEqual(pose('male'), stopped, 'legs stop during an authored pause');
+    view.draw(40); assert.notDeepEqual(pose('male'), stopped, 'a pause uses native idle');
     for (const frame of [85, 7, 61, 1, 13, 37]) {
       view.draw(frame);
       assert.deepEqual([pose('male'), pose('female')], samples.get(frame), 'random scrub is exact');
     }
+    view.draw(19); const idle19 = pose('standing');
     view.setGroundPath('standing', { keyframes: [{ frame: 1, position: [0, 6] }, { frame: 97, position: [2, 6] }] });
     view.draw(19); assert.notDeepEqual(pose('standing'), still);
-    view.setGroundPath('standing', null); view.draw(19); assert.deepEqual(pose('standing'), still);
+    view.setGroundPath('standing', null); view.draw(19); assert.deepEqual(pose('standing'), idle19);
     assert.deepEqual(body('standing').position.toArray(), [0, 0, -6]);
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
-test('run reaches the original 63-bone Body-kun in the rendered scene', async () => {
+test('run reaches the original 65-bone UAL mannequin in the rendered scene', async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const bundle = await build({ stdin: { contents: "export { buildScene } from './web/scene.js'; export { preloadRiders } from './web/rider.js';", resolveDir: root },
     bundle: true, write: false, platform: 'node', format: 'esm', loader: { '.glb': 'binary' }, logLevel: 'silent' });
@@ -93,7 +94,7 @@ test('run reaches the original 63-bone Body-kun in the rendered scene', async ()
       if (node.isBone) values.push(...node.quaternion.toArray(), ...node.position.toArray());
     }); return values; };
     walk.draw(37); run.draw(37);
-    assert.equal(joints(run).length, 63 * 7);
+    assert.equal(joints(run).length, 65 * 7);
     assert.notDeepEqual(joints(run), joints(walk));
     const expected = joints(run);
     run.draw(61); run.draw(37);

@@ -88,14 +88,34 @@ def manifest(path):
     return data
 
 
+def set_reference(data):
+    direction = data.get("direction")
+    note = direction.get("set_reference") if isinstance(direction, dict) else None
+    return note if isinstance(note, str) and note.strip() else None
+
+
+def visual_direction(data):
+    look = data["look"]
+    if set_reference(data):
+        # The original MCP default stays in the JSON for export verification.
+        default = "Rebuild the setting with natural materials and consistent cinematic lighting. "
+        if look.startswith(default + set_reference(data)):
+            look = look[len(default):]
+        look = "Apply the overall brief only to what is in frame. " + look
+    return "VISUAL DIRECTION: " + look
+
+
 def prompt(data, guide_label, look_label, layer="combined", freeze_in_edit=False):
     lines = [
         f"{data['title']} · {data['duration']:g} seconds · {data.get('format', 'vertical 9:16')}",
         "",
     ]
+    reference = set_reference(data)
     if layer != "motion":
-        lines.append(f"VISUAL DIRECTION: {data['look']}")
-        if look_label:
+        lines.append(visual_direction(data))
+        if look_label and reference:
+            lines.append(f"Use {look_label} for surface detail within the directed composition and lighting.")
+        elif look_label:
             lines.append(
                 f"Use {look_label} for visual appearance, materials and lighting. "
                 "If the written visual direction differs on these details, follow the image and use the text "
@@ -105,14 +125,16 @@ def prompt(data, guide_label, look_label, layer="combined", freeze_in_edit=False
         return "\n".join(lines) + "\n"
     lines.append(f"SUBJECT CONTINUITY: {data['identity']}")
     if guide_label:
-        finish = ("Rebuild those elements using the visual direction." if layer == "combined"
-                  else "Use the separate visual context for the finished scene.")
-        lines.append(
-            f"Use {guide_label} for camera movement, paths, contact timing and physical reactions. "
-            "Follow the written shot boundaries and speed instructions. "
-            "Treat its simple floor, background geometry and flat shading as placeholders. "
-            f"{finish}"
-        )
+        motion = (f"Use {guide_label} for camera movement, paths, contact timing and physical reactions. "
+                  "Follow the written shot boundaries and speed instructions.")
+        if reference:
+            if layer == "motion":
+                motion += " " + reference
+        else:
+            motion += " Treat its simple floor, background geometry and flat shading as placeholders. "
+            motion += ("Rebuild those elements using the visual direction." if layer == "combined"
+                       else "Use the separate visual context for the finished scene.")
+        lines.append(motion)
     lines.extend(["", "SHOT TIMELINE"])
     lines.extend(f"{shot['start']:.2f}–{shot['end']:.2f} s · {shot['action']}" for shot in data["shots"])
     if data.get("events"):
@@ -204,6 +226,7 @@ def generation_brief(data, model, mode, source=None, look=None, subject_images=(
             image_index += 1
         sources.append(item)
 
+    reference = set_reference(data)
     if source and video:
         light = (" Preserve the guide's lighting changes and match its light when the appearance references differ."
                  if direction.get("lighting") == "guide"
@@ -211,8 +234,15 @@ def generation_brief(data, model, mode, source=None, look=None, subject_images=(
         geometry = (" Preserve the resolved silhouette, articulated parts, openings and construction while applying the final materials."
                     if detail == "fine" else
                     " Replace the placeholder colors, background, floor and shading with the final visual direction.")
+        if reference:
+            light = ""
+            if detail != "fine":
+                geometry = ""
         notes.append(f"Use {source_label} for camera movement, paths, occlusion, contact timing and reactions. "
                      f"Follow the written cuts and speed.{geometry}{light}")
+    elif source and mode == "layout" and reference:
+        notes.append(f"Use {source_label} for initial composition and depth order. "
+                     "Drive all temporal action from the written timeline.")
     elif source and mode == "layout":
         notes.append(f"Use {source_label} for initial blocking and depth order. "
                      "Treat the guide colors as identity markers only. Drive all temporal action from the written timeline.")
@@ -262,10 +292,11 @@ def generation_brief(data, model, mode, source=None, look=None, subject_images=(
         motion.append("Final visible state: " + end_state)
     if direction.get("audio"):
         motion.append("Audio: " + direction["audio"])
-    context = "\n".join([f"VISUAL DIRECTION: {data['look']}", *bindings])
+    context = "\n".join([visual_direction(data), *bindings])
     timeline = prompt(data, None, None, "motion", freeze_in_edit).strip()
     heading, body = timeline.split("\n\n", 1)
-    motion_prompt = "\n\n".join([heading, "\n".join(motion), body])
+    standalone = motion + [reference] if reference and source and video else motion
+    motion_prompt = "\n\n".join([heading, "\n".join(standalone), body])
     combined = "\n\n".join([heading, "\n".join(motion), context, body])
     checks = direction.get("checks", [
         f"Does the video have exactly {cut_count} cuts and preserve the planned framing?",

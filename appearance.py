@@ -24,12 +24,18 @@ def appearance_summary(scene: SceneSpec) -> dict:
     }
 
 
+def insertion_mode(item, preference):
+    return item.appearance or (None if preference == "ask" else preference)
+
+
 def prepare_insertions(scene: SceneSpec, previous_ids: set[str]) -> tuple[SceneSpec, list[str]]:
     scene = scene.model_copy(deep=True)
     new_ids = [obj.id for obj in scene.objects if obj.id not in previous_ids]
     for obj in scene.objects:
-        if obj.id in new_ids and obj.appearance is None and scene.insertion_appearance != "ask":
-            obj.appearance = scene.insertion_appearance
+        if obj.id in previous_ids:
+            continue
+        if obj.appearance is None and (mode := insertion_mode(obj, scene.insertion_appearance)):
+            obj.appearance = mode
     return scene, new_ids
 
 

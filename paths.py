@@ -245,6 +245,32 @@ def ground_position(path: GroundPath, frame: float) -> tuple[tuple[float, float]
 
 # ------------------------------------------------------------------------------------------ stroke → path
 
+def cut_actor(scene: SceneSpec, key: str) -> str | None:
+    if scene.direction and scene.direction.continuation:
+        return next((w.actor for w in scene.direction.performances if object_path_key(w.actor) == key), None)
+    return None
+
+
+def cut_edit_range(scene: SceneSpec, actor: str, start: int, end: int, *, local: bool) -> tuple[float, float]:
+    """Screen interval -> original actor frames for paths, original global seconds for rhythm."""
+    from choreography import directed_clock
+    cut = scene.direction.continuation
+    edit = cut.animation.editorial_reverse if cut.timeline == "video" else None
+    if cut.mode == "pose":
+        raise ValueError("O recorte mantém uma pose fixa. Edite a atuação na cena de origem.")
+    if edit and cut.frame <= edit.end_frame and cut.at(cut.frames) >= edit.start_frame:
+        raise ValueError("O recorte contém um reverso. Edite a atuação na origem ou recorte na ordem da cena.")
+    channel = "localFrame" if local else "sourceFrame"
+    a, b = (directed_clock(scene, q, actor)[channel] for q in (start, end))
+    if b - a < 1e-8:
+        raise ValueError("O relógio da atuação está parado neste trecho do recorte. Escolha outro intervalo.")
+    if local:
+        if b > 7200:
+            raise ValueError("A rota ultrapassa o limite de 7200 quadros da atuação. Escolha outro recorte.")
+        return a, b
+    return (a - 1) / cut.animation.fps, (b - 1) / cut.animation.fps
+
+
 def draw_ground_path(
     scene: SceneSpec, target: str, points: Stroke, start_frame: int = 1, end_frame: int | None = None,
     interpolation: PathInterpolation = "linear", handles: list[PathNode] | None = None,
@@ -254,8 +280,11 @@ def draw_ground_path(
         target = object_path_key(target.removeprefix("object:"))
     if target.startswith("camera:"):
         camera_id = target.removeprefix("camera:")
-        if not any(camera.id == camera_id for camera in getattr(scene, "cameras", [])):
+        camera = next((c for c in scene.cameras if c.id == camera_id), None)
+        if camera is None:
             raise ValueError("A câmera do percurso não existe nesta revisão.")
+        if camera.event_move:
+            raise ValueError(f"Controle concorrente da câmera {camera_id}. Preserve o movimento do evento {camera.event_move.event}.")
     elif target != "camera" and not any(object_path_key(obj.id) == target for obj in scene.objects):
         raise ValueError("O objeto do percurso não existe nesta revisão.")
     if aim != "keep" and not (target == "camera" or target.startswith("camera:")):
@@ -274,8 +303,11 @@ def draw_ground_path(
     end_frame = scene.animation.frames if end_frame is None else end_frame
     if not 1 <= start_frame < end_frame <= scene.animation.frames:
         raise ValueError("O percurso precisa de dois ou mais quadros dentro da duração da cena.")
-    first = source_frame(start_frame, scene.animation)
-    last = source_frame(end_frame, scene.animation)
+    if actor := cut_actor(scene, target):
+        first, last = cut_edit_range(scene, actor, start_frame, end_frame, local=True)
+    else:
+        first = source_frame(start_frame, scene.animation)
+        last = source_frame(end_frame, scene.animation)
     if last - first < 1e-8:
         raise ValueError("O relógio da animação está parado nesse intervalo. Escolha um trecho com movimento.")
 

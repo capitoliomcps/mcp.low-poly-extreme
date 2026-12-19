@@ -1,20 +1,25 @@
-// Pose state of an original Body-kun rig: the local transform (position, quaternion and scale, which the rest pose
-// itself uses) of each of its 63 bones, captured and restored number for number. A state is tied to the rig's identity
+// Pose state of a UAL mannequin: the local transform (position, quaternion and scale, which the rest pose
+// itself uses) of each of its 65 bones, captured and restored number for number. A state is tied to the rig's identity
 // (armature and inverse bind matrices) and topology (bone names and parents); restoring checks both before touching
 // any bone. Works on the THREE group that holds the rig's SkinnedMesh; no THREE import, no scene knowledge.
 
 export const BODY_STATE_SCHEMA = 1;
-export const RIG_BONES = 63;
+export const RIG_BONES = 65;
 
 function skeletonOf(group) {
   const skinned = [];
   group?.traverse?.((object) => { if (object.isSkinnedMesh) skinned.push(object); });
-  if (skinned.length !== 1) {
-    throw new Error(`O grupo precisa conter exatamente uma SkinnedMesh de rig original (encontradas ${skinned.length}).`);
+  if (skinned.length !== 2) {
+    throw new Error(`O grupo precisa conter as duas SkinnedMesh de um manequim UAL (encontradas ${skinned.length}).`);
   }
   const bones = skinned[0].skeleton?.bones ?? [];
   if (bones.length !== RIG_BONES) {
     throw new Error(`O rig original tem ${RIG_BONES} ossos; este esqueleto tem ${bones.length}.`);
+  }
+  const other = skinned[1].skeleton;
+  if (other?.bones.length !== bones.length || bones.some((bone, i) =>
+    other.bones[i] !== bone || !other.boneInverses[i].equals(skinned[0].skeleton.boneInverses[i]))) {
+    throw new Error('As malhas UAL precisam compartilhar o mesmo esqueleto e pose de referência.');
   }
   // The bones must live in this group, or a restore would move another body.
   for (let ancestor of bones) {

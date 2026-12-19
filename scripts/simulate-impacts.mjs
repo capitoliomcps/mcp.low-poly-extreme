@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sourceFrameAt } from '../web/motion-offsets.js';
+import { roundSourceFrame } from '../web/transport-clock.js';
 
 const hz = 240;
 const dt = 1 / hz;
@@ -290,6 +291,9 @@ export async function simulateImpacts(spec, branch = null) {
   await rapier.init();
   const { frames = 1, fps = 24, speed_windows = [] } = spec.animation ?? {};
   const sourceEnd = sourceFrameAt(frames, fps, speed_windows);
+  // Pose selection uses the same clock as the preview, both for a restart
+  // and for a replay. Keep the raw horizon for integration and sampling.
+  const lastPose = roundSourceFrame(sourceEnd);
   const visibleEnd = toSeconds(sourceEnd, fps);
   const vehicleResponse = spec.vehicle_impact_response === true;
   const vehiclePairs = reactsBetweenCars(spec, cars.length);
@@ -400,7 +404,7 @@ export async function simulateImpacts(spec, branch = null) {
       const events = spec.pose_events[entry.id];
       for (let index = 0; index < events.length; index++) {
         const event = events[index];
-        if (event.at - sourceEnd > 1e-9) continue;
+        if (event.at > lastPose) continue;
         const at = toSeconds(event.at, fps);
         const next = events[index + 1]?.at;
         const end = toSeconds(Math.min(next ?? Infinity, sourceEnd), fps);

@@ -34,14 +34,16 @@ test('seated occupants keep their rig pose during travel, slow motion and random
     };
     view.draw(1);
     const initial = spec.objects.map(o => pose(o.id));
-    for (const values of initial) assert.equal(values.filter(v => typeof v === 'string').length, 63);
+    for (const values of initial) assert.equal(values.filter(v => typeof v === 'string').length, 65);
     for (const frame of [1, 24, 60, 100, 220, 359, 49, 1, 360]) {
       view.draw(frame);
       assert.deepEqual(spec.objects.map(o => pose(o.id)), initial);
     }
     assert.ok(Math.abs(view.scene.getObjectByName('passenger').position.z) > 30);
+    const colors = {};
     view.scene.getObjectByName('passenger').traverse(node => {
-      if (node.isSkinnedMesh) assert.equal(node.material.color.getHexString(), '1679dc');
+      if (node.isSkinnedMesh) colors[node.material.name] = node.material.color.getHexString();
     });
+    assert.deepEqual(colors, {M_Main: '1679dc', M_Joints: '7c98ac'});
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

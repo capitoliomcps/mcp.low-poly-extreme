@@ -5,9 +5,9 @@ import math
 from copy import deepcopy
 from typing import get_args
 
-from choreography_spec import (CHANNELS, ChoreographyPlan, ChoreographyRecord, CompiledTrack, CueValues, TrackKey)
-from paths import source_frame
-from scene_spec import Animation, Kind, SceneSpec, object_path_key, source_end
+from choreography_spec import (CHANNELS, CoverageWindow, DirectedClip, ChoreographyPlan, ChoreographyRecord, CompiledTrack, CueValues, TrackKey)
+from paths import round_half_up, source_frame, source_frame_at
+from scene_spec import Animation, Kind, SceneSpec, impact_pair, local_source_frame, object_path_key, source_end
 
 
 def choreography_method():
@@ -55,7 +55,7 @@ def resolve_target(scene, target):
     if item is None:raise ValueError(f"Elemento não encontrado: {target}.")
     if prefix=="object":return item
     if prefix=="rider":
-        if item.kind!="motorcycle" or item.rider is None:raise ValueError(f"{target} exige uma moto com piloto Body-kun.")
+        if item.kind!="motorcycle" or item.rider is None:raise ValueError(f"{target} exige uma moto com piloto manequim UAL.")
         return item
     if prefix=="joint":
         joint=next((j for j in item.articulations if j.id==suffix[0]),None)
@@ -75,6 +75,250 @@ def screen_source(seconds,animation):
     return round(source_frame(1+seconds*animation.fps,animation),9)
 
 
+def directed_clock(scene, frame, actor):
+    """Display -> editorial -> canonical source -> actor. Keep fractional frames."""
+    animation = scene.animation
+    if not math.isfinite(frame) or not 1 <= frame <= animation.frames:
+        raise ValueError(f"Quadro de tela fora de [1, {animation.frames}].")
+    cut = scene.direction and scene.direction.continuation
+    if cut:
+        animation = cut.animation
+        frame = cut.at(frame)
+    authored = frame
+    if (not cut or cut.timeline == "video") and (edit := animation.editorial_reverse):
+        start, end = edit.start_frame, edit.end_frame
+        if scene.choreography:
+            raise ValueError(f"Reverso protegido {actor} [Q{start}, Q{end + 1}).")
+        if start <= frame < end + 1:
+            authored = max(start, end - (frame - start))
+    source = round_half_up(source_frame_at(authored, animation))
+    local = round_half_up(local_source_frame(source, animation.fps, scene.object_speed_windows.get(actor, ())))
+    return {"authoredFrame": authored, "sourceFrame": source, "localFrame": local,
+            "seconds": (local - 1) / animation.fps}
+
+
+# The two base loops support both an upper layer and a stationary dance.
+BASE_UPPER = ("ual1/Idle_Loop", "ual1/Dance_Loop")
+
+
+def clip_seconds(clip):
+    return 1.0 if clip == "ual1/Dance_Loop" else 2.5
+
+
+def verify_directed_assets(scene, verified_clips=None):
+    """Verify only installed resources. The legacy actor.motion field is independent."""
+    from hashlib import sha256
+    from scripts.ual_catalog import INDEX
+    from scripts.ual_pilot import verified_pilot
+
+    clips = [p for p in scene.direction.performances if isinstance(p, DirectedClip)]
+    if not clips:
+        return
+    if verified_clips is not None:
+        # The detached take compiler has already checked body and package hashes.
+        for c in clips:
+            if c.clip not in verified_clips:
+                raise ValueError(f"Clipe ausente no plano: {c.clip}.")
+        return
+    actors = {o.id: o for o in scene.objects if o.kind == "actor"}
+    assets = INDEX.parent
+    try:
+        catalog = json.loads(INDEX.read_text(encoding="utf-8"))
+        entries = {e["id"]: e for e in catalog["entries"]}
+        pilot = verified_pilot(assets, catalog) if any(c.clip.startswith("ual2/") for c in clips) else None
+        base = assets / "universal-animation-1.glb"
+        if base.is_symlink() or sha256(base.read_bytes()).hexdigest() != catalog["package"]["expected_sha256"]:
+            raise ValueError("ual1: pacote divergente.")
+        checked = set()
+        for c in clips:
+            model = actors[c.actor].actor.model
+            female = model in ("female", "universal_female")
+            body = "female" if female else "mannequin"
+            entry = entries.get(c.clip)
+            if (not entry or entry["restriction"] or entry["state"] != "packaged"
+                    or entry["variants"]["in_place"]["state"] != "packaged"
+                    or entry["variants"]["in_place"]["source_status"] != "verified"
+                    or ("universal_female" if female else "universal_pro") not in entry["models"]
+                    or (c.clip not in BASE_UPPER and
+                        (not pilot or c.clip not in {"ual2/" + name for name in pilot["clips"]}))):
+                raise ValueError(f"Clipe dirigido indisponível {c.clip} ({c.actor}, {c.event}).")
+            if pilot and body not in checked:
+                path = assets / ("universal-mannequin-female.glb" if female else "universal-mannequin.glb")
+                if path.is_symlink() or sha256(path.read_bytes()).hexdigest() != pilot["model_sha256"][body]:
+                    raise ValueError(f"Corpo divergente {c.actor}, {c.event}.")
+                checked.add(body)
+    except (OSError, KeyError, json.JSONDecodeError) as error:
+        raise ValueError("Catálogo ou recurso dirigido indisponível.") from error
+
+
+def validate_segments(scene, actors, events, channels):
+    direction, clock = scene.direction, scene.animation
+    clips = [p for p in direction.performances if isinstance(p, DirectedClip)]
+    if not (clips or direction.coverage or direction.bindings):
+        return
+    objects = {o.id: o for o in scene.objects}
+    def source(q):
+        return round_half_up(source_frame_at(q, clock))
+
+    claims, rail, dances = {}, {}, set()
+    edges = {}
+    for b in direction.bindings:
+        edges.setdefault(b.actor, set()).add(b.surface)
+    # DFS before type checks so even self-referential actors have a useful diagnostic.
+    done = set()
+
+    def visit(node, path):
+        if node in path:
+            raise ValueError("Ciclo de vínculos: " + " → ".join((*path, node)))
+        if node not in done:
+            for child in edges.get(node, ()):
+                visit(child, (*path, node))
+            done.add(node)
+    for node in edges:
+        visit(node, ())
+
+    for item in [*clips, *direction.bindings, *direction.coverage]:
+        actor, event = actors.get(item.actor), events.get(item.event)
+        first, last = item.interval.first, item.interval.last
+        where = f"{item.actor}, {item.event} [Q{first}, Q{last}]"
+        if not actor or not event or "object:" + item.actor not in event.participants:
+            raise ValueError(f"Ator ou evento inválido {where}.")
+        if (last > clock.frames or first < 1 + event.setup_at * clock.fps - 1e-8
+                or last > 1 + event.resolve_at * clock.fps + 1e-8):
+            raise ValueError("Intervalo fora do evento ou da cena " + where)
+        start, finish, end = source(first), source(last), source(last+1)
+        if isinstance(item, CoverageWindow):
+            resolve_target(scene, item.camera)
+            continue
+        if start >= finish or (finish == end and last == clock.frames):
+            raise ValueError(f"Intervalo colapsado na fonte Q{start:g}: {where}.")
+        if isinstance(item, DirectedClip):
+            channel = "pose"
+            full = item.clip in ("ual2/Idle_Rail_Call", "ual2/Idle_Rail_Loop")
+            if not full and item.clip not in (*BASE_UPPER, "ual2/Yes", "ual2/Idle_No_Loop"):
+                raise ValueError(f"Clipe dirigido indisponível {item.clip} ({where}).")
+            if actor.actor.gait != "walk" or full != (item.channel == "body"):
+                raise ValueError("Canal ou marcha incompatível " + where)
+            if item.repeat == "loop" and item.clip not in ("ual2/Idle_Rail_Loop", *BASE_UPPER):
+                raise ValueError("Repetição indisponível " + where)
+            duration = clip_seconds(item.clip)
+            if item.offset_s >= duration or (item.repeat == "once" and (end-start)/clock.fps + item.offset_s > duration + 1e-9):
+                raise ValueError("Trecho excede a duração do clipe " + where)
+            if item.blend_in + item.blend_out > end-start or full and (item.blend_in or item.blend_out or item.turn):
+                raise ValueError("Transição incompatível " + where)
+            if item.sway is not None and (item.channel != "dance" or item.clip != "ual1/Dance_Loop"):
+                raise ValueError("sway exige Dance_Loop no canal dance.")
+            if item.channel == "dance":
+                if item.clip not in BASE_UPPER or item.repeat != "loop" or actor.actor.seat_exit:
+                    raise ValueError("Dança incompatível " + where)
+                dances.add(item.actor)
+            if full or item.channel == "dance":
+                rail.setdefault(item.actor, []).append((first, last))
+        else:
+            channel = item.anchor
+            surface = objects.get(item.surface)
+            if (not surface or surface.kind != "cube" or surface.pitch or surface.roll or surface.project_asset
+                    or "object:" + item.surface not in event.participants):
+                raise ValueError("Superfície de apoio inválida " + where)
+            if any(abs(v) > size/2 for v, size in zip(item.point, surface.scale)):
+                raise ValueError("Marca fora da superfície " + where)
+        key = (item.actor, channel)
+        for low, high, owner in claims.setdefault(key, []):
+            if start <= high and low <= finish:
+                raise ValueError(f"Disputa de canal {channel} na fonte Q{max(start, low):g}: {owner}, {where}.")
+        claims[key].append((start, finish, where))
+
+    for name in edges.keys() | rail.keys() | {s for links in edges.values() for s in links}:
+        obj = objects[name]
+        if (obj.keyframes or object_path_key(name) in scene.ground_paths
+                or any(target == "object:" + name for target, _ in channels)):
+            raise ValueError(f"Apoio exige trajetória fixa: {name}.")
+        if name in actors:
+            if name in dances:
+                parts = [p for p in clips if p.actor == name]
+                if (name in edges or any(p.channel != "dance" for p in parts)
+                        or not any(p.clip == "ual1/Dance_Loop" for p in parts)):
+                    raise ValueError(f"Dança exige uma sequência independente de corpo inteiro: {name}.")
+            spans = sorted(rail.get(name, []))
+            if (obj.pitch or obj.roll or not spans or spans[0][0] != 1 or spans[-1][1] != clock.frames
+                    or any(b[0] != a[1]+1 for a, b in zip(spans, spans[1:]))):
+                label = "Dança" if name in dances else "Grade"
+                raise ValueError(f"{label} exige pose completa e contínua: {name}.")
+
+
+def validate_direction(scene, plan):
+    """Each directed channel has one owner for [1, frames + 1). Validate live edits too."""
+    direction = scene.direction
+    actors = {obj.id: obj for obj in scene.objects if obj.kind == "actor"}
+    span = f"[Q1, Q{scene.animation.frames + 1})"
+    if cut := direction.continuation:
+        clock = scene.animation
+        if (plan is not None or clock.speed_windows or clock.editorial_reverse
+                or not {"fps", "frames"} <= cut.animation.model_fields_set
+                or cut.animation.fps != clock.fps or cut.frames != clock.frames
+                or cut.frames > cut.animation.frames or cut.at(cut.frames) > cut.animation.frames
+                or (cut.mode == "motion" and not 2 <= cut.frames <= 240)):
+            raise ValueError(f"Continuação dirigida incompatível com o relógio ou a coreografia {span}.")
+    events = {event.id: event for event in plan.events} if plan is not None else {}
+    if plan is not None and (edit := scene.animation.editorial_reverse):
+        raise ValueError(f"Reverso protegido {', '.join(events)} {', '.join(actors)} "
+                         f"[Q{edit.start_frame}, Q{edit.end_frame + 1}).")
+    links = list(direction.pairs)
+    for contact in (scene.body_interaction, scene.soft_contact):
+        if contact and len(contact.actors) == 2:
+            links.append(contact.actors)
+    for a, b in links:
+        if a == b or a not in actors or b not in actors:
+            raise ValueError(f"Dupla inválida {a}, {b} {span}.")
+        if a in scene.object_speed_windows or b in scene.object_speed_windows:
+            raise ValueError(f"Relógio comum obrigatório na dupla {a}, {b} {span}.")
+    if extra := scene.object_speed_windows.keys() - actors.keys():
+        raise ValueError(f"Relógio individual indisponível {', '.join(sorted(extra))} {span}.")
+    # During planning the proposed score is not installed on scene yet.
+    if plan is not None and scene.object_speed_windows:
+        ids = ", ".join(sorted(scene.object_speed_windows))
+        raise ValueError(f"Relógio individual indisponível para {ids} com coreografia {', '.join(events)} {span}.")
+    if impact_pair(scene):
+        raise ValueError(f"direction/1 não admite impactos simulados {span}.")
+    if (scene.physics_drop or scene.physics_carry or scene.flight or scene.fall or scene.body_interaction
+            or scene.soft_contact or scene.route_redirects or scene.motion_offsets or scene.pose_events
+            or scene.vehicle_resume or scene.prop_resume or scene.crowds or scene.architecture):
+        raise ValueError(f"direction/1 só admite marcha isolada {', '.join(actors)} {span}.")
+    channels = {}
+    for event in events.values():
+        for cue in event.cues:
+            for channel in CHANNELS[cue.target.split(':')[0]]:
+                if getattr(cue, channel) is not None:
+                    channels.setdefault((cue.target, channel), set()).add(event.id)
+    seen = set()
+    for walk in direction.performances:
+        if isinstance(walk, DirectedClip):
+            continue
+        actor = walk.actor
+        target = f"object:{actor}"
+        obj = actors.get(actor)
+        if actor in seen:
+            raise ValueError(f"Raiz dupla {actor} {span}.")
+        seen.add(actor)
+        if (not obj or not obj.actor or obj.actor.pose != "standing" or obj.actor.motion
+                or obj.captured_walk or obj.project_asset):
+            raise ValueError(f"Marcha UAL indisponível para {actor} {span}.")
+        if walk.event is not None and (walk.event not in events or target not in events[walk.event].participants):
+            raise ValueError(f"Evento inválido {walk.event} para {actor} {span}.")
+        marks = channels.get((target, "location"), set())
+        route = object_path_key(actor) in scene.ground_paths
+        if marks and (route or any(k.location != obj.location for k in obj.keyframes) or walk.root != "choreography"):
+            raise ValueError(f"Raiz dupla {actor} {', '.join(sorted(marks))} {span}.")
+        if walk.root == "choreography" and walk.event not in marks:
+            raise ValueError(f"Raiz sem marca {actor} {walk.event} {span}.")
+        for angle in ("rotation_z", "pitch", "roll"):
+            if (target, angle) in channels and any(getattr(k, angle) not in (None, getattr(obj, angle)) for k in obj.keyframes):
+                raise ValueError(f"Escrita dupla {actor}.{angle} {span}.")
+    if missing := actors.keys() - seen:
+        raise ValueError(f"Atuação ausente {', '.join(sorted(missing))} {span}.")
+    validate_segments(scene, actors, events, channels)
+
+
 def identity_value(scene,item,field):
     if field=="appearance":return item.appearance or scene.appearance
     if field=="color":
@@ -88,8 +332,39 @@ def identity_value(scene,item,field):
     return item.model_dump(mode="json").get(field)
 
 
+def coverage_rules(scene):
+    if scene.direction:
+        return scene.direction.coverage
+    return scene.choreography.plan.coverage if scene.choreography else ()
+
+
+def validate_coverage(scene, plan):
+    if not plan.coverage:
+        return
+    if scene.direction:
+        raise ValueError("Cena dirigida exige cobertura em direction.coverage.")
+    events = {event.id: event for event in plan.events}
+    clock = scene.animation
+    for i, rule in enumerate(plan.coverage):
+        event = events.get(rule.event)
+        if (rule in plan.coverage[:i] or not event or "object:" + rule.actor not in event.participants
+                or not resolve_target(scene, "object:" + rule.actor).actor
+                or rule.interval.last > clock.frames
+                or rule.interval.first < 1 + event.setup_at * clock.fps - 1e-8
+                or rule.interval.last > 1 + event.resolve_at * clock.fps + 1e-8):
+            raise ValueError(f"Cobertura duplicada ou incompatível com {rule.actor}, {rule.event}.")
+        resolve_target(scene, rule.camera)
+
+
 def compile_choreography(scene,plan,previous=None,*,rebaseline=False):
     """Pure compiler: same scene, score and version -> same tracks and identity snapshots."""
+    scene.validate_camera_events(plan)
+    for obj in scene.objects:
+        if obj.actor and (seat := obj.actor.seat_exit):
+            seat.validate_fixed_targets(obj.id, plan)
+    validate_coverage(scene, plan)
+    if scene.direction:
+        validate_direction(scene, plan)
     duration=scene.animation.frames/scene.animation.fps
     times=[]
     targets=set()
@@ -126,6 +401,7 @@ def compile_choreography(scene,plan,previous=None,*,rebaseline=False):
                 raise ValueError(f"Identidade protegida: {rule.object_id}.{field} mudou. Só redefina a referência aprovada quando o diretor pedir essa mudança.")
         snapshots[rule.object_id]=values
     grouped={}
+    origins={}
     for event in plan.events:
         for cue in event.cues:
             prefix=cue.target.split(":")[0]
@@ -137,11 +413,18 @@ def compile_choreography(scene,plan,previous=None,*,rebaseline=False):
                 raise ValueError("A cue ultrapassa os limites da junta: "+cue.target)
             if prefix=="camera" and cue.target==continuity.camera and continuity.fixed_lens is not None and cue.lens is not None and abs(cue.lens-continuity.fixed_lens)>1e-8:
                 raise ValueError("Uma cue tenta alterar a lente fixa do contrato.")
-            frame=screen_source(cue.at,scene.animation)
+            frame = (round_half_up(source_frame_at(1 + cue.at * scene.animation.fps, scene.animation))
+                     if scene.direction else screen_source(cue.at, scene.animation))
             for channel in CHANNELS[prefix]:
                 value=getattr(cue,channel)
                 if value is None:continue
                 values=grouped.setdefault(cue.target,{}).setdefault(channel,{})
+                if scene.direction:
+                    origin = origins.setdefault((cue.target, channel, frame), (event.id, cue.at))
+                    if frame in values and values[frame] != value:
+                        low, high = sorted((origin[1], cue.at))
+                        raise ValueError(f"Cues conflitantes {origin[0]}, {event.id} em {cue.target}.{channel} "
+                                         f"[{low:g}, {high:g}] s, fonte Q{frame}.")
                 if frame in values and values[frame]!=value:
                     raise ValueError("Cues conflitantes no mesmo instante ou dentro de um congelamento global: "+cue.target+"."+channel)
                 values[frame]=value
@@ -155,16 +438,83 @@ def compile_choreography(scene,plan,previous=None,*,rebaseline=False):
     return ChoreographyRecord(plan=plan,tracks=tracks,identities=snapshots)
 
 
-def prepare_choreography(scene,previous_scene=None,*,allow_change=False,rebaseline=False):
+def replace_performance(base, op):
+    """Reconstruct the only permitted change from the parent, including at publication."""
+    direction, score = base.direction, base.choreography
+    if not direction or not score:
+        raise ValueError("A base não tem atuação dirigida.")
+    new, rule = op.performance, op.coverage
+    clips = [p for p in direction.performances if isinstance(p, DirectedClip) and p.event == new.event]
+    rules = [r for r in direction.coverage if r.event == new.event and r.actor == new.actor]
+    if len(clips) != 1 or len(rules) != 1:
+        raise ValueError("Identifique um gesto e uma cobertura inequívocos no evento da base.")
+    old, original = clips[0], rules[0]
+    if (old.clip != op.expected_clip or old.clip == new.clip or old.actor != new.actor
+            or old.interval != new.interval or old.channel != new.channel or new.channel != "upper_body"):
+        raise ValueError("Confira o clipe anterior e mantenha ator, intervalo e canal superior.")
+    if (rule.actor != old.actor or rule.event != old.event or rule.visibility != original.visibility
+            or rule.camera != original.camera):
+        raise ValueError("Conserve o ator, evento, câmera e exigência de cobertura.")
+    first, last = old.interval.first, old.interval.last
+    q = 1 + op.accent.at * base.animation.fps
+    if (not first <= rule.interval.first <= rule.interval.last <= last
+            or not rule.interval.first - 1e-8 <= q <= rule.interval.last + 1e-8):
+        raise ValueError("A cobertura deve conter o acento e ficar na janela substituída.")
+    before = next(e for e in score.plan.events if e.id == old.event)
+    after = type(before).model_validate({**before.model_dump(), **op.accent.model_dump()})
+    result = base.model_copy(deep=True)
+    result.direction.performances[direction.performances.index(old)] = new
+    result.direction.coverage[direction.coverage.index(original)] = rule
+    result.choreography.plan.events[score.plan.events.index(before)] = after
+    return result, (old, before, original), (new, after, rule)
+
+
+def prepare_choreography(scene,previous_scene=None,*,allow_change=False,rebaseline=False,extend_direction=False,
+                         replacement=None):
     """Called before *every* scene publication; generic revisions cannot bypass the saved contract."""
     previous=previous_scene.choreography if previous_scene else None
     current=scene.choreography
+    if previous_scene and (before := previous_scene.direction) and (
+            before.coverage or before.bindings or any(isinstance(p, DirectedClip) for p in before.performances)):
+        # take/1 may append explicitly compiled windows. Generic revisions
+        # must still preserve the entire performance verbatim.
+        after = scene.direction
+        appended = extend_direction and after and not rebaseline and before.pairs == after.pairs and all(
+            getattr(after, field)[:len(getattr(before, field))] == getattr(before, field)
+            for field in ("performances", "bindings", "coverage"))
+        if replacement is not None:
+            expected, _, _ = replace_performance(previous_scene, replacement)
+            if not (allow_change and extend_direction and not rebaseline and scene == expected):
+                raise ValueError("A revisão diverge da substituição de atuação autorizada.")
+        elif after != before and not appended:
+            raise ValueError("A revisão não pode substituir ou remover a atuação dirigida da base.")
+        if previous and current:
+            fields = {rule.object_id: set(rule.fields) for rule in current.plan.continuity.identities}
+            for name, values in previous.identities.items():
+                if not values.keys() <= fields.get(name, set()):
+                    raise ValueError(f"Preserve a identidade protegida de {name} ao editar a atuação.")
     if previous and not allow_change and (current is None or current.plan!=previous.plan):
         raise ValueError("Use configure_low_poly_choreography para alterar ou retirar o contrato salvo.")
-    if current is None:return scene
+    if current is None:
+        scene.validate_camera_events(None)
+        if scene.direction:
+            validate_direction(scene, None)
+        return scene
     result=scene.model_copy(deep=True)
     result.choreography=compile_choreography(scene,current.plan,previous or current,rebaseline=rebaseline)
+    if result.direction:
+        verify_directed_assets(result)
     return result
+
+
+def directed_foot_checks(scene):
+    """The walking solver (including the rail stance) supplies two feet, unlike run."""
+    if scene.direction:
+        for obj in scene.objects:
+            if obj.kind == "actor" and obj.actor.gait == "walk":
+                for side in ("L", "R"):
+                    yield dict(kind="foot_support", actor=obj.id, side=side, first=1,
+                               last=scene.animation.frames, samples=scene.animation.frames)
 
 
 def structural_review(scene):
@@ -172,8 +522,11 @@ def structural_review(scene):
     if record is None:return {"version":"choreography-review/1","applicable":False,"status":"ready","checks":[],"warnings":[],"captures":[],"scope":"Cena sem contrato de coreografia."}
     compile_choreography(scene,record.plan,record)
     warnings=[]
+    if coverage_rules(scene):
+        warnings.append("Âncoras de cobertura declaradas. Visibilidade e oclusão pendentes.")
     for event in record.plan.events:
-        if not event.cues:warnings.append(f"{event.id}: evento descritivo sem cues; confira a animação autoral, o texto não cria movimento.")
+        if not event.cues and not (scene.direction and any(p.event == event.id for p in scene.direction.performances)):
+            warnings.append(f"{event.id}: evento descritivo sem cues; confira a animação autoral, o texto não cria movimento.")
     return {"version":"choreography-review/1","applicable":True,"status":"review" if warnings else "ready",
             "checks":[{"kind":"structure","ok":True,"message":"Participantes, instantes, canais, identidades e contagens válidos."}],
             "warnings":warnings,"captures":[],"visual_checked":False,
@@ -272,7 +625,11 @@ def scene_story_prompt(scene,physical=None):
             if window.rate==0:lines.append(f"- {window.start:g}–{window.end:g} s: parada total (0×). Câmera, personagens e objetos ficam congelados: a imagem não muda durante todo o intervalo.")
             else:lines.append(f"- {window.start:g}–{window.end:g} s: {window.rate*100:g}% da velocidade em câmera, personagens e objetos"+(" (câmera lenta)." if window.rate<1 else " (acelerado)." if window.rate>1 else "."))
         lines.append("Fora desses intervalos, velocidade normal. Nenhum participante usa um relógio independente.")
-    if pair := scene.body_interaction:
+    if getattr(scene.body_interaction, "locomotion", None):
+        labels = " e ".join(scene.body_interaction.actors)
+        lines.append(f"Preserve a passada, os apoios e as mudanças de equilíbrio de {labels}. "
+                     "Continue o movimento através dos cortes, incluindo tentativas de recuperação.")
+    elif pair := scene.body_interaction:
         lines.append(f"Preserve a interação de {pair.actors[0]} e {pair.actors[1]}, os apoios, "
                      "a soltura e o deslocamento visível de cada corpo. Não repita o contato na emenda.")
     if fall := scene.fall:

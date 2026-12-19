@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -336,3 +337,149 @@ def execute_job(workspace, revision_dir, job_id, runner, *, scene_source=None):
     finally:
         stop.set()
         thread.join(timeout=HEARTBEAT_SECONDS + 1)
+
+
+# A preview has no revision folder or durable receipt. Keep the registry local
+# to this MCP server and use private system temp space, never the project.
+class TemporaryRender:
+    def __init__(self, owner, project, kind, lifetime):
+        self.job_id, self.owner = uuid4().hex, owner
+        self.project, self.kind = project, kind
+        self.created_at = _now()
+        self.deadline = time.monotonic() + lifetime
+        self.expires_at = datetime.fromtimestamp(time.time() + lifetime, timezone.utc).isoformat()
+        self.stop = threading.Event()
+        self.done = threading.Event()
+        self.status, self.progress = "queued", {"phase": "queued", "percent": 0}
+        self.error = self.result = None
+        self.root = Path(tempfile.mkdtemp(prefix="low-poly-take-")).resolve()
+
+    def cleanup(self):
+        if self.root.exists():
+            shutil.rmtree(self.root)
+
+    def checkpoint(self):
+        if self.stop.is_set() or time.monotonic() >= self.deadline:
+            raise InterruptedError()
+
+    def node(self, script, *args):
+        """Cancel the process group even while the renderer is preparing."""
+        self.checkpoint()
+        root = Path(__file__).resolve().parent
+        env = {k: v for k, v in os.environ.items() if k in {
+            "PATH", "HOME", "LANG", "LC_ALL", "PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME",
+            "LOW_POLY_LIBRARY_DIR", "LOW_POLY_CHROMIUM_PATH"}}
+        env["TMPDIR"] = str(self.root)
+        with subprocess.Popen([os.environ.get("LOW_POLY_NODE") or "node", root/"scripts"/script, *args],
+                              cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            try:
+                while process.poll() is None:
+                    self.stop.wait(.1)
+                    self.checkpoint()
+                    path = self.root / "progress.json"
+                    if path.exists() and (value := _progress(_json(path))):
+                        self.progress = value
+                if process.returncode:
+                    raise RuntimeError("Renderer failed")
+            finally:
+                if process.poll() is None:
+                    import signal
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+
+class TemporaryLimit(ValueError):
+    """No free render worker or evidence slot."""
+
+
+class TemporaryJobs:
+    """Only the worker deletes a live directory. A terminal state is a cleanup barrier."""
+    def __init__(self, lifetime=900, concurrent=2, capacity=16):
+        self.lock = threading.RLock()
+        self.entries = {}
+        self.lifetime, self.concurrent, self.capacity = lifetime, concurrent, capacity
+
+    def expire(self, job):
+        with self.lock:
+            if self.entries.pop(job.job_id, None) is job:
+                job.stop.set()
+                job.timer.cancel()
+                if job.done.is_set():
+                    job.cleanup()
+
+    def get(self, owner, project, job_id):
+        with self.lock:
+            job = self.entries.get(job_id)
+            if job and job.deadline <= time.monotonic():
+                self.expire(job)
+                job = None
+            if not job or job.owner != owner or job.project != project:
+                raise ValueError("Trabalho ausente ou expirado neste projeto e conexão.")
+            return job
+
+    def start(self, owner, project, kind, prepare, run):
+        with self.lock:
+            for j in list(self.entries.values()):
+                if time.monotonic() >= j.deadline:
+                    self.expire(j)
+            if sum(j.status in ACTIVE for j in self.entries.values()) >= self.concurrent:
+                raise TemporaryLimit("Limite de trabalhos simultâneos. Aguarde a conclusão ou cancele um trabalho ativo.")
+            if len(self.entries) >= self.capacity:
+                # A failed or interrupted job retains only a status receipt. Never evict a valid proof.
+                released = next((j for j in self.entries.values()
+                                 if j.done.is_set() and j.status in {"failed", "interrupted"}), None)
+                if not released:
+                    raise TemporaryLimit("Limite de provas temporárias. Aguarde a expiração de uma prova.")
+                self.expire(released)
+            job = TemporaryRender(owner, project, kind, self.lifetime)
+            try:
+                prepare(job)
+                self.entries[job.job_id] = job
+                job.timer = threading.Timer(self.lifetime, self.expire, [job])
+                job.timer.daemon = True
+                job.timer.start()
+                threading.Thread(target=self._work, args=(job, run), daemon=True).start()
+            except Exception:
+                self.expire(job)
+                job.cleanup()
+                raise
+            return job
+
+    def _work(self, job, run):
+        with self.lock:
+            job.status, job.progress = "running", {"phase": "preparing", "percent": 0}
+        result, error = None, None
+        try:
+            job.checkpoint()
+            result = run(job)
+            json.dumps(result, allow_nan=False)
+        except Exception as exc:
+            error = getattr(exc, "take_error", None) or {
+                "code": "RENDER_FAILED", "message": "Falha na captura. Confira recursos e Chromium."}
+        finally:
+            with self.lock:
+                if job.stop.is_set() or time.monotonic() >= job.deadline:
+                    job.status = "interrupted"
+                elif error:
+                    job.status, job.error = "failed", error
+                else:
+                    job.status, job.result = "succeeded", result
+                if job.status != "succeeded":
+                    job.cleanup()
+                job.progress = ({"phase": "completed", "percent": 100}
+                                if job.status == "succeeded" else {"phase": job.status})
+                job.done.set()
+
+    def shutdown(self):
+        with self.lock:
+            jobs = list(self.entries.values())
+            for job in jobs:
+                self.expire(job)
+        for job in jobs:
+            job.done.wait(5)

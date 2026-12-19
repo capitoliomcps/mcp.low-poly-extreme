@@ -474,6 +474,15 @@
           </div>
         </div>
         <footer class="monitor-foot"><span class="frame-label">Quadro <output id="frame-value" aria-live="off">—</output></span><span id="aspect">—</span></footer>
+        <details id="take-preview" class="camera-cards">
+          <summary>Ensaio temporário</summary>
+          <label>Trabalho <input id="take-job" autocomplete="off" maxlength="32" spellcheck="false"></label>
+          <button class="tool" type="button" id="take-open">Consultar</button>
+          <button class="tool" type="button" id="take-stop" hidden>Interromper</button>
+          <p id="take-status" role="status">Cole o identificador do ensaio neste projeto.</p>
+          <select id="take-frames" hidden aria-label="Captura do ensaio"></select>
+          <img id="take-image" alt="Captura temporária do ensaio" hidden style="width:100%;height:auto">
+        </details>
         <p id="scene-error" class="error" role="alert" hidden></p>
       </section>
       <details id="cards-panel" class="camera-cards" open>

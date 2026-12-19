@@ -82,7 +82,9 @@ def test_a_published_contact_audits_clean_and_repeats_exactly(workspace, body):
 
 @pytest.mark.parametrize("body", ["supported", "balanced"])
 def test_reach_limits_the_lean_before_the_contact_is_lost(workspace, body):
-    near, near_info = audit(call("create_low_poly_scene", scene=contact(body, half=.43, compression=.35, pads=(12000, 12000))))
+    # With the UAL stance, both elbows still have room at 0.43 m in balanced mode.
+    half = .438 if body == "balanced" else .43
+    near, near_info = audit(call("create_low_poly_scene", scene=contact(body, half=half, compression=.35, pads=(12000, 12000))))
     assert near["ok"], near["summary"]
     assert near_info["missed_frames"] == 0
     assert near_info["reach_limited_frames"] > 0, "the backward lean must give way to the arms near their reach"

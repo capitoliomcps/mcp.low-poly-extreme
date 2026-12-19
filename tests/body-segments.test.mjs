@@ -12,7 +12,7 @@ import {
 const MODELS = ['male', 'female'];
 const templates = {};
 for (const model of MODELS) {
-  const bytes = await readFile(new URL(`../web/assets/body-kun-${model}.glb`, import.meta.url));
+  const bytes = await readFile(new URL(`../web/assets/universal-mannequin${model === 'female' ? '-female' : ''}.glb`, import.meta.url));
   templates[model] = (await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')).scene;
 }
 
@@ -22,6 +22,7 @@ function rig(model) {
   frame.rotation.y = Math.PI / 2;
   const group = new THREE.Group();
   group.add(frame);
+  frame.traverse(node => { if (node.isSkinnedMesh) node.userData.massProfile = model; });
   group.updateMatrixWorld(true);
   const mesh = group.getObjectByProperty('isSkinnedMesh', true);
   return { group, frame, mesh, bones: new Map(mesh.skeleton.bones.map((bone) => [bone.name, bone])) };
@@ -51,12 +52,19 @@ const index = new Map(SEGMENTS.map(({ name }, i) => [name, i]));
 const owner = new Map(SEGMENTS.flatMap(({ bones }, i) => bones.map((bone) => [bone, i])));
 
 // Every vertex as drawn, in the world, with the segment its bone belongs to.
-function vertices({ group, mesh }) {
+function vertices({ group }) {
   group.updateMatrixWorld(true);
   const out = [];
-  for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
-    const bone = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getComponent(i, 0)].name;
-    out.push({ segment: owner.get(bone), point: mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld) });
+  for (const mesh of group.getObjectsByProperty('isSkinnedMesh', true)) {
+    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    for (let i = 0; i < skinIndex.count; i++) {
+      const weights = new THREE.Vector4().fromBufferAttribute(skinWeight, i).toArray();
+      const main = weights.indexOf(Math.max(...weights));
+      const segmentAt = k => owner.get(mesh.skeleton.bones[skinIndex.getComponent(i,k)].name);
+      const segment = segmentAt(main);
+      const rigid = weights.every((w,k) => w === 0 || segmentAt(k) === segment);
+      out.push({ segment, rigid, point: mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld) });
+    }
   }
   return out;
 }
@@ -64,7 +72,7 @@ const inFrame = ({ position, quaternion }, point) => point.clone().sub(vec(posit
 const worldMatrices = ({ mesh }) => mesh.skeleton.bones.flatMap((bone) => bone.matrixWorld.elements);
 const maxGap = (a, b) => a.reduce((worst, value, i) => Math.max(worst, Math.abs(value - b[i])), 0);
 
-test('17 segments share the 54 bones that carry vertices, once each, in both rigs', () => {
+test('17 segments share all weighted bones of the two UAL rigs, once each', () => {
   assert.equal(SEGMENTS.length, 17);
   assert.equal(index.size, 17);
   for (const { name, parent } of SEGMENTS) {
@@ -72,16 +80,19 @@ test('17 segments share the 54 bones that carry vertices, once each, in both rig
     else assert.ok(index.get(parent) < index.get(name), `${parent} comes before ${name}`);
   }
   const listed = SEGMENTS.flatMap(({ bones }) => bones);
-  assert.equal(listed.length, 54);
-  assert.equal(owner.size, 54);
+  assert.equal(listed.length, 60);
+  assert.equal(owner.size, 60);
   for (const model of MODELS) {
-    const { mesh, bones } = rig(model);
-    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    const { group, bones } = rig(model);
     const carrying = new Set();
-    for (let i = 0; i < skinIndex.count; i++) {
-      for (let j = 0; j < 4; j++) if (skinWeight.getComponent(i, j) > 0) carrying.add(mesh.skeleton.bones[skinIndex.getComponent(i, j)].name);
+    for (const mesh of group.getObjectsByProperty('isSkinnedMesh', true)) {
+      const { skinIndex, skinWeight } = mesh.geometry.attributes;
+      for (let i = 0; i < skinIndex.count; i++) {
+        for (let j = 0; j < 4; j++) if (skinWeight.getComponent(i, j) > 0) carrying.add(mesh.skeleton.bones[skinIndex.getComponent(i, j)].name);
+      }
     }
-    assert.deepEqual([...carrying].sort(), [...listed].sort(), `${model}: the segments hold exactly the bones with vertices`);
+    const weighted = model === 'female' ? listed : listed.filter(n => !n.includes('_04_leaf'));
+    assert.deepEqual([...carrying].sort(), [...weighted].sort(), `${model}: the segments hold exactly the bones with vertices`);
     for (const { name, parent, bones: [first, ...rest] } of SEGMENTS) {
       // One connected piece hanging from its first bone, whose parent bone belongs to the parent segment.
       for (const bone of rest) assert.equal(SEGMENTS[owner.get(bones.get(bone).parent.name)].name, name);
@@ -93,7 +104,7 @@ test('17 segments share the 54 bones that carry vertices, once each, in both rig
 test('masses follow de Leva (1996) for each model and add up to the nominal actor', (t) => {
   const [male, female] = MODELS.map((model) => captureSegments(rig(model).group));
   assert.deepEqual([male.model, female.model], MODELS);
-  assert.deepEqual([male.rig.armature, female.rig.armature], ['CHAR_Homem_RIG', 'CHAR_Mulher_RIG']);
+  assert.deepEqual([male.rig.armature, female.rig.armature], ['Armature', 'Armature']);
   assert.notEqual(male.rig.bind, female.rig.bind);
   const kg = (state, name) => state.segments[index.get(name)].mass_kg;
   for (const state of [male, female]) {
@@ -122,7 +133,7 @@ test('masses follow de Leva (1996) for each model and add up to the nominal acto
   }
 });
 
-test('each segment moves rigidly with its frame; box, centre of mass and inertia sit in that frame', (t) => {
+test('rigid vertices follow their segment, blended vertices follow the skin; box, centre of mass and inertia sit in that frame', (t) => {
   for (const model of MODELS) {
     const body = rig(model);
     scramble(body, 11);
@@ -143,20 +154,17 @@ test('each segment moves rigidly with its frame; box, centre of mass and inertia
       const m = s.mass_kg / 3;
       assert.ok(maxGap(s.inertia_kgm2, [m * (half.y ** 2 + half.z ** 2), m * (half.x ** 2 + half.z ** 2), m * (half.x ** 2 + half.y ** 2)]) < 1e-15);
     }
-    // Moving only the first bones moves every segment, and no vertex moves within its segment's frame.
-    const world = vertices(body).map(({ point }) => point);
     scramble(body, 12, firstBones);
     const moved = captureSegments(body.group);
     const now = vertices(body);
-    const travel = Math.max(...now.map(({ point }, k) => point.distanceTo(world[k])));
-    const drift = Math.max(...now.map(({ segment, point }, k) => inFrame(moved.segments[segment], point).distanceTo(before[k])));
-    const boxes = maxGap(moved.segments.flatMap((s) => [...s.box.center, ...s.box.half_extents]),
-      state.segments.flatMap((s) => [...s.box.center, ...s.box.half_extents]));
-    assert.ok(travel > .1);
-    assert.ok(drift < 1e-6, `${model}: ${drift}`);
-    assert.ok(boxes < 1e-6);
-    t.diagnostic(`${model}: vertices travelled up to ${travel.toFixed(3)} m; in their segment frames ${drift.toExponential(1)} m, `
-      + `boxes ${boxes.toExponential(1)} m`);
+    const drift = now.map(({ segment, point }, k) => inFrame(moved.segments[segment], point).distanceTo(before[k]));
+    assert.ok(now.some((v,k) => !v.rigid && drift[k] > .001));
+    assert.ok(now.some(v => v.rigid));
+    assert.ok(now.every((v,k) => !v.rigid || drift[k] < 1e-6));
+    for (const {segment, point} of now) {
+      const f = moved.segments[segment], v = inFrame(f, point).sub(vec(f.box.center));
+      assert.ok(v.toArray().every((n,k) => Math.abs(n) <= f.box.half_extents[k]+1e-9));
+    }
   }
 });
 
@@ -198,7 +206,7 @@ test('the transition carries the velocities of rigid motions of the whole body',
     assert.ok(errors.every(([, u]) => u < bound), `ω × r within ${bound}`);
     turning.segments.forEach((s, i) => {
       assert.equal(s.mass_kg, unscaled.segments[i].mass_kg, 'nominal mass whatever the size');
-      assert.ok(maxGap(s.box.half_extents, unscaled.segments[i].box.half_extents.map((h) => h * .93)) < 1e-9, 'geometry scales');
+      assert.ok(maxGap(s.box.half_extents, unscaled.segments[i].box.half_extents.map((h) => h * .93)) < 5e-7, 'geometry scales within float32 skin precision');
     });
     t.diagnostic(`${model}: ballistic exact; spin |ω| ${omega.length().toFixed(2)} rad/s → max |Δω| `
       + `${Math.max(...errors.map(([w]) => w)).toExponential(1)} rad/s, max |Δv| ${Math.max(...errors.map(([, u]) => u)).toExponential(1)} m/s `
@@ -209,7 +217,7 @@ test('the transition carries the velocities of rigid motions of the whole body',
 test('a joint turning at constant rate moves its own branch only', () => {
   for (const model of MODELS) {
     const body = rig(model);
-    const knee = body.bones.get('kneeL'), rest = knee.quaternion.clone(), rate = 2;
+    const knee = body.bones.get('calf_l'), rest = knee.quaternion.clone(), rate = 2;
     const axis = new THREE.Vector3(1, .3, -.2).normalize();
     const state = segmentTransition(body.group, (s) => knee.quaternion.copy(rest).multiply(new THREE.Quaternion().setFromAxisAngle(axis, rate * s)), .4);
     const omega = axis.clone().applyQuaternion(knee.getWorldQuaternion(new THREE.Quaternion())).multiplyScalar(rate);
@@ -278,13 +286,13 @@ test('the 17 frames put the rig back; a broken pose is refused before any bone m
 });
 
 test('refuses anything that is not an original rig with its bones, and a malformed transition', () => {
-  assert.throws(() => captureSegments(new THREE.Group()), /exatamente uma SkinnedMesh.*encontradas 0/);
-  const renamed = rig('male');
-  renamed.frame.getObjectByName('CHAR_Homem_RIG').name = 'outro';
-  assert.throws(() => captureSegments(renamed.group), /tabela de massas para o rig outro/);
+  assert.throws(() => captureSegments(new THREE.Group()), /duas SkinnedMesh.*encontradas 0/);
+  const split = rig('male');
+  split.mesh.skeleton = rig('female').mesh.skeleton;
+  assert.throws(() => captureSegments(split.group), /compartilhar o mesmo esqueleto/);
   const missing = rig('female');
-  missing.bones.get('footL').name = 'pe';
-  assert.throws(() => captureSegments(missing.group), /não tem o osso footL/);
+  missing.bones.get('foot_l').name = 'pe';
+  assert.throws(() => captureSegments(missing.group), /não tem o osso foot_l/);
   const body = rig('female');
   assert.throws(() => segmentTransition(body.group, null, 1), /função que posicione/);
   for (const [seconds, step] of [[Number.NaN, .01], [1, 0], [1, -1], [1, Infinity]]) {
@@ -304,7 +312,7 @@ test('walking and running actors of both models hand over their motion inside a 
       keyframes: [{ frame: 1, location: [-4, .8, 0] }, { frame: 97, location: [8, .8, 0] }] },
   ];
   await runtime.preloadRiders(spec);
-  const view = runtime.buildScene(spec);
+  const view = runtime.buildScene(spec, new Set(spec.objects.map(o => o.id)));
   const poseAt = (seconds) => view.draw(1 + seconds * spec.animation.fps);
   for (const [id, model, speed] of [['homem', 'male', 5.2 / 4], ['mulher', 'female', 12 / 4]]) {
     const group = view.getSceneObject(id);
@@ -326,5 +334,37 @@ test('walking and running actors of both models hand over their motion inside a 
     t.diagnostic(`${id} (${model}, ${speed.toFixed(2)} m/s path): body ${velocity.toArray().map((x) => x.toFixed(2)).join(', ')} m/s; `
       + `fastest ${fastest.name} ${vec(fastest.linear_velocity).length().toFixed(2)} m/s; step 1/1920 vs 1/15360: `
       + `${gap('linear_velocity').toExponential(1)} m/s, ${gap('angular_velocity').toExponential(1)} rad/s`);
+  }
+});
+
+test('old physics tracks preserve the native joint lengths and replay the root trajectory', () => {
+  for (const [profile, length] of [['male', .13478327], ['female', .10075545]]) {
+    const { group } = rig(profile);
+    const neutral = captureSegments(group).segments;
+    const first = neutral.flatMap((_, i) => [0, i * length, 0, 0, 0, 0, 1]);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), .32);
+    const root = new THREE.Vector3(2, 1, -3);
+    const recorded = neutral.map(({ name }, i) => ({
+      name, position: [2, 1 + i * length, -3], quaternion: yaw.toArray(),
+    }));
+    applySegmentPoses(group, recorded, first);
+    const start = new THREE.Vector3(...neutral[0].position);
+    captureSegments(group).segments.forEach(({ position, name }, i) => {
+      const wanted = new THREE.Vector3(...neutral[i].position).sub(start).applyQuaternion(yaw).add(root);
+      assert.ok(wanted.distanceTo(new THREE.Vector3(...position)) < 1e-5, name);
+    });
+  }
+});
+
+test('a female actor playing an older Pro track retains both of her own arm lengths', () => {
+  const pro = captureSegments(rig('male').group).segments;
+  const female = rig('female').group;
+  const first = pro.flatMap(segment => [...segment.position, ...segment.quaternion]);
+  applySegmentPoses(female, pro, first);
+  const replay = captureSegments(female).segments;
+  const point = name => vec(replay[index.get(name)].position);
+  for (const side of ['L', 'R']) {
+    const length = point('upper_arm' + side).distanceTo(point('forearm' + side));
+    assert.ok(Math.abs(length - .22141) < 1e-5, side + ' ' + length);
   }
 });

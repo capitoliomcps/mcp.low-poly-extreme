@@ -1,0 +1,569 @@
+{
+  "name": "plataforma-no",
+  "preset": "studio",
+  "width": 960,
+  "height": 540,
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "lighting": "cinematic",
+  "sky_color": "#647c91",
+  "palette": {
+    "terrain": "#233342"
+  },
+  "animation": {
+    "frames": 240,
+    "fps": 24
+  },
+  "camera": {
+    "location": [
+      -0.71,
+      -8.6,
+      1.46
+    ],
+    "target": [
+      -0.71,
+      0,
+      1
+    ],
+    "lens": 44
+  },
+  "objects": [
+    {
+      "id": "viajante",
+      "kind": "actor",
+      "actor": {
+        "model": "universal_female",
+        "color": "#ff982e"
+      },
+      "location": [
+        -3.4,
+        -0.36,
+        0
+      ],
+      "interpolation": "smooth",
+      "keyframes": [
+        {
+          "frame": 61,
+          "location": [
+            -1.04,
+            -0.36,
+            0
+          ]
+        },
+        {
+          "frame": 73,
+          "location": [
+            -0.8,
+            -0.36,
+            0
+          ]
+        },
+        {
+          "frame": 169,
+          "location": [
+            -0.8,
+            -0.36,
+            0
+          ]
+        },
+        {
+          "frame": 181,
+          "location": [
+            -0.56,
+            -0.36,
+            0
+          ]
+        },
+        {
+          "frame": 241,
+          "location": [
+            1.8,
+            -0.36,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parceiro",
+      "kind": "actor",
+      "actor": {
+        "model": "universal_pro",
+        "color": "#419ad7"
+      },
+      "location": [
+        1.05,
+        0.86,
+        0
+      ],
+      "rotation_z": -133
+    },
+    {
+      "id": "grade",
+      "kind": "cube",
+      "location": [
+        1.0909199,
+        0.90388122,
+        0.927
+      ],
+      "scale": [
+        0.126,
+        1.52,
+        0.07
+      ],
+      "color": "#9badae",
+      "rotation_z": -133
+    },
+    {
+      "id": "travessa",
+      "kind": "cube",
+      "location": [
+        1.0909199,
+        0.90388122,
+        0.39
+      ],
+      "scale": [
+        0.052,
+        1.5,
+        0.049
+      ],
+      "color": "#628092",
+      "rotation_z": -133
+    },
+    {
+      "id": "poste-0",
+      "kind": "cube",
+      "location": [
+        0.5870172,
+        1.37377809,
+        0
+      ],
+      "scale": [
+        0.065,
+        0.065,
+        0.927
+      ],
+      "color": "#6d8995",
+      "rotation_z": -133
+    },
+    {
+      "id": "poste-1",
+      "kind": "cube",
+      "location": [
+        1.5948226,
+        0.43398435,
+        0
+      ],
+      "scale": [
+        0.065,
+        0.065,
+        0.927
+      ],
+      "color": "#6d8995",
+      "rotation_z": -133
+    },
+    {
+      "id": "plataforma",
+      "kind": "cube",
+      "location": [
+        0,
+        -1.6,
+        -0.14
+      ],
+      "scale": [
+        30,
+        7,
+        0.14
+      ],
+      "color": "#495b69",
+      "rotation_z": 0
+    },
+    {
+      "id": "faixa",
+      "kind": "cube",
+      "location": [
+        0,
+        1.61,
+        0.001
+      ],
+      "scale": [
+        30,
+        0.08,
+        0.002
+      ],
+      "color": "#e8b754",
+      "rotation_z": 0
+    },
+    {
+      "id": "trilho-0",
+      "kind": "cube",
+      "location": [
+        0,
+        2.42,
+        0
+      ],
+      "scale": [
+        30,
+        0.068,
+        0.064
+      ],
+      "color": "#627984",
+      "rotation_z": 0
+    },
+    {
+      "id": "trilho-1",
+      "kind": "cube",
+      "location": [
+        0,
+        3.72,
+        0
+      ],
+      "scale": [
+        30,
+        0.068,
+        0.064
+      ],
+      "color": "#627984",
+      "rotation_z": 0
+    }
+  ],
+  "choreography": {
+    "version": "choreography/1",
+    "plan": {
+      "events": [
+        {
+          "id": "apoio",
+          "title": "Apoia o antebraço esquerdo.",
+          "setup_at": 0.0,
+          "at": 1.5,
+          "resolve_at": 9.958333333333334,
+          "participants": [
+            "object:parceiro",
+            "object:grade"
+          ],
+          "preparation": "Ele espera na plataforma.",
+          "action": "Apoia o antebraço esquerdo.",
+          "aftermath": "Permanece na grade."
+        },
+        {
+          "id": "espera",
+          "title": "Espera.",
+          "setup_at": 0.0,
+          "at": 1.0,
+          "resolve_at": 1.5,
+          "participants": [
+            "object:parceiro",
+            "object:grade"
+          ],
+          "preparation": "Inclinado.",
+          "action": "Espera.",
+          "aftermath": "Libera a direita."
+        },
+        {
+          "id": "chamado",
+          "title": "Chama uma vez.",
+          "setup_at": 1.5,
+          "at": 2.8333333333333335,
+          "resolve_at": 4.0,
+          "participants": [
+            "object:parceiro",
+            "object:grade",
+            "object:viajante"
+          ],
+          "preparation": "Ergue a mão direita.",
+          "action": "Chama uma vez.",
+          "aftermath": "Recolhe a mão."
+        },
+        {
+          "id": "retorno",
+          "title": "Volta à grade.",
+          "setup_at": 4.0,
+          "at": 6.0,
+          "resolve_at": 9.958333333333334,
+          "participants": [
+            "object:parceiro",
+            "object:grade"
+          ],
+          "preparation": "Baixa a direita.",
+          "action": "Volta à grade.",
+          "aftermath": "Fica para trás."
+        },
+        {
+          "id": "escuta",
+          "title": "Orienta o peito para ele.",
+          "setup_at": 3.0,
+          "at": 3.2916666666666665,
+          "resolve_at": 3.5,
+          "participants": [
+            "object:viajante",
+            "object:parceiro"
+          ],
+          "preparation": "Chega à marca.",
+          "action": "Orienta o peito para ele.",
+          "aftermath": "Decide responder."
+        },
+        {
+          "id": "resposta",
+          "title": "Nega com a cabeça.",
+          "setup_at": 3.5,
+          "at": 4.333333333333333,
+          "resolve_at": 6.0,
+          "participants": [
+            "object:viajante",
+            "object:parceiro"
+          ],
+          "preparation": "Pés na marca.",
+          "action": "Nega com a cabeça.",
+          "aftermath": "Conclui o gesto."
+        },
+        {
+          "id": "recupera",
+          "title": "Retoma o rumo.",
+          "setup_at": 6.0,
+          "at": 6.541666666666667,
+          "resolve_at": 7.0,
+          "participants": [
+            "object:viajante",
+            "object:parceiro"
+          ],
+          "preparation": "Respira.",
+          "action": "Retoma o rumo.",
+          "aftermath": "Prepara o passo."
+        },
+        {
+          "id": "saida",
+          "title": "Passa pela grade.",
+          "setup_at": 7.0,
+          "at": 8.666666666666666,
+          "resolve_at": 9.958333333333334,
+          "participants": [
+            "object:viajante",
+            "object:parceiro"
+          ],
+          "preparation": "Retoma o passo.",
+          "action": "Passa pela grade.",
+          "aftermath": "Segue viagem."
+        }
+      ],
+      "continuity": {
+        "identities": [
+          {
+            "object_id": "viajante"
+          },
+          {
+            "object_id": "parceiro"
+          },
+          {
+            "object_id": "grade"
+          }
+        ],
+        "counts": [
+          {
+            "kind": "actor",
+            "count": 2
+          }
+        ]
+      }
+    }
+  },
+  "direction": {
+    "version": "direction/1",
+    "performances": [
+      {
+        "actor": "viajante",
+        "root": "trajectory"
+      },
+      {
+        "actor": "parceiro",
+        "root": "trajectory"
+      },
+      {
+        "actor": "parceiro",
+        "event": "espera",
+        "interval": {
+          "first": 1,
+          "last": 36
+        },
+        "clip": "ual2/Idle_Rail_Loop",
+        "root": "inherit",
+        "channel": "body",
+        "clock": "elapsed",
+        "look_up": 20,
+        "repeat": "once",
+        "offset_s": 1
+      },
+      {
+        "actor": "parceiro",
+        "event": "chamado",
+        "interval": {
+          "first": 37,
+          "last": 96
+        },
+        "clip": "ual2/Idle_Rail_Call",
+        "root": "inherit",
+        "channel": "body",
+        "clock": "elapsed",
+        "look_up": 20,
+        "repeat": "once"
+      },
+      {
+        "actor": "parceiro",
+        "event": "retorno",
+        "interval": {
+          "first": 97,
+          "last": 240
+        },
+        "clip": "ual2/Idle_Rail_Loop",
+        "root": "inherit",
+        "channel": "body",
+        "clock": "elapsed",
+        "look_up": 20,
+        "repeat": "loop"
+      },
+      {
+        "actor": "viajante",
+        "event": "escuta",
+        "interval": {
+          "first": 73,
+          "last": 84
+        },
+        "clip": "ual1/Idle_Loop",
+        "root": "inherit",
+        "channel": "upper_body",
+        "clock": "elapsed",
+        "look_up": 6,
+        "repeat": "once",
+        "turn": 29,
+        "blend_in": 10,
+        "offset_s": 2
+      },
+      {
+        "actor": "viajante",
+        "event": "resposta",
+        "interval": {
+          "first": 85,
+          "last": 144
+        },
+        "clip": "ual2/Idle_No_Loop",
+        "root": "inherit",
+        "channel": "upper_body",
+        "clock": "elapsed",
+        "look_up": 6,
+        "repeat": "once",
+        "turn": 29
+      },
+      {
+        "actor": "viajante",
+        "event": "recupera",
+        "interval": {
+          "first": 145,
+          "last": 168
+        },
+        "clip": "ual1/Idle_Loop",
+        "root": "inherit",
+        "channel": "upper_body",
+        "clock": "elapsed",
+        "look_up": 6,
+        "repeat": "once",
+        "turn": 29,
+        "blend_out": 20
+      }
+    ],
+    "coverage": [
+      {
+        "actor": "parceiro",
+        "event": "chamado",
+        "interval": {
+          "first": 65,
+          "last": 73
+        },
+        "anchor": "right_hand",
+        "camera": "camera",
+        "visibility": "required"
+      },
+      {
+        "actor": "viajante",
+        "event": "escuta",
+        "interval": {
+          "first": 73,
+          "last": 84
+        },
+        "anchor": "head",
+        "camera": "camera",
+        "visibility": "required"
+      },
+      {
+        "actor": "viajante",
+        "event": "resposta",
+        "interval": {
+          "first": 105,
+          "last": 119
+        },
+        "anchor": "head",
+        "camera": "camera",
+        "visibility": "required"
+      },
+      {
+        "actor": "viajante",
+        "event": "saida",
+        "interval": {
+          "first": 169,
+          "last": 180
+        },
+        "anchor": "left_foot",
+        "camera": "camera",
+        "visibility": "required"
+      }
+    ],
+    "bindings": [
+      {
+        "actor": "parceiro",
+        "event": "apoio",
+        "interval": {
+          "first": 1,
+          "last": 240
+        },
+        "anchor": "left_forearm",
+        "surface": "grade",
+        "point": [
+          -0.01808,
+          0.21038
+        ]
+      },
+      {
+        "actor": "parceiro",
+        "event": "espera",
+        "interval": {
+          "first": 1,
+          "last": 36
+        },
+        "anchor": "right_forearm",
+        "surface": "grade",
+        "point": [
+          0.05826,
+          -0.23437
+        ]
+      },
+      {
+        "actor": "parceiro",
+        "event": "retorno",
+        "interval": {
+          "first": 97,
+          "last": 240
+        },
+        "anchor": "right_forearm",
+        "surface": "grade",
+        "point": [
+          0.05826,
+          -0.23437
+        ]
+      }
+    ],
+    "pairs": [
+      [
+        "viajante",
+        "parceiro"
+      ]
+    ]
+  }
+}

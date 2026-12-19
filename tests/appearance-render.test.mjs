@@ -124,7 +124,7 @@ test('scene Clay reaches the full preset, preserves a Color exception, and leave
   assert.equal(restored.metalness, 0.8);
 });
 
-test('Clay/Color covers primitive, vehicle and original Body-kun hierarchies', async () => {
+test('Clay/Color covers primitive, vehicle and original UAL mannequin hierarchies', async () => {
   const entries = [
     ...['cube', 'sphere', 'cylinder', 'cone', 'tree', 'rock', 'house', 'water', 'ground', 'pillar', 'car', 'truck', 'bus', 'scaffolding'].map(kind => ({ id: kind, kind })),
     { id: 'piloto', kind: 'motorcycle', rider: { model: 'male', color: '#ffad72' } },

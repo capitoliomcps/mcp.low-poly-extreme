@@ -155,7 +155,8 @@ def generate_crowd(scene,parameters=None):
         keys,sampled,height,near=accepted
         for f,(cell,point) in enumerate(sampled):occupancy[f].setdefault(cell,[]).append(point)
         if near is not None:minimum=near if minimum is None else min(minimum,near)
-        model="female" if random.value()<p.female_fraction else "male";color=COLORS[int(random.value()*len(COLORS))]
+        model="universal_female" if random.value()<p.female_fraction else "universal_pro"
+        color=COLORS[int(random.value()*len(COLORS))]
         people.append(SceneObject(id=identifier,kind="actor",location=keys[0][1],rotation_z=keys[0][2],scale=(height,)*3,
             actor={"model":model,"color":color},keyframes=[ObjectKeyframe(frame=f,location=point,rotation_z=heading) for f,point,heading in keys[1:]]))
     record=CrowdRecord(parameters=p,object_ids=[o.id for o in people],minimum_sampled_distance=minimum,frames_checked=frames)

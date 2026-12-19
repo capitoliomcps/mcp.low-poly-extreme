@@ -1,0 +1,927 @@
+{
+  "name": "teatro-ensaio",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "lighting": "cinematic",
+  "palette": {
+    "terrain": "#28232a"
+  },
+  "width": 960,
+  "height": 540,
+  "animation": {
+    "fps": 24,
+    "frames": 180
+  },
+  "camera": {
+    "location": [
+      0.12,
+      -4.9,
+      1.05
+    ],
+    "target": [
+      -0.02,
+      0,
+      0.88
+    ],
+    "lens": 44
+  },
+  "cameras": [
+    {
+      "id": "geral",
+      "name": "Geral",
+      "location": [
+        1.4,
+        -9,
+        2.8
+      ],
+      "target": [
+        1.9,
+        0,
+        1.16
+      ],
+      "lens": 40
+    }
+  ],
+  "objects": [
+    {
+      "id": "piso",
+      "kind": "cube",
+      "location": [
+        1,
+        0,
+        -0.1
+      ],
+      "scale": [
+        14,
+        10,
+        0.1
+      ],
+      "color": "#655761"
+    },
+    {
+      "id": "palco",
+      "kind": "cube",
+      "location": [
+        4.5,
+        0,
+        0
+      ],
+      "scale": [
+        4,
+        9,
+        0.7
+      ],
+      "color": "#895134"
+    },
+    {
+      "id": "tablado",
+      "kind": "cube",
+      "location": [
+        4.5,
+        0,
+        0.7
+      ],
+      "scale": [
+        4.1,
+        9,
+        0.07
+      ],
+      "color": "#c38b59"
+    },
+    {
+      "id": "faixa",
+      "kind": "cube",
+      "location": [
+        2.485,
+        0,
+        0.53
+      ],
+      "scale": [
+        0.035,
+        9,
+        0.026
+      ],
+      "color": "#f2bd66"
+    },
+    {
+      "id": "fundo",
+      "kind": "cube",
+      "location": [
+        6.4,
+        0,
+        0.77
+      ],
+      "scale": [
+        0.15,
+        9,
+        4.8
+      ],
+      "color": "#311826"
+    },
+    {
+      "id": "prega-0",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -4.34,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-1",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -4.03,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-2",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -3.72,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-3",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -3.41,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-4",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -3.1,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-5",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -2.79,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-6",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -2.48,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-7",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -2.17,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-8",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -1.86,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-9",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -1.55,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-10",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -1.24,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-11",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -0.93,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-12",
+      "kind": "cube",
+      "location": [
+        6.24,
+        -0.62,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-13",
+      "kind": "cube",
+      "location": [
+        6.155,
+        -0.31,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-14",
+      "kind": "cube",
+      "location": [
+        6.24,
+        0.0,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-15",
+      "kind": "cube",
+      "location": [
+        6.155,
+        0.31,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-16",
+      "kind": "cube",
+      "location": [
+        6.24,
+        0.62,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-17",
+      "kind": "cube",
+      "location": [
+        6.155,
+        0.93,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-18",
+      "kind": "cube",
+      "location": [
+        6.24,
+        1.24,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-19",
+      "kind": "cube",
+      "location": [
+        6.155,
+        1.55,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-20",
+      "kind": "cube",
+      "location": [
+        6.24,
+        1.86,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-21",
+      "kind": "cube",
+      "location": [
+        6.155,
+        2.17,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-22",
+      "kind": "cube",
+      "location": [
+        6.24,
+        2.48,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-23",
+      "kind": "cube",
+      "location": [
+        6.155,
+        2.79,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-24",
+      "kind": "cube",
+      "location": [
+        6.24,
+        3.1,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-25",
+      "kind": "cube",
+      "location": [
+        6.155,
+        3.41,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-26",
+      "kind": "cube",
+      "location": [
+        6.24,
+        3.72,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "prega-27",
+      "kind": "cube",
+      "location": [
+        6.155,
+        4.03,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#862238"
+    },
+    {
+      "id": "prega-28",
+      "kind": "cube",
+      "location": [
+        6.24,
+        4.34,
+        0.77
+      ],
+      "scale": [
+        0.23,
+        0.32,
+        4.8
+      ],
+      "color": "#5f182b"
+    },
+    {
+      "id": "parede-2",
+      "kind": "cube",
+      "location": [
+        0,
+        4.55,
+        0
+      ],
+      "scale": [
+        13,
+        0.1,
+        5.6
+      ],
+      "color": "#4b394b"
+    },
+    {
+      "id": "coxia-2",
+      "kind": "cube",
+      "location": [
+        2.82,
+        4,
+        0.77
+      ],
+      "scale": [
+        0.45,
+        1,
+        4.8
+      ],
+      "color": "#851e38"
+    },
+    {
+      "id": "assento",
+      "kind": "cube",
+      "location": [
+        -0.423,
+        0.0,
+        0.382
+      ],
+      "scale": [
+        0.234,
+        0.724,
+        0.096
+      ],
+      "color": "#bd3446"
+    },
+    {
+      "id": "encosto",
+      "kind": "cube",
+      "location": [
+        -0.587,
+        0.0,
+        0.28
+      ],
+      "scale": [
+        0.094,
+        0.85,
+        0.82
+      ],
+      "color": "#90273a"
+    },
+    {
+      "id": "braco-esq",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        0.393,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "braco-dir",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        -0.393,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "base",
+      "kind": "cube",
+      "location": [
+        -0.53,
+        0.0,
+        0
+      ],
+      "scale": [
+        0.115,
+        0.705,
+        0.382
+      ],
+      "color": "#302632"
+    },
+    {
+      "id": "assento-1",
+      "kind": "cube",
+      "location": [
+        -0.423,
+        1.02,
+        0.382
+      ],
+      "scale": [
+        0.234,
+        0.724,
+        0.096
+      ],
+      "color": "#bd3446"
+    },
+    {
+      "id": "encosto-1",
+      "kind": "cube",
+      "location": [
+        -0.587,
+        1.02,
+        0.28
+      ],
+      "scale": [
+        0.094,
+        0.85,
+        0.82
+      ],
+      "color": "#90273a"
+    },
+    {
+      "id": "braco-esq-1",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        1.413,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "braco-dir-1",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        0.627,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "base-1",
+      "kind": "cube",
+      "location": [
+        -0.53,
+        1.02,
+        0
+      ],
+      "scale": [
+        0.115,
+        0.705,
+        0.382
+      ],
+      "color": "#302632"
+    },
+    {
+      "id": "assento-2",
+      "kind": "cube",
+      "location": [
+        -0.423,
+        2.04,
+        0.382
+      ],
+      "scale": [
+        0.234,
+        0.724,
+        0.096
+      ],
+      "color": "#bd3446"
+    },
+    {
+      "id": "encosto-2",
+      "kind": "cube",
+      "location": [
+        -0.587,
+        2.04,
+        0.28
+      ],
+      "scale": [
+        0.094,
+        0.85,
+        0.82
+      ],
+      "color": "#90273a"
+    },
+    {
+      "id": "braco-esq-2",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        2.433,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "braco-dir-2",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        1.647,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "base-2",
+      "kind": "cube",
+      "location": [
+        -0.53,
+        2.04,
+        0
+      ],
+      "scale": [
+        0.115,
+        0.705,
+        0.382
+      ],
+      "color": "#302632"
+    },
+    {
+      "id": "assento-3",
+      "kind": "cube",
+      "location": [
+        -0.423,
+        3.06,
+        0.382
+      ],
+      "scale": [
+        0.234,
+        0.724,
+        0.096
+      ],
+      "color": "#bd3446"
+    },
+    {
+      "id": "encosto-3",
+      "kind": "cube",
+      "location": [
+        -0.587,
+        3.06,
+        0.28
+      ],
+      "scale": [
+        0.094,
+        0.85,
+        0.82
+      ],
+      "color": "#90273a"
+    },
+    {
+      "id": "braco-esq-3",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        3.453,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "braco-dir-3",
+      "kind": "cube",
+      "location": [
+        -0.345,
+        2.667,
+        0.583
+      ],
+      "scale": [
+        0.43,
+        0.064,
+        0.055
+      ],
+      "color": "#a74a37"
+    },
+    {
+      "id": "base-3",
+      "kind": "cube",
+      "location": [
+        -0.53,
+        3.06,
+        0
+      ],
+      "scale": [
+        0.115,
+        0.705,
+        0.382
+      ],
+      "color": "#302632"
+    },
+    {
+      "id": "ele",
+      "kind": "actor",
+      "location": [
+        0,
+        0,
+        0
+      ],
+      "rotation_z": 0,
+      "actor": {
+        "model": "universal_pro",
+        "color": "#77b4c9",
+        "seat_exit": {
+          "clip": "ual1/Sitting_Exit:in_place:d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+          "first": 129,
+          "last": 159,
+          "seat": "assento",
+          "back": "encosto",
+          "left_arm": "braco-esq",
+          "right_arm": "braco-dir",
+          "floor": "piso"
+        }
+      }
+    },
+    {
+      "id": "ela",
+      "kind": "actor",
+      "location": [
+        4,
+        0,
+        0.77
+      ],
+      "rotation_z": 180,
+      "actor": {
+        "model": "universal_female",
+        "motion": "Dance_Loop",
+        "color": "#f6b750"
+      }
+    }
+  ]
+}

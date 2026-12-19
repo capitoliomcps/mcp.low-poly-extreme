@@ -1,5 +1,6 @@
 import { describeTransportClock, roundSourceFrame } from './transport-clock.js';
 import { sourceFrameAt } from './motion-offsets.js';
+import { cutEditRange } from './cut-edit.js';
 
 const RATE_MAX = 4;
 const MAX_WINDOWS_PER_OBJECT = 12;
@@ -46,6 +47,22 @@ export function screenFrameForSourceSeconds(targetSeconds, animation = {}) {
     else low = mid;
   }
   return Math.min(frames, Math.max(1, Math.round(high * 1000) / 1000));
+}
+
+export function rhythmFrame(spec, id, seconds) {
+  const range = cutEditRange(spec, id);
+  if (!range) return screenFrameForSourceSeconds(seconds, spec.animation);
+  if (range.error) throw Error(range.error);
+  const { cut } = range;
+  const frame = screenFrameForSourceSeconds(seconds, cut.animation);
+  return Math.max(1, Math.min(cut.frames, frame - cut.frame + 1));
+}
+
+function rhythmBounds(spec, id) {
+  const range = cutEditRange(spec, id);
+  if (!range) return { start: 0, end: maxSourceSeconds(spec?.animation) };
+  const seconds = frame => roundTime((frame - 1) / range.cut.animation.fps);
+  return { start: seconds(range.first), end: seconds(range.last), error: range.error, continued: true };
 }
 
 export function rateToPreset(rate) {
@@ -285,6 +302,11 @@ export function attachObjectSpeedControls({
 
   function currentClock(context) {
     const anim = context.sceneSpec?.animation ?? { frames: 1, fps: 24 };
+    const range = cutEditRange(context.sceneSpec, selectedId);
+    if (range) {
+      const frame = range.at(context.currentFrame).authoredFrame;
+      return describeTransportClock(frame, range.cut.animation);
+    }
     return describeTransportClock(context.currentFrame, anim);
   }
 
@@ -312,10 +334,10 @@ export function attachObjectSpeedControls({
       }
       windowMode = 'new';
     }
-    const maxSec = maxSourceSeconds(spec?.animation);
+    const { start: minSec, end: maxSec } = rhythmBounds(spec, selectedId);
     const fps = Number(spec?.animation?.fps) > 0 ? Number(spec.animation.fps) : 24;
     const nowSec = roundTime(currentClock(context).sourceSeconds);
-    const defaultStart = Math.min(nowSec, Math.max(0, roundTime(maxSec - 1 / fps)));
+    const defaultStart = Math.min(nowSec, Math.max(minSec, roundTime(maxSec - 1 / fps)));
     const defaultEnd = roundTime(Math.min(maxSec, Math.max(defaultStart + 1 / fps, defaultStart + 0.5)));
     startInput.value = String(defaultStart);
     endInput.value = String(defaultEnd);
@@ -418,29 +440,39 @@ export function attachObjectSpeedControls({
     if (!spec || !selectedId) return { valid: false, error: '' };
     const saved = publishedWindowsOf(spec, selectedId);
     const fps = Number(spec.animation?.fps) > 0 ? Number(spec.animation.fps) : 24;
-    const maxSeconds = maxSourceSeconds(spec.animation);
+    const { start: minSeconds, end: maxSeconds, error, continued } = rhythmBounds(spec, selectedId);
+    if (error) return { valid: false, error };
     const otherObjectsCount = otherObjectsCountOf(spec, selectedId);
-    if (clearAllDraft) {
-      return buildNextObjectSpeedWindows({ savedWindows: saved, clearAll: true });
-    }
     const editingIndex = windowMode === 'new' ? null : Number(windowMode);
     const rawStart = startInput.value.trim();
     const rawEnd = endInput.value.trim();
     const rawRate = rateInput.value.trim();
-    if (!rawStart || !rawEnd || !rawRate) {
+    if (!clearAllDraft && (!rawStart || !rawEnd || !rawRate)) {
       return { valid: false, error: 'Preencha início, fim e fator de ritmo.' };
     }
-    return buildNextObjectSpeedWindows({
+    const start = Number(rawStart.replace(',', '.')), end = Number(rawEnd.replace(',', '.'));
+    const outside = w => w.start < minSeconds - EPS || w.end > maxSeconds + EPS;
+    const refuse = () => ({ valid: false, blocked: true,
+      error: `Edite entre ${formatPtNumber(minSeconds)} e ${formatPtNumber(maxSeconds)} s da fonte original. Preserve as janelas que ultrapassam o recorte.` });
+    if (continued && !clearAllDraft && outside({ start, end })) return refuse();
+    const plan = buildNextObjectSpeedWindows({
       savedWindows: saved,
       editingIndex,
-      start: Number(rawStart.replace(',', '.')),
-      end: Number(rawEnd.replace(',', '.')),
+      start, end,
       rate: Number(rawRate.replace(',', '.')),
       fps,
       maxSeconds,
       otherObjectsCount,
-      clearAll: false,
+      clearAll: clearAllDraft,
     });
+    if (!plan.valid || !continued) return plan;
+    // Only edited windows are canonicalized. A saved window may belong to a
+    // section before or after the visible cut and must survive byte for byte.
+    plan.windows = plan.windows.map(w => saved.find(s => roundTime(s.start) === w.start
+      && roundTime(s.end) === w.end && roundTime(s.rate) === w.rate) ?? w);
+    const changed = [...saved.filter(w => !plan.windows.includes(w)), ...plan.windows.filter(w => !saved.includes(w))];
+    if (changed.some(outside)) return refuse();
+    return plan;
   }
 
   function refresh() {
@@ -496,9 +528,15 @@ export function attachObjectSpeedControls({
       button.setAttribute('aria-pressed', String(key === activePreset));
     }
 
-    const maxSec = maxSourceSeconds(spec?.animation);
+    const { start: minSec, end: maxSec, error: refusal } = rhythmBounds(spec, selectedId);
+    startInput.min = endInput.min = String(minSec);
     startInput.max = String(maxSec);
     endInput.max = String(maxSec);
+    if (refusal) {
+      preserveNote.textContent = refusal;
+      rehearseBtn.disabled = applyBtn.disabled = clearAllBtn.disabled = true;
+      return;
+    }
 
     if (noEligible) {
       preserveNote.textContent = spec?.world_profile === 'realistic'
@@ -527,7 +565,7 @@ export function attachObjectSpeedControls({
     rehearseBtn.disabled = busy || !plan.valid;
     applyBtn.disabled = busy || !plan.valid || !rehearsed;
 
-    if (!customNotice && !plan.valid && plan.error) {
+    if ((!customNotice || plan.blocked) && !plan.valid && plan.error) {
       statusEl.textContent = plan.error;
       statusEl.hidden = false;
       statusEl.dataset.error = 'true';
@@ -689,7 +727,7 @@ export function attachObjectSpeedControls({
         const seekSeconds = plan.windows.length
           ? (plan.action === 'clear' ? undefined : Number(startInput.value.trim().replace(',', '.')))
           : undefined;
-        const preview = await showPreview(response, () => request === generation, seekSeconds);
+        const preview = await showPreview(response, () => request === generation, seekSeconds, targetId);
         if (request !== generation) return;
         playedDraft = true;
         rehearsed = true;

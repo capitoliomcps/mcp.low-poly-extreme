@@ -14,6 +14,9 @@ from starlette.routing import Route
 import uvicorn
 
 import server
+from take_plan import http_connection
+from take_rehearsal import principal
+from take_commit import principal as writer
 from chat_media import get_artifact, read_artifact
 
 
@@ -77,6 +80,26 @@ def load_settings(environ: Mapping[str, str] | None = None) -> HTTPSettings:
     if any(not _origin(value) for value in origins):
         raise ValueError("LOW_POLY_HTTP_ALLOWED_ORIGINS exige origens HTTP/HTTPS exatas, sem caminhos nem curingas.")
     return HTTPSettings(token=token, host=host, port=port, allowed_hosts=hosts, allowed_origins=origins)
+
+
+class ConnectionScope:
+    """Keep discovery and planning tied to the same registry, including filtered deployments."""
+
+    def __init__(self, app, connection, owner, writer_id):
+        self.writer_id = writer_id
+        self.owner = owner
+        self.app, self.connection = app, connection
+
+    async def __call__(self, scope, receive, send):
+        token = http_connection.set(self.connection)
+        user = principal.set(self.owner)
+        author = writer.set(self.writer_id)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            writer.reset(author)
+            principal.reset(user)
+            http_connection.reset(token)
 
 
 class BearerGuard:
@@ -160,16 +183,20 @@ async def _download(request):
         return PlainTextResponse("Arquivo indisponível.", status_code=404, headers={"Cache-Control": "no-store"})
 
 
-def create_app(settings: HTTPSettings | None = None):
+def create_app(settings: HTTPSettings | None = None, *, connection=None):
+    connection = connection or server.mcp
     settings = settings or load_settings()
     # Validate explicit objects as well: callers cannot accidentally create an anonymous/broad-host app.
     settings = load_settings({"LOW_POLY_HTTP_TOKEN": settings.token, "LOW_POLY_HTTP_HOST": settings.host,
                               "LOW_POLY_HTTP_PORT": str(settings.port), "LOW_POLY_HTTP_ALLOWED_HOSTS": ",".join(settings.allowed_hosts),
                               "LOW_POLY_HTTP_ALLOWED_ORIGINS": ",".join(settings.allowed_origins)})
-    app = server.mcp.streamable_http_app(json_response=True, stateless_http=True, host=settings.host,
+    app = connection.streamable_http_app(json_response=True, stateless_http=True, host=settings.host,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=list(settings.allowed_hosts), allowed_origins=list(settings.allowed_origins)))
     app.router.routes.append(Route("/files/{project}/{scene_id}/{revision}/{artifact_id}", _download, methods=["GET", "HEAD"]))
+    # One authenticated principal per HTTP deployment. No client-supplied user ID.
+    writer_id = hmac.digest(settings.token.encode("ascii"), b"low-poly/take-writer/1", "sha256").hex()
+    app.add_middleware(ConnectionScope, connection=connection, owner=object(), writer_id=writer_id)
     app.add_middleware(BearerGuard, settings=settings)
     return app
 

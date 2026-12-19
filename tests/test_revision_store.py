@@ -636,3 +636,213 @@ def test_revision_json_that_is_a_symlink_or_a_pipe_is_refused_without_being_read
     assert store.list("p", "s") == [] and report.imported == []
     assert sum("vínculo simbólico" in e for e in report.errors) == 2
     assert sum("arquivo regular" in e for e in report.errors) == 1
+
+
+def test_planning_snapshot_reads_inline_and_external_content_without_sidecars(store):
+    from revision_store import planning_snapshot
+
+    content = {"scene.json": b"{}", "large.bin": b"q" * (INLINE_LIMIT + 1)}
+    store.commit("p", "s", rev(1), content)
+
+    def tree():
+        return {str(p): p.read_bytes() if p.is_file() else None for p in store.root.rglob("*")}
+
+    original = tree()
+    with planning_snapshot(store.root) as reader:
+        assert reader.head("p", "s") == rev(1)
+        for name, value in content.items():
+            assert reader.read_file("p", "s", rev(1), name) == value
+        with pytest.raises(RevisionStoreError, match="leitura"):
+            reader.commit("p", "s", rev(2), {"large.bin": b"x" * (INLINE_LIMIT + 2)})
+        assert tree() == original
+    assert tree() == original
+    store.commit("p", "s", rev(2), small(2), expected_head=rev(1))
+
+
+@pytest.mark.parametrize("mode", ["html", "inline", "external", "binary"])
+def test_reuse_checks_the_stored_representation(tmp_path, mode):
+    # The digest is independent of the caller's split and inline policy.
+    root = tmp_path / "history"
+    html = page(1)
+    old = RevisionStore(root, inline_limit=len(html) if mode == "inline" else 2000)
+    name = "scene.html" if mode in ("html", "binary") else "archive.bin"
+    old.commit("p", "a", rev(1), {name: html})
+    before = old.stats(), object_files(old)
+    store = RevisionStore(root, inline_limit=2000)
+    dest = "archive.bin" if mode == "binary" else "scene.html"
+    store.commit("p", "b", rev(2), {dest: html})
+    assert store.read_file("p", "b", rev(2), dest) == html
+    assert store.stats()["stored_bytes"] == before[0]["stored_bytes"] and object_files(store) == before[1]
+    assert store.gc(grace_seconds=0, dry_run=False).removed_objects == 0
+    assert store.verify("p", "a").ok and store.verify("p", "b").ok
+
+
+@pytest.mark.parametrize("damage", ["order", "gap", "duplicate", "length", "swap", "bit", "short", "absent"])
+def test_commit_checks_shared_html_before_moving_head(store, damage):
+    html = page(1)
+    store.commit("p", "a", rev(1), small(1))
+    store.commit("p", "b", rev(2), {"scene.html": html})
+    with sqlite3.connect(store.db_path) as con:
+        if damage == "order":
+            con.execute("UPDATE blob_parts SET idx=3 WHERE idx=0")
+        elif damage == "gap":
+            con.execute("DELETE FROM blob_parts WHERE idx=1")
+        elif damage == "duplicate":
+            con.execute("INSERT INTO blob_parts SELECT parent_sha256,3,part_sha256,size FROM blob_parts WHERE idx=0")
+        elif damage == "length":
+            con.execute("UPDATE blob_parts SET size=size+1 WHERE idx=1")
+        elif damage == "swap":
+            # Positions remain contiguous. Only a check of the assembled bytes catches this.
+            con.execute("UPDATE blob_parts SET idx=9 WHERE idx=0")
+            con.execute("UPDATE blob_parts SET idx=0 WHERE idx=1")
+            con.execute("UPDATE blob_parts SET idx=1 WHERE idx=9")
+        else:
+            bundle, = object_files(store)
+            data = bundle.read_bytes()
+            if damage == "absent":
+                bundle.unlink()
+            else:
+                bundle.write_bytes(data[:-1] + (b"!" if damage == "bit" else b""))
+    con.close()
+    before = {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+    for dest in ["archive.bin", "scene.html"]:
+        with pytest.raises(CorruptRevision):
+            store.commit("p", "a", rev(3), {"new.bin": b"y" * (INLINE_LIMIT + 1), dest: html},
+                         parent=rev(1), expected_head=rev(1))
+        store = RevisionStore(store.root)
+        assert store.head("p", "a") == rev(1) and store.verify("p", "a").ok
+        assert len(store.list("p")) == 2
+        assert {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("kind", ["raw", "zlib", "external"])
+def test_reuse_checks_inline_and_external_payload_under_write_lock(store, kind, monkeypatch):
+    data = {"raw": b"abc", "zlib": b"abc" * 100, "external": b"abc" * INLINE_LIMIT}[kind]
+    store.commit("p", "s", rev(1), {"file": data})
+    prepare = store._prepare
+
+    def damage_after_prepare(files):
+        blobs = prepare(files)
+        if kind == "external":
+            store._object(sha(data)).write_bytes(data[:-1] + b"!")
+        else:
+            with sqlite3.connect(store.db_path) as db:
+                assert db.execute("UPDATE blobs SET data=x'010203' WHERE codec=?", (kind,)).rowcount == 1
+            db.close()
+        return blobs
+
+    monkeypatch.setattr(store, "_prepare", damage_after_prepare)
+    with pytest.raises(CorruptRevision):
+        store.commit("p", "s", rev(2), {"file": data}, parent=rev(1))
+    assert store.head("p", "s") == rev(1) and len(store.list("p")) == 1
+    assert not store.verify("p", "s").ok
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "invalid", "unrelated"])
+def test_index_loss_never_reinitializes_existing_store(store, damage):
+    store.commit("p", "s", rev(1), {"video": b"a" * (INLINE_LIMIT + 1)})
+    if damage == "missing":
+        store.db_path.unlink()
+    elif damage == "unrelated":
+        store.db_path.unlink()
+        with sqlite3.connect(store.db_path) as con:
+            con.execute("CREATE TABLE other (id INTEGER)")
+        con.close()
+    else:
+        store.db_path.write_bytes(b"" if damage == "empty" else b"bad" * 100)
+    before = {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+    for _ in range(2):
+        with pytest.raises(RevisionStoreError):
+            store.commit("p", "s", rev(2), small(2))
+        with pytest.raises(RevisionStoreError):
+            RevisionStore(store.root)
+        assert {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()} == before
+
+
+def test_concurrent_initialization_of_new_store(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    root = tmp_path / "history"
+    barrier = threading.Barrier(8)
+    def first_open(n):
+        barrier.wait(timeout=10)
+        return RevisionStore(root).commit("p", "s", rev(n), small(n))
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        records = list(executor.map(first_open, range(8)))
+    assert sorted(r.seq for r in records) == list(range(1, 9))
+    assert RevisionStore(root).verify("p", "s").ok
+
+
+@pytest.mark.parametrize("kind", ["raw", "zlib", "external", "html", "part", "tail"])
+def test_missing_live_blob_is_not_recreated(store, kind):
+    html = page(1)
+    name = "scene.html" if kind in ("html", "part", "tail") else "file"
+    content = {"raw": b"abc", "zlib": b"abc" * 100, "external": b"x" * (INLINE_LIMIT + 1)}.get(kind, html)
+    store.commit("p", "s", rev(1), {name: content})
+    store.commit("p", "s", rev(2), small(2), parent=rev(1))
+    with sqlite3.connect(store.db_path) as db:
+        digest = sha(content)
+        if kind in ("part", "tail"):
+            digest = db.execute("SELECT part_sha256 FROM blob_parts WHERE parent_sha256=? AND idx=?",
+                                (digest, 0 if kind == "part" else 2)).fetchone()[0]
+        assert db.execute("DELETE FROM blobs WHERE sha256=?", (digest,)).rowcount == 1
+    db.close()
+    original = {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+    # Damage in an older revision must also block a repair from another scene.
+    candidate = {name: page(2) if kind in ("part", "tail") else content}
+    with pytest.raises(CorruptRevision):
+        store.commit("p", "other", rev(3), candidate)
+    with pytest.raises(CorruptRevision):
+        store.attach("p", "s", rev(2), {"extra/" + name: content})
+    assert store.head("p", "other") is None and store.head("p", "s") == rev(2)
+    assert not store.verify("p", "s", rev(1)).ok and store.verify("p", "s", rev(2)).ok
+    assert original == {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("piece", [False, True])
+@pytest.mark.parametrize("codec", ["raw", "zlib"])
+@pytest.mark.parametrize("wrong", ["'abc'", "123", "CAST(x'ff' AS TEXT)"])
+def test_inline_storage_class_must_be_blob(store, piece, codec, wrong):
+    html = page(1)
+    name = "scene.html" if piece else "file"
+    content = html if piece else (b"abc" if codec == "raw" else b"x" * 128)
+    store.commit("p", "s", rev(1), {name: content})
+    with sqlite3.connect(store.db_path) as db:
+        digest = sha(content)
+        if piece:
+            digest = db.execute("SELECT part_sha256 FROM blob_parts WHERE parent_sha256=? AND idx=0",
+                                (digest,)).fetchone()[0]
+        assert db.execute(f"UPDATE blobs SET codec=?,data={wrong} WHERE sha256=?", (codec, digest)).rowcount == 1
+    db.close()
+    before = store.db_path.read_bytes()
+    with pytest.raises(CorruptRevision, match="binário"):
+        store.read_file("p", "s", rev(1), name)
+    with pytest.raises(CorruptRevision, match="binário"):
+        store.commit("p", "s", rev(2), {name: content})
+    assert store.head("p", "s") == rev(1) and not store.verify("p", "s").ok
+    assert before == store.db_path.read_bytes()
+
+
+@pytest.mark.parametrize("same_page", [False, True])
+@pytest.mark.parametrize("idx", [0, 2])
+def test_reuse_piece_collected_while_orphan_html_is_retained(store, idx, same_page):
+    store.commit("p", "s", rev(1), small(1))
+    store.attach("p", "s", rev(1), {"old.html": page(1)})
+    store.attach("p", "s", rev(1), {"old.html": b"replacement"}, replace=True)
+    parent = sha(page(1))
+    with sqlite3.connect(store.db_path) as db:
+        digest = db.execute("SELECT part_sha256 FROM blob_parts WHERE parent_sha256=? AND idx=?",
+                            (parent, idx)).fetchone()[0]
+        # Expire only the piece. The orphan page is still in its grace period.
+        db.execute("UPDATE blobs SET created_at=0 WHERE sha256=?", (digest,))
+    db.close()
+    assert store.gc(grace_seconds=3600, dry_run=False).removed_objects == 1
+    with sqlite3.connect(store.db_path) as db:
+        assert db.execute("SELECT 1 FROM blob_parts WHERE part_sha256=?", (digest,)).fetchone()
+        assert not db.execute("SELECT 1 FROM blobs WHERE sha256=?", (digest,)).fetchone()
+    db.close()
+    content = page(1 if same_page else 2)
+    store.commit("p", "s", rev(2), {"new.html": content}, parent=rev(1))
+    store.gc(grace_seconds=0, dry_run=False)
+    assert store.read_file("p", "s", rev(2), "new.html") == content
+    assert store.read_file("p", "s", rev(1), "old.html") == b"replacement"
+    assert store.verify("p", "s").ok

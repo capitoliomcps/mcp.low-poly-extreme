@@ -1,28 +1,26 @@
+import { controls, footSide, owner, skins } from '../web/ual-rig.js';
 import {engine} from './node-scene.mjs';
 import {segments} from '../web/stance.js';
 import {predictBalance} from '../web/dynamic-balance.js';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 
-export async function inspectWalk(spec,id) {
+export async function inspectWalk(spec,id,constrained) {
   const actor=spec.objects.find(o=>o.id===id);
-  if(spec.preset!=='studio'||!['male','female'].includes(actor?.actor?.model)||actor.actor.motion ||
-      spec.soft_contact?.actors.includes(id)) throw Error('Selecione um manequim original em marcha no Estúdio.');
+  if(spec.preset!=='studio'||actor?.kind !== 'actor'||actor.actor?.motion ||
+      spec.soft_contact?.actors.includes(id)) throw Error('Selecione um manequim UAL em marcha no Estúdio.');
   const r=await engine();
   const input=structuredClone(spec);
   input.animation.speed_windows=[];
   delete input.animation.editorial_reverse;
   await r.preloadRiders(input);
-  const view=r.buildScene(input), root=view.getSceneObject(id);
-  let mesh;
-  root.traverse(o=>{if(o.isSkinnedMesh)mesh=o});
-  const bones=mesh.skeleton.bones;
+  const view=r.buildScene(input,constrained), root=view.getSceneObject(id);
+  const bones = controls(root);
   const vec=()=>new r.THREE.Vector3();
   const soles=['L','R'].map(side=>{
     const indices=[];
-    const {skinIndex,skinWeight}=mesh.geometry.attributes;
-    for(let i=0;i<skinIndex.count;i++)for(let j=0;j<4;j++){
-      if(skinWeight.getComponent(i,j)>.5 && bones[skinIndex.getComponent(i,j)].name==='foot'+side) indices.push(i);
+    for(const mesh of skins(root)) for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+      if(footSide(owner(mesh,i))===side) indices.push([mesh,i]);
     }
     if(!indices.length) throw Error('Sola ausente.');
     return {side,indices};
@@ -32,18 +30,18 @@ export async function inspectWalk(spec,id) {
     root.updateMatrixWorld(true);
     const center=vec();
     for(const [a,b,w] of segments) for(const name of [a,b])
-      center.addScaledVector(root.getObjectByName(name).getWorldPosition(vec()),w/2);
+      center.addScaledVector(bones.get(name).getWorldPosition(vec()),w/2);
     const feet=measureFeet();
     const low=Math.min(...feet.map(f=>f.min_z));
     // Virtual grounding for the gait predictor only. Keep the measured gap
     // for diagnostics and never ground an airborne run or a raised actor.
-    const lift=actor.actor.gait!=='run' && Math.abs(root.position.y)<1e-6 ? -low : 0;
+    const lift=actor.actor?.gait!=='run' && Math.abs(root.position.y)<1e-6 ? -low : 0;
     return {center:[center.x,-center.z,center.y+lift],feet,lift};
   }
   function measureFeet(){
     return soles.map(({side,indices})=>{
       const box=new r.THREE.Box3();
-      for(const i of indices)box.expandByPoint(mesh.localToWorld(mesh.getVertexPosition(i,vec())));
+      for(const [mesh,i] of indices)box.expandByPoint(mesh.localToWorld(mesh.getVertexPosition(i,vec())));
       const p=box.getCenter(vec());
       return {side,xy:[p.x,-p.z],min_z:box.min.y};
     });

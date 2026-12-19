@@ -1,6 +1,7 @@
 import { Box3, OrthographicCamera, Vector3 } from 'three';
 import { autoHandles, bakeGroundPath, pathPolyline, sampleGroundPath, segmentControls, sourceFrame, storageKey } from './ground-path.js';
 import { sourceFrameAt } from './motion-offsets.js';
+import { cutEditRange } from './cut-edit.js';
 import { paintSceneRoute, projectRoutePoint, unprojectRoutePoint } from './scene-route-overlay.js';
 
 const MAX_POINTS = 96;
@@ -202,7 +203,7 @@ function savedRoute(scene, key) {
 
 function defaultPathTarget(scene) {
   const camera = cameraKey(scene.active_camera);
-  if (savedRoute(scene, camera).nodes.length > 1) return camera;
+  if (scene.body_interaction?.locomotion || savedRoute(scene, camera).nodes.length > 1) return camera;
   const moving = (scene.objects ?? []).map(object => objectKey(object.id)).filter(key => {
     const { nodes } = savedRoute(scene, key);
     return nodes.length > 1 && nodes.some(item => squaredDistance(item.p, nodes[0].p) > 1e-12);
@@ -257,6 +258,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
   const redirectPoints = () => draft.slice(1).map(item => copyPoint(item.p));
   const redirectSignature = () => JSON.stringify(redirectPoints());
   // View: plan editor, clean camera rehearsal or an editable thread over the camera.
+  let refused = false;
   let view = 'plan', aim = aimOf(null), dirtyAim = false, sliderBefore, preview = null;
   // Navigation is not direction: the hand and the framing move the working view only, never the curve or the camera.
   let hand = false, spaceHeld = false;
@@ -288,7 +290,13 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
   const canThread = () => active && target.value.startsWith('object:');
   const threadPoint = p => unprojectRoutePoint(getViewer().camera, p, size.w, size.h);
 
+  function routeRange() {
+    return target.value.startsWith('object:') ? cutEditRange(scene, target.value.slice(7), true) : null;
+  }
   function message(text, error = false) {
+    const refusal = active && !stale && (refused ? 'O ensaio recusou este percurso. Ajuste o traçado ou escolha outro alvo.'
+      : !pristine() && routeRange()?.error);
+    if (refusal) { text = refusal; error = true; }
     status.textContent = text;
     status.dataset.error = String(error);
   }
@@ -322,8 +330,15 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     onPreview({ key: storageKey(target.value), path: null, redirect: true });
     if (view === 'scene') setView('plan', false);
   }
+  function sendPreview(update) {
+    if (onPreview(update) !== false) return;
+    refused = true;
+    preview = null;
+    message('');
+  }
   function emitPreview() {
     if (!active) return;
+    refused = false;
     const key = storageKey(target.value);
     if (redirect) {
       preview = null;
@@ -332,21 +347,23 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     }
     if (pristine() && !stale) {
       preview = loaded.entry.path ? structuredClone(loaded.entry.path) : null;
-      onPreview({ key, path: preview, clear: !loaded.entry.path });
+      sendPreview({ key, path: preview, clear: !loaded.entry.path });
       return;
     }
     if (untouched() && !stale) {
       const published = scene.ground_paths?.[key];
       preview = published ? structuredClone(published) : null;
-      onPreview({ key, path: null, clear: false });
+      sendPreview({ key, path: null, clear: false });
       return;
     }
     const aimed = isCameraTarget(target.value) && aim.mode === 'path';
-    preview = draft.length >= 2 && !stale ? bakeGroundPath(bakeNodes(draft), {
-      interpolation: shape, animation: scene.animation, aim: aimed ? 'path' : 'keep',
+    const range = routeRange();
+    preview = draft.length >= 2 && !stale && !range?.error ? bakeGroundPath(bakeNodes(draft), {
+      interpolation: shape, aim: aimed ? 'path' : 'keep',
+      ...(range ? { startFrame: range.first, endFrame: range.last } : { animation: scene.animation }),
       aimYaw: aimed ? aim.yaw : 0, aimPitch: aimed ? aim.pitch : 0,
     }) : null;
-    onPreview({ key, path: preview, clear: false });
+    sendPreview({ key, path: preview, clear: false });
   }
   function updateRedirectButton() {
     const { fps = 24, frames = 1, speed_windows } = scene?.animation ?? {};
@@ -372,7 +389,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     rehearseRedirect.disabled = saving || stale || Boolean(gesture) || draft.length < 2;
     el('initial').hidden = Boolean(redirect);
     el('library-box').hidden = Boolean(redirect);
-    apply.disabled = saving || stale || Boolean(gesture) ||
+    apply.disabled = saving || stale || refused || Boolean(gesture) || (active && !pristine() && Boolean(routeRange()?.error)) ||
       (redirect ? draft.length < 2 || rehearsedRedirect !== redirectSignature() : untouched() || !(draft.length >= 2 || pristine()));
     undoButton.disabled = saving || Boolean(gesture) || !undoStack.length || Boolean(redirect && stale);
     redoButton.disabled = saving || Boolean(gesture) || !redoStack.length || Boolean(redirect && stale);
@@ -609,7 +626,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
       index === selected ? copper : '#30261f', index === selected ? '#30261f' : copper));
     if (preview) {
       // Where the target is at the monitor's current frame, on the draft being rehearsed.
-      const at = sampleGroundPath(preview, sourceFrame(getFrame(), scene.animation));
+      const at = sampleGroundPath(preview, routeRange()?.at(getFrame()).localFrame ?? sourceFrame(getFrame(), scene.animation));
       point(at.position, 6, 'rgba(255,177,122,.25)', copper);
       if (isCameraTarget(target.value) && aim.mode === 'path') {
         const heading = Math.atan2(at.tangent[1], at.tangent[0]) + (aim.yaw + at.lookYaw) * Math.PI / 180;
@@ -752,14 +769,23 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     const previous = target.value;
     const cameras = document.createElement('optgroup');
     cameras.label = 'Câmeras';
-    cameras.append(...cameraList(scene).map(c => new Option(c.name || c.id, cameraKey(c.id))));
+    cameras.append(...cameraList(scene).map(c => {
+      const option = new Option((c.name || c.id) + (c.event_move ? ' (movimento por evento)' : ''), cameraKey(c.id));
+      option.disabled = Boolean(c.event_move);
+      return option;
+    }));
     const objects = document.createElement('optgroup');
     objects.label = 'Objetos';
     objects.append(...(scene.objects ?? []).filter(o => o.id !== scene.flight?.object_id)
-      .map(o => new Option(o.id, objectKey(o.id))));
+      .map(o => {
+        const locked = scene.body_interaction?.locomotion && scene.body_interaction.actors.includes(o.id);
+        const option = new Option(locked ? o.id + ' (locomoção física)' : o.id, objectKey(o.id));
+        option.disabled = Boolean(locked);
+        return option;
+      }));
     target.replaceChildren(cameras, ...(objects.children.length ? [objects] : []));
-    target.value = Array.from(target.options).some(option => option.value === previous) ? previous : defaultPathTarget(scene);
-    if (target.selectedIndex < 0) target.selectedIndex = 0;
+    target.value = Array.from(target.options).some(option => !option.disabled && option.value === previous) ? previous : defaultPathTarget(scene);
+    if (target.selectedIndex < 0 || target.selectedOptions[0].disabled) target.value = 'camera';
   }
   function loadSaved() {
     adopted = undefined;
@@ -769,7 +795,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
   }
   function end() {
     if (!active) return;
-    session++; active = saving = false; gesture = undefined; draft = []; raw = []; selected = -1;
+    session++; active = saving = refused = false; gesture = undefined; draft = []; raw = []; selected = -1;
     saved = { shape: 'linear', nodes: [] }; origin = undefined; stale = false;
     undoStack = []; redoStack = []; preview = null; view = 'plan'; sliderBefore = undefined; loaded = undefined; hand = spaceHeld = false;
     adopted = undefined;
@@ -803,7 +829,13 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     if (active && scene !== current) {
       const oldTarget = target.value;
       scene = current; updateTargets();
-      if (target.value !== oldTarget) { draft = []; raw = []; gesture = undefined; selected = -1; loadSaved(); }
+      if (target.value !== oldTarget) {
+        previousTarget = target.value;
+        draft = []; raw = []; gesture = undefined; selected = -1;
+        undoStack = []; redoStack = []; loaded = undefined;
+        loadSaved();
+        onView(liveView(), storageKey(target.value));
+      }
       else {
         // An untouched adopted route is not a draft: follow the new revision instead of marking it stale.
         if (untouched() && !gesture) { draft = []; selected = -1; }
@@ -990,6 +1022,11 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
   listen(pointLevel, 'click', () => setPointLook({ lookYaw: 0, lookPitch: 0 }));
   listen(pointGround, 'click', () => setPointLook({ heightOffset: 0 }));
   listen(target, 'change', () => {
+    if (!target.selectedOptions[0] || target.selectedOptions[0].disabled) {
+      target.value = previousTarget;
+      message('Alvo indisponível para ensaio de percurso.', true);
+      return;
+    }
     onPreview({ key: storageKey(previousTarget), path: null, clear: false });
     draft = []; raw = []; gesture = undefined; selected = -1; restartOrigin(); loadSaved(); loaded = undefined;
     undoStack = []; redoStack = [];
@@ -1245,7 +1282,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
     // What "Salvar trajeto" stores: the untouched loaded entry, the rehearsed draft, or the scene's own route
     // (including no route at all for an authored movement) when nothing is being drawn.
     currentForSave() {
-      if (!active || stale || redirect) return null;
+      if (!active || stale || refused || redirect) return null;
       if (pristine()) return { target: target.value, path: loaded.entry.path ? structuredClone(loaded.entry.path) : null, source: 'ensaio' };
       if (untouched() || !draft.length) return { target: target.value, fromScene: true, source: 'aplicado' };
       if (draft.length >= 2 && preview) return { target: target.value, path: structuredClone(preview), source: 'rascunho' };
@@ -1257,7 +1294,9 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
       if (redirect) return false;
       if (!active || saving || gesture) return 'O editor está ocupado.';
       if (stale) return 'A cena mudou enquanto você desenhava. Use Redesenhar antes de carregar um trajeto.';
-      if (![...target.options].some(option => option.value === entry.target)) return 'O alvo deste trajeto não existe nesta cena.';
+      const option = [...target.options].find(option => option.value === entry.target);
+      if (!option) return 'O alvo deste trajeto não existe nesta cena.';
+      if (option.disabled) return 'Alvo indisponível para ensaio de percurso.';
       if (target.value !== entry.target) {
         onPreview({ key: storageKey(target.value), path: null, clear: false });
         target.value = entry.target; previousTarget = entry.target;
@@ -1280,7 +1319,7 @@ export function attachPathEditor({ stage, getViewer, getScene, getRevision = () 
           ? 'Movimento original em ensaio, sem traço desenhado. Nada foi publicado: Aplicar remove o percurso atual deste alvo.'
           : entry.path ? `“${entry.name}” carregado para ensaio. Nada foi publicado: confira em Cena e use Aplicar para voltar a ele.`
             : `“${entry.name}” é o movimento autoral, sem percurso desenhado. Aplicar remove o percurso atual deste alvo.`);
-      return null;
+      return refused ? status.textContent : null;
     },
     fresh() {
       if (!active || saving || gesture) return;

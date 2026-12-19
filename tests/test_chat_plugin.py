@@ -63,6 +63,19 @@ class ChatPluginTests(unittest.TestCase):
         self.assertEqual({p.name for p in PLUGIN.iterdir()},
                          {"plugin.json","mcp.json",".mcp.json",".codex-plugin","launch.py","skills"})
 
+    def test_onboarding_and_server_share_directing_safeguards(self):
+        from direction_method import director_instructions
+
+        manifest=json.loads((PLUGIN/"plugin.json").read_text())
+        onboarding=manifest["extensions"]["com.openai"]["onboardingSkill"]
+        skill=(PLUGIN/onboarding).read_text(encoding="utf-8")
+        for marker in ("subtexto", "assumptions", "list_low_poly_character_motions",
+                       "evidência de carga", "get_low_poly_timeline", "save_low_poly_timeline",
+                       "expected_version", "guia de geração", "aprovação artística"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, skill)
+                self.assertIn(marker, director_instructions())
+
     def test_launcher_passes_paths_as_argv_without_reading_credentials_or_using_a_shell(self):
         settings=installer.settings_for(self.project,self.env,self.docker)
         with patch.object(Path,"read_text",side_effect=AssertionError("Launcher must not read env content")):

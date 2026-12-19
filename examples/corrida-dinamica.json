@@ -1,0 +1,71 @@
+{
+  "name": "corrida-dinamica",
+  "preset": "studio",
+  "appearance": "color",
+  "insertion_appearance": "color",
+  "width": 480,
+  "height": 270,
+  "lighting": "clay",
+  "palette": {
+    "terrain": "#aaa7a0"
+  },
+  "animation": {
+    "frames": 65,
+    "fps": 16
+  },
+  "camera": {
+    "location": [
+      0,
+      -14,
+      1.6
+    ],
+    "target": [
+      0,
+      0,
+      1
+    ],
+    "lens": 28
+  },
+  "objects": [
+    {
+      "id": "ator",
+      "kind": "actor",
+      "actor": {
+        "model": "male",
+        "gait": "run",
+        "color": "#e5a64f"
+      },
+      "location": [
+        -7,
+        0,
+        0
+      ],
+      "keyframes": [
+        {
+          "frame": 65,
+          "location": [
+            7,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "body_interaction": {
+    "actors": [
+      "ator"
+    ],
+    "at": 1,
+    "friction": 0.8,
+    "activation": [
+      1
+    ],
+    "allow_step": [
+      true
+    ],
+    "locomotion": {
+      "resume_route": true
+    }
+  }
+}

@@ -7,6 +7,8 @@
 !scene_catalog.py
 !scene_continuity.py
 !cinematic_timeline.py
+!timeline_audio.py
+!timeline_review.py
 !chat_media.py
 !chat_http.py
 !download_links.py
@@ -19,6 +21,10 @@
 !references.py
 !direction.py
 !direction_method.py
+!take_plan.py
+!take_spec.py
+!take_rehearsal.py
+!take_commit.py
 !composition.py
 !cinematic_director.py
 !architecture.py

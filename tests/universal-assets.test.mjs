@@ -12,19 +12,18 @@ async function glb(name) {
   return JSON.parse(bytes.toString('utf8', 20, 20 + length));
 }
 
-test('selected Pro motions and both original Body-kun rigs are available for retargeting', async () => {
-  const [male, female, library, names] = await Promise.all([
-    glb('body-kun-male.glb'), glb('body-kun-female.glb'), glb('universal-animation-1.glb'),
+test('every included clip binds directly to the UAL mannequin', async () => {
+  const [mannequin, library, names] = await Promise.all([
+    glb('universal-mannequin.glb'), glb('universal-animation-1.glb'),
     readFile(asset('universal-motions.json'), 'utf8').then(JSON.parse),
   ]);
   assert.equal(names.length, 24);
   assert.deepEqual(library.animations.map(clip => clip.name), names);
-  const source = new Set(library.nodes.map(node => node.name));
-  const common = new Set(male.nodes.map(node => node.name)
-    .filter(name => female.nodes.some(node => node.name === name)));
-  for (const required of ['pelvis', 'spine.01', 'head', 'upper_arm.L', 'hand.L', 'thigh.L', 'foot.L']) {
-    assert.ok(common.has(required), `Body-kun rig lacks ${required}`);
-  }
+  const source = new Set(mannequin.nodes.map(node => node.name));
+  assert.equal(mannequin.skins[0].joints.length, 65);
+  const skinned = mannequin.nodes.filter(n => n.skin !== undefined);
+  assert.equal(skinned.length, 1);
+  assert.equal(mannequin.meshes[skinned[0].mesh].primitives.length, 2);
   for (const required of ['root', 'pelvis', 'Head', 'upperarm_l', 'hand_l', 'thigh_l']) {
     assert.ok(source.has(required), `Pro rig lacks ${required}`);
   }

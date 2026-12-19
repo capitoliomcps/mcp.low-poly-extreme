@@ -1,3 +1,4 @@
+import { constrainedActors, usesClips } from '../web/actor-mode.js';
 import { motionReview } from './motion-review.mjs';
 import { loadPairTrack } from './load-pair-track.mjs';
 // Contact check: which scene objects pass through each other, and when.
@@ -20,7 +21,7 @@ function localBox(THREE, node) {
   const relative = new THREE.Matrix4();
   node.traverse((mesh) => {
     if (!mesh.isMesh || !mesh.geometry) return;
-    // Skinned figures (Body-kun) must be measured in their posed shape, not the bind pose.
+    // Skinned figures (manequim UAL) must be measured in their posed shape, not the bind pose.
     let bounds;
     if (mesh.isSkinnedMesh) {
       mesh.computeBoundingBox();
@@ -195,8 +196,10 @@ async function main() {
   const frames = spec.animation?.frames ?? 1;
   const windows = spec.animation?.speed_windows ?? [];
   const sourceAt = frame => sourceFrameAt(frame, fps, windows);
+  const constrained = constrainedActors(spec);
   const moving = new Set([
-    ...(spec.objects ?? []).filter((o) => o.keyframes?.length).map((o) => o.id),
+    // A clip can change the occupied volume without a world-space path.
+    ...(spec.objects ?? []).filter(o => o.keyframes?.length || usesClips(o, constrained)).map(o => o.id),
     ...Object.keys(spec.ground_paths ?? {}).filter((k) => !k.startsWith('camera')).map((k) => k.replace(/^object:/, '')),
     ...Object.keys(spec.motion_offsets ?? {}),
     ...Object.keys(spec.object_speed_windows ?? {}),
@@ -220,7 +223,7 @@ async function main() {
       if (child.isMesh && child.geometry) envelopes.push(meshEnvelope(THREE, child));
     });
     return {
-      id: entry.id, node, box, moving: moving.has(entry.id),
+      id: entry.id, node, box, posed: entry.kind === 'actor' || !!entry.rider, moving: moving.has(entry.id),
       variableBox, envelopes,
       cuts: (spec.pose_events?.[entry.id] ?? []).map(event => event.at),
     };
@@ -320,7 +323,7 @@ async function main() {
       surfaces.clear();
     }
     function surface(item) {
-      if (!surfaces.has(item.id)) surfaces.set(item.id, new THREE.Box3().setFromObject(item.node));
+      if (!surfaces.has(item.id)) surfaces.set(item.id, new THREE.Box3().setFromObject(item.node, item.posed));
       return surfaces.get(item.id);
     }
     function overlaps(a, b, A, B, at) {
@@ -380,7 +383,7 @@ async function main() {
   }
   const interaction = spec.body_interaction && {
     actors:spec.body_interaction.actors, samples:0, peak_force_n:0, peak_impulse_ns:0,
-    max_penetration_m:0, floor_m:[0,0], phases:[[],[]], contact_frames:0,
+    max_penetration_m:0, floor_m:spec.body_interaction.actors.map(()=>0), phases:spec.body_interaction.actors.map(()=>[]), contact_frames:0,
   };
   const floor = {samples:0, max_penetration_m:0, max_compression_m:0, supported_frames:0};
   const palms = { contact_frames: 0, max_palm_gap_m: 0, max_palm_lateral_offset_m: 0,
@@ -412,7 +415,7 @@ async function main() {
       interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, state.impulse_ns);
       interaction.max_penetration_m = Math.max(interaction.max_penetration_m, state.penetration_m);
       interaction.contact_frames += Number(state.force_n > 0);
-      for (let i=0; i<2; i++) {
+      for (let i=0; i<interaction.actors.length; i++) {
         interaction.floor_m[i] = Math.max(interaction.floor_m[i], state.floor_m[i]);
         if (interaction.phases[i].at(-1) !== state.phases[i]) interaction.phases[i].push(state.phases[i]);
       }
@@ -504,7 +507,7 @@ async function main() {
       // Both are bounding volumes, so a real overlap needs both to overlap: the oriented box is tight along
       // the object's axes, the world box (posed meshes) is tight along X/Y/Z. Either one alone over-reports.
       const solid = A.solid.intersectsOBB(B.solid)
-        && worldBox.setFromObject(a.node).intersectsBox(otherBox.setFromObject(b.node));
+        && worldBox.setFromObject(a.node, a.posed).intersectsBox(otherBox.setFromObject(b.node, b.posed));
       // For the studio carry, confirm overlap against skinned vertices and the cube's rigid volume.
       // The handle is a grip target above that volume.
       if (solid && (!actor || carryPenetration(actor.node, cube.node) > .002)) {
@@ -554,15 +557,40 @@ async function main() {
     }
     if (!pair.captured_seconds) {
       const metrics = pair.track.metrics ?? {};
-      interaction.max_joint_drift_m = metrics.max_joint_drift_m ?? 0;
+      if (metrics.max_joint_drift_m != null || !pair.locomotion)
+        interaction.max_joint_drift_m = metrics.max_joint_drift_m ?? 0;
+      if (pair.locomotion) {
+        // Full-take peaks can occur between playback samples. Never copy
+        // them into a cut whose source interval may exclude the impact.
+        if (Number.isFinite(metrics.max_floor_m)) interaction.solver_floor_m = metrics.max_floor_m;
+        if (Number.isFinite(metrics.entry_floor_m) && (!metrics.hybrid || pair.track.events.some(e=>e.kind==='physics_start')))
+          interaction.entry_floor_m = metrics.entry_floor_m;
+        if (metrics.max_floor_at) interaction.solver_floor_at = metrics.max_floor_at;
+        if (Number.isFinite(metrics.max_contact_force_n))
+          interaction.solver_peak_force_n = metrics.max_contact_force_n;
+        interaction.motion_metrics = metrics.actors ?? {};
+        const slips = pair.actors.map(id => interaction.motion_metrics[id]?.worst_stance_slip_m);
+        if (slips.length && slips.every(Number.isFinite)) interaction.max_stance_slip_m = Math.max(...slips);
+      }
       interaction.max_penetration_m = Math.max(interaction.max_penetration_m, metrics.max_penetration_m ?? 0);
       for (const sample of pair.track.samples) {
         interaction.peak_force_n = Math.max(interaction.peak_force_n, sample.force_n);
-        interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, sample.impulse_ns);
-        interaction.max_penetration_m = Math.max(interaction.max_penetration_m, sample.penetration_m);
+        interaction.peak_impulse_ns = Math.max(interaction.peak_impulse_ns, sample.impulse_ns ?? 0);
+        interaction.max_penetration_m = Math.max(interaction.max_penetration_m, sample.penetration_m ?? 0);
       }
     }
-    if (pair.multicontact) interaction.motion_review = motionReview(pair, spec.animation);
+    if (pair.locomotion) {
+      interaction.locomotion = true;
+      interaction.motion_review = motionReview(pair, spec.animation);
+      const times = pair.captured_seconds;
+      const first = times ? Math.min(...times) : 0;
+      const last = times ? Math.max(...times) : Infinity;
+      interaction.events = pair.track.events.filter(event => {
+        const t = pair.at + event.tick / pair.track.tick_hz;
+        return t >= first - 1e-8 && t <= last + 1e-8;
+      });
+    }
+    if (pair.multicontact && !pair.locomotion) interaction.motion_review = motionReview(pair, spec.animation);
     report.body_interaction = interaction;
   }
   if(spec.fall) report.floor_contact=floor;

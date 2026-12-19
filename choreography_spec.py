@@ -169,6 +169,8 @@ class MotionRule(StoryData):
 
 
 class ChoreographyPlan(StoryData):
+    # Diagnostic windows for legacy controllers. No direction/1 sampler is installed.
+    coverage: list["CoverageWindow"] = Field(default_factory=list, max_length=160, exclude_if=lambda v: not v)
     events: list[StoryEvent] = Field(default_factory=list, max_length=24)
     continuity: ContinuityRules = Field(default_factory=ContinuityRules)
     visibility: list[VisibilityRule] = Field(default_factory=list, max_length=80)
@@ -199,3 +201,71 @@ class ChoreographyRecord(StoryData):
     plan: ChoreographyPlan
     tracks: list[CompiledTrack] = Field(default_factory=list, max_length=200)
     identities: dict[str, dict[str, object]] = Field(default_factory=dict, max_length=80)
+
+
+class DirectedWalk(StoryData):
+    """One root and default gait per actor over the entire take."""
+    actor: Name
+    root: Literal["trajectory", "choreography"]
+    event: Name | None = Field(None, exclude_if=lambda value: value is None)
+
+
+class FrameWindow(StoryData):
+    """Inclusive screen frames, as in take/1."""
+    first: Annotated[int, Field(strict=True, ge=1, le=1800)]
+    last: Annotated[int, Field(strict=True, ge=1, le=1800)]
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.last < self.first:
+            raise ValueError("Intervalo invertido.")
+        return self
+
+
+class EventWindow(StoryData):
+    actor: Name
+    event: Name
+    interval: FrameWindow
+
+
+class DirectedClip(EventWindow):
+    """The gait owns the path. The clip supplies rotations or the whole stationary pose."""
+    clip: Annotated[str, Field(pattern=r"^ual[12]/[A-Za-z][A-Za-z0-9_]{0,63}$")]
+    root: Literal["inherit"]
+    sway: Annotated[float, Field(strict=True, ge=1, le=1.4)] | None = Field(None, exclude_if=lambda v: v is None)
+    channel: Literal["upper_body", "body", "dance"]
+    clock: Literal["elapsed"]
+    repeat: Literal["once", "loop"]
+    offset_s: Annotated[float, Field(strict=True, ge=0, lt=2.5)] = 0
+    blend_in: Annotated[int, Field(strict=True, ge=0, le=1800)] = 0
+    blend_out: Annotated[int, Field(strict=True, ge=0, le=1800)] = 0
+    turn: Annotated[float, Field(strict=True, ge=-60, le=60)] = 0
+    look_up: Annotated[float, Field(strict=True, ge=-35, le=35)] = 0
+
+
+class CoverageWindow(EventWindow):
+    camera: Annotated[str, Field(pattern=r"^camera(?::[a-z0-9][a-z0-9_-]{0,47})?$")]
+    anchor: Literal["head", "neck", "left_hand", "right_hand", "left_thumb_tip", "right_thumb_tip",
+                    "left_forearm", "right_forearm", "left_foot", "right_foot"]
+    visibility: Literal["required", "preferred"]
+
+
+ChoreographyPlan.model_rebuild()
+
+
+class ForearmBinding(EventWindow):
+    surface: Name
+    anchor: Literal["left_forearm", "right_forearm"]
+    # Fixed mark in metres on the top of a horizontal cuboid, from its centre.
+    point: tuple[Number, Number]
+
+
+class Direction(StoryData):
+    version: Literal["direction/1"]
+    performances: list[DirectedWalk | DirectedClip] = Field(min_length=1, max_length=250)
+    coverage: list[CoverageWindow] = Field(default_factory=list, min_length=1, max_length=160,
+                                          exclude_if=lambda value: not value)
+    bindings: list[ForearmBinding] = Field(default_factory=list, min_length=1, max_length=125,
+                                           exclude_if=lambda value: not value)
+    # A link shares the world clock. It does not activate a physics solver.
+    pairs: list[tuple[Name, Name]] = Field(default_factory=list, max_length=125, exclude_if=lambda value: not value)

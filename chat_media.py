@@ -119,6 +119,12 @@ def _variants(root: Path, folder: str):
                 yield child.name
 
 
+def local_viewer_only(scene: dict) -> bool:
+    """Local GLBs in the generated viewer must stay out of downloads and ZIPs."""
+    return any(item.get("kind") == "library_vehicle" or (item.get("actor") or {}).get("seat_exit") is not None
+               for item in scene.get("objects", []))
+
+
 def collect_artifacts(revision_path: Path, stored: StoredArtifacts | None = None) -> dict[str, dict]:
     """List only known generated artifacts. This never creates or exposes arbitrary files."""
     root = _root(revision_path, virtual=stored is not None)
@@ -126,7 +132,7 @@ def collect_artifacts(revision_path: Path, stored: StoredArtifacts | None = None
     if stored is None and (root / 'scene.json').is_file():
         with _source(root, Path('scene.json')) as source:
             spec = json.load(source)
-        local_vehicles = any(item.get('kind') == 'library_vehicle' for item in spec.get('objects', []))
+        local_vehicles = local_viewer_only(spec)
     def entry(relative, mime, *, core=False):
         if not core or stored is None:
             if disk := _entry(root, relative, mime):

@@ -13,7 +13,7 @@ const ids = source.soft_contact.actors;
 
 test('recovery leaves one planted foot and restores both rigs after moving backwards',()=>{
   const view = runtime.buildScene(source);
-  const feet = () => ids.map(id=>['footL','footR'].map(n=>{
+  const feet = () => ids.map(id=>['foot_l','foot_r'].map(n=>{
     const bone = view.getSceneObject(id).getObjectByName(n);
     return bone.getWorldPosition(new THREE.Vector3());
   }));
@@ -49,7 +49,7 @@ test('weak or unreachable pressure cannot trigger a step, even on direct seek',(
   }
 });
 
-for(const mode of ['pose','motion']) test('mid-step '+mode+' cut preserves the 63 bones and foot targets',async()=>{
+for(const mode of ['pose','motion']) test('mid-step '+mode+' cut preserves the 65 bones and foot targets',async()=>{
   const {scene}=await capture(source,73,'video',mode,runtime);
   const a=runtime.buildScene(source), b=runtime.buildScene(scene);
   for(const offset of [0,2,6,10,16,28]){

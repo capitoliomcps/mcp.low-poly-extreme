@@ -1,6 +1,7 @@
-// Physical map of an original Body-kun rig as 17 rigid segments: pelvis, abdomen, thorax, neck, head and, per side,
-// upper arm, forearm, hand, thigh, shin and foot. Each of the 54 bones that carry vertices belongs to exactly one
-// segment, and every vertex follows a single bone, so a segment moves as one rigid piece.
+// The two skins of the UAL mannequin share one skeleton. Each vertex contributes
+// to its dominant joint's segment after blending all the skin weights.
+import { isFemale } from './actor-mode.js';
+import { jointName, owner, skins } from './ual-rig.js';
 // A segment's frame is its first bone: origin at that bone (the joint with the parent segment) and the bone's world
 // rotation (the rig's bone scales are uniform, so the frame is rigid). Mass: de Leva (1996) fractions of the nominal
 // 70 kg actor of stance.js, per model. Geometry: box of the segment's vertices in its frame, as posed; centre of mass
@@ -12,11 +13,11 @@ import { captureBodyState } from './body-state.js';
 export const BODY_SEGMENTS_SCHEMA = 1;
 export const NOMINAL_MASS_KG = 70;
 
-const fingers = (side) => ['thumb', 'index', 'middle', 'ring', 'pinky'].flatMap((digit) => [1, 2, 3].map((n) => `${digit}0${n}${side}`));
+const fingers = (side) => ['thumb', 'index', 'middle', 'ring', 'pinky'].flatMap((digit) => (digit === 'thumb' ? [1, 2, 3] : [1, 2, 3, 4]).map((n) => `${digit}0${n}${side}`));
 
 // Segment, parent segment, bones (the first carries the frame), % of body mass male / female. de Leva's lower,
 // middle and upper trunk are the pelvis, abdomen and thorax.
-// ponytail: de Leva's head reaches C7; the neck takes 1/6 of it, an assumption until a measured split exists.
+// de Leva's head reaches C7; the neck takes 1/6 of it, an assumption until a measured split exists.
 const TABLE = [
   ['pelvis', null, ['pelvis'], 11.17, 12.47],
   ['abdomen', 'pelvis', ['spine01', 'spine02'], 16.33, 14.65],
@@ -25,29 +26,27 @@ const TABLE = [
   ['head', 'neck', ['head'], 6.94 * 5 / 6, 6.68 * 5 / 6],
   ...['L', 'R'].flatMap((side) => [
     [`upper_arm${side}`, 'thorax', [`upper_arm${side}`], 2.71, 2.55],
-    [`forearm${side}`, `upper_arm${side}`, [`elbow${side}`, `forearm${side}`], 1.62, 1.38],
+    [`forearm${side}`, `upper_arm${side}`, [`elbow${side}`], 1.62, 1.38],
     [`hand${side}`, `forearm${side}`, [`hand${side}`, ...fingers(side)], .61, .56],
     [`thigh${side}`, 'pelvis', [`thigh${side}`], 14.16, 14.78],
-    [`shin${side}`, `thigh${side}`, [`knee${side}`, `shin${side}`], 4.33, 4.81],
-    [`foot${side}`, `shin${side}`, [`foot${side}`], 1.37, 1.29],
+    [`shin${side}`, `thigh${side}`, [`knee${side}`], 4.33, 4.81],
+    [`foot${side}`, `shin${side}`, [`foot${side}`, `toe${side}`], 1.37, 1.29],
   ]),
-];
-const MODELS = { CHAR_Homem_RIG: ['male', 3], CHAR_Mulher_RIG: ['female', 4] };
+].map(([segment, parent, joints, ...mass]) => [segment, parent, joints.map(jointName), ...mass]);
 
 // Parents always come before their children.
 export const SEGMENTS = TABLE.map(([name, parent, bones]) => ({ name, parent, bones: [...bones] }));
 
 function rigOf(group) {
-  const { armature, bind } = captureBodyState(group).rig; // one original 63-bone rig, inside this group
-  if (!MODELS[armature]) throw new Error(`Não há tabela de massas para o rig ${armature || 'sem nome'}.`);
-  let mesh;
-  group.traverse((object) => { if (object.isSkinnedMesh) mesh = object; });
+  const { armature, bind } = captureBodyState(group).rig;
+  const meshes = skins(group), [mesh] = meshes;
+  const model = mesh.userData.massProfile ?? 'universal_pro';
+  const column = isFemale(model) ? 4 : 3;
   const bones = new Map(mesh.skeleton.bones.map((bone) => [bone.name, bone]));
   const missing = TABLE.flatMap(([, , names]) => names).find((name) => !bones.has(name));
   if (missing) throw new Error(`O rig não tem o osso ${missing}.`);
-  const [model, column] = MODELS[armature];
   const total = TABLE.reduce((sum, row) => sum + row[column], 0); // the female table adds to 99.99 %
-  return { rig: { armature, bind }, model, mesh, bones, masses: TABLE.map((row) => NOMINAL_MASS_KG * row[column] / total) };
+  return { rig: { armature, bind }, model, meshes, bones, masses: TABLE.map((row) => NOMINAL_MASS_KG * row[column] / total) };
 }
 
 // World matrices of the group's ancestors and of the whole rig, the skinned mesh's bind inverse included.
@@ -75,15 +74,12 @@ function frames(bones) {
 }
 
 // Box of each segment's vertices, as drawn now, in the segment's frame.
-function boxes(mesh, at) {
+function boxes(meshes, at) {
   const segmentOf = new Map(TABLE.flatMap(([, , names], i) => names.map((name) => [name, i])));
-  const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
   const inverse = at.map(({ rotation }) => rotation.clone().invert());
   const result = at.map(() => new THREE.Box3()), vertex = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    let main = 0;
-    for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, main)) main = j;
-    const bone = mesh.skeleton.bones[skinIndex.getComponent(i, main)].name, s = segmentOf.get(bone);
+  for (const mesh of meshes) for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+    const bone = owner(mesh, i), s = segmentOf.get(bone);
     if (s === undefined) throw new Error(`O vértice ${i} segue o osso ${bone}, fora dos 17 segmentos.`);
     mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
     result[s].expandByPoint(vertex.sub(at[s].origin).applyQuaternion(inverse[s]));
@@ -95,9 +91,9 @@ function boxes(mesh, at) {
 
 // The 17 segments as the rig is posed now: frame, mass, centre of mass, collision box and inertia.
 export function captureSegments(group) {
-  const { rig, model, mesh, bones, masses } = rigOf(group);
+  const { rig, model, meshes, bones, masses } = rigOf(group);
   refresh(group);
-  const at = frames(bones), shapes = boxes(mesh, at);
+  const at = frames(bones), shapes = boxes(meshes, at);
   return {
     schema: BODY_SEGMENTS_SCHEMA,
     model,
@@ -163,8 +159,8 @@ export function segmentTransition(group, poseAt, seconds, step = 1 / 1920) {
 // Poses the rig from segment frames (a physics step, a stored transition): the first bone of each segment takes the
 // frame's world pose, the other bones keep their local pose and follow as one rigid piece. Everything is checked
 // before the first bone moves.
-export function applySegmentPoses(group, segments) {
-  const { bones } = rigOf(group);
+export function applySegmentPoses(group, segments, firstFrame = null) {
+  const { bones, model } = rigOf(group);
   const byName = new Map(Array.from(Array.isArray(segments) ? segments : [], (segment) => [segment?.name, segment]));
   const poses = TABLE.map(([name]) => {
     const segment = byName.get(name);
@@ -177,10 +173,30 @@ export function applySegmentPoses(group, segments) {
     return values;
   });
   refresh(group);
+  // Old recordings have no rig ID. Identify the two unit-scale bind lengths
+  // of the pelvis-to-abdomen link, measured on the first frame before drift.
+  // The native link is 0.138176 m. Callers restore the directed pose each draw.
+  const link = firstFrame?.length === TABLE.length * 7
+    ? Math.hypot(...[0, 1, 2].map(k => firstFrame[k] - firstFrame[k + 7])) : 0;
+  const legacy = [0.13478327, 0.10075545].some(d => Math.abs(link - d) < 5e-5);
+  // Before UAL2, female profiles used the Pro upper arm (0.27444 m).
+  // Retain the recorded world rotations but keep UAL2's own shoulder and
+  // elbow offsets. Segment indices 5 and 6 are upper_armL and forearmL.
+  const proArms = isFemale(model) && firstFrame?.length === TABLE.length * 7 &&
+    Math.abs(Math.hypot(...[0,1,2].map(k => firstFrame[35+k] - firstFrame[42+k])) - .27444) < 5e-5;
+  const base = legacy && frames(bones);
   TABLE.forEach(([, , [first]], i) => {
     const bone = bones.get(first), [x, y, z, qx, qy, qz, qw] = poses[i];
-    bone.quaternion.set(qx, qy, qz, qw).normalize().premultiply(rotationOf(bone.parent.matrixWorld).invert());
-    bone.position.copy(bone.parent.worldToLocal(new THREE.Vector3(x, y, z)));
+    bone.quaternion.set(qx, qy, qz, qw).normalize();
+    if (legacy) {
+      // Apply only the recorded world rotation delta and pelvis trajectory.
+      // Absolute joint frames from a different rig stretch the skin.
+      const initial = new THREE.Quaternion().fromArray(firstFrame, i * 7 + 3).normalize();
+      bone.quaternion.multiply(initial.invert()).multiply(base[i].rotation);
+    }
+    bone.quaternion.premultiply(rotationOf(bone.parent.matrixWorld).invert());
+    const keepArm = proArms && /^(upper_arm|forearm|hand)[LR]$/.test(TABLE[i][0]);
+    if (!keepArm && (!legacy || i === 0)) bone.position.copy(bone.parent.worldToLocal(new THREE.Vector3(x, y, z)));
     bone.updateWorldMatrix(false, true); // the next segments hang from these bones
   });
   refresh(group);

@@ -60,7 +60,7 @@ test('path editor: gestures, undo, preview, look, stale draft and cancel', async
     window.editor = attachPathEditor({
       stage, getViewer: () => viewer, getScene: () => scene, getRevision: () => revision, getFrame: () => window.frame ?? 1,
       onStart() {}, onExit() { log.exits++; },
-      onPreview(update) { log.previews.push(JSON.parse(JSON.stringify(update))); viewer.setGroundPath(update.key, update.clear ? null : update.path ?? scene.ground_paths?.[update.key] ?? null); },
+      onPreview(update) { if (window.rejectPreview) return false; log.previews.push(JSON.parse(JSON.stringify(update))); viewer.setGroundPath(update.key, update.clear ? null : update.path ?? scene.ground_paths?.[update.key] ?? null); },
       onView(mode, key) { log.views.push([mode, key]); if (mode === 'scene') viewer.draw(window.frame ?? 1); },
       async onApply(target, points, curve, base, rehearsed) { log.applies.push({ target, points, curve, base, rehearsed }); },
       onRehearseRedirect(target, frame, points, base) {
@@ -433,5 +433,25 @@ test('path editor: gestures, undo, preview, look, stale draft and cancel', async
   assert.equal(await page.locator('#path-redirect').isDisabled(), true, 'a janela congelada já consumiu o tempo-fonte');
   await page.evaluate(() => { window.frame = 20; editor.frameChanged(); });
   assert.equal(await page.locator('#path-redirect').isEnabled(), true);
+  await page.click('#path-cancel');
+  await page.evaluate(() => {
+    scene.cameras[0].event_move = { event: 'saida', kind: 'truck', shift_x: 1.65, duration_s: 1 };
+    scene.active_camera = 'drone';
+    scene.objects = [];
+  });
+  await page.click('#path-toggle');
+  assert.equal(await page.locator('#path-target').inputValue(), 'camera');
+  assert.ok(await page.locator('#path-target option[value="camera:drone"]').isDisabled());
+  const candidate = { ...entry('preview', [1, 24, 49], 0), target: 'camera' };
+  assert.match(await page.evaluate(e => editor.loadEntry({ ...e, target: 'camera:drone' }), candidate), /indisponível/);
+  await page.evaluate(() => { window.rejectPreview = true; });
+  assert.match(await page.evaluate(e => editor.loadEntry(e), candidate), /recusou/);
+  assert.equal(await page.evaluate(() => editor.currentForSave()), null);
+  assert.equal((await state()).preview, null);
+  assert.ok(await page.locator('#path-apply').isDisabled());
+  await page.evaluate(() => { window.rejectPreview = false; });
+  assert.equal(await page.evaluate(e => editor.loadEntry(e), candidate), null);
+  assert.ok(await page.locator('#path-apply').isEnabled());
+  assert.deepEqual(await page.evaluate(() => editor.currentForSave().path), candidate.path);
   assert.deepEqual(errors, []);
 });

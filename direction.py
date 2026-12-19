@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from direction_method import direction_step
+from direction_method import directing_notes, direction_step
 
 
 RequestText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32000)]
@@ -12,7 +12,7 @@ Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Action = Literal["discuss", "plan", "open", "inspect", "create", "revise", "export"]
 ACTION_HELP = (
     "discuss (conversar), plan (propor a cena no chat), open (abrir o painel), inspect (consultar "
-    "a cena existente), create (começar outra cena), revise (compor ou alterar a cena já aberta), "
+    "a cena existente), create (começar outra cena), revise (compor ou alterar a cena já aberta, exceto montagem pura), "
     "export (entregar o arquivo solicitado)."
 )
 
@@ -22,16 +22,16 @@ class DirectionBrief(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     action: Action | None = Field(None, description=ACTION_HELP)
-    intent: Note | None = Field(None, description="Entrega pedida agora e o que o público deve entender.")
-    requirements: list[Note] = Field(default_factory=list, max_length=40, description="Exigências do usuário, inclusive limites e negações.")
-    assumptions: list[Note] = Field(default_factory=list, max_length=40, description="Escolhas criativas delegadas e suposições reversíveis.")
+    intent: Note | None = Field(None, description="Entrega atual, mudança percebida pelo público e o que deve ficar em aberto.")
+    requirements: list[Note] = Field(default_factory=list, max_length=40, description="Fatos do roteiro e exigências explícitas, inclusive limites, ordem e negações.")
+    assumptions: list[Note] = Field(default_factory=list, max_length=40, description="Hipóteses de subtexto e escolhas reversíveis, separadas dos fatos.")
     question: Note | None = Field(None, description="Pergunta ao usuário se o contexto não resolve uma ambiguidade decisiva.")
-    staging: Note | None = Field(None, description="Assunto, ação ou relação que se vê no espaço e no tempo.")
+    staging: Note | None = Field(None, description="Ação visível no espaço e no tempo. Para atores, objetivo, obstáculo, tática, gesto e reação.")
     form: Note | None = Field(None, description="Silhueta, planos e material específicos do assunto.")
-    cinematography: Note | None = Field(None, description="Como câmera, luz ou ritmo revelam o efeito pedido.")
-    change: Note | None = Field(None, description="Alteração pontual, alvo e instante em que deve ocorrer.")
-    preserve: Note | None = Field(None, description="Elementos e relações que a revisão mantém.")
-    check: Note | None = Field(None, description="Evidência observável que permitirá conferir o resultado.")
+    cinematography: Note | None = Field(None, description="Ponto de vista e efeito de lente, movimento, luz, composição e ritmo do corte.")
+    change: Note | None = Field(None, description="Mudança autorizada, camada afetada, alvo e instante. Distinguir atuação, imagem e montagem.")
+    preserve: Note | None = Field(None, description="Identidades, relações, apoios, trajetos, tempos e escolhas que a revisão mantém.")
+    check: Note | None = Field(None, description="Evidência observável a conferir no formato final, da preparação à consequência.")
 
 
 class RecordedDirection(BaseModel):
@@ -81,10 +81,13 @@ def read_direction(request: str, brief: DirectionBrief, context: dict) -> dict:
     if brief.question:
         return {**result, **interpretation, "status": "needs_clarification", "message": brief.question}
 
+    cinema = context.get("cinema", {})
+    timeline = cinema.get("timeline", True)
+    review_timeline = cinema.get("review_timeline")
     pending = pending_fields(brief)
     if pending and not can_show_blocking(brief):
         step, missing = pending
-        guide = direction_step(step)
+        guide = direction_step(step, timeline=timeline, review_timeline=review_timeline)
         if "action" in missing:
             guide["actions_available"] = ACTION_HELP
         if brief.action == "revise" and step == "staging":
@@ -101,6 +104,9 @@ def read_direction(request: str, brief: DirectionBrief, context: dict) -> dict:
         }
 
     action = brief.action
+    # Reminders belong to the client response, never to RecordedDirection or the scene.
+    if notes := directing_notes(action, timeline=timeline, review_timeline=review_timeline):
+        result["directing_notes"] = notes
     if action in ("create", "revise"):
         if pending:
             interpretation["phase"] = "blocking"
@@ -109,10 +115,10 @@ def read_direction(request: str, brief: DirectionBrief, context: dict) -> dict:
                     field for field in ("form", "cinematography", "check") if not getattr(brief, field)
                 ] if action == "create" else ["check"],
                 "next_pass": (
-                    "Publique agora a composição que o pedido já define. Use sua silhueta e posição "
+                    "Com autorização e aparência resolvida, publique a composição que o pedido já define. Use sua silhueta e posição "
                     "características desde este passe. Continue com a scene_id e a revisão retornadas."
                     if action == "create" else
-                    "Publique o ajuste pontual e conserve o restante da cena. Use a revisão retornada "
+                    "Publique apenas o ajuste autorizado na cena e conserve o restante. Use a revisão retornada "
                     "como base para a orientação seguinte."
                 ),
             }
@@ -120,7 +126,7 @@ def read_direction(request: str, brief: DirectionBrief, context: dict) -> dict:
     else:
         result.update(interpretation)
     if action in ("discuss", "plan"):
-        result["message"] = "Responda à conversa no idioma do usuário." if action == "discuss" else (
+        result["message"] = "Responda no idioma do usuário. Explique a escolha e seu efeito sem modificar a cena." if action == "discuss" else (
             "Apresente a proposta visual no chat, indicando o que se verá e como isso expressa a intenção."
         )
         return result
@@ -149,7 +155,9 @@ def read_direction(request: str, brief: DirectionBrief, context: dict) -> dict:
     if action == "revise":
         return {
             **result, "next_tool": "revise_low_poly_scene", "arguments": {**args, "base_revision": revision, "require_current": True},
-            "message": "Consulte a cena base com get_low_poly_scene. Envie direction e apenas as mudanças indicadas.",
+            "message": "Para mudar a cena, consulte get_low_poly_scene e envie direction com as mudanças autorizadas. "
+                       + ("Se o pedido for só de montagem, use a timeline sem revisar a cena."
+                          if timeline else cinema["limit"]),
         }
     tool = "get_low_poly_scene" if action == "inspect" else "export_low_poly_scene"
     return {

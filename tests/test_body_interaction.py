@@ -57,6 +57,22 @@ def test_pair_track_cache_and_integrity(pair, tmp_path, monkeypatch):
     pair["body_interaction"]["push"] = 50
     bake(pair, a)
     assert len(calls) == 2
+    for length in (0.13478327, 0.10075545):
+        legacy = json.loads(json.dumps(a))
+        first = legacy["body_interaction"]["track"]["tracks"]["body-kun"]["frames"][0]
+        first[8] = length
+        assert server.legacy_actor_track(legacy["body_interaction"]["track"])
+        assert bake(legacy, legacy)["body_interaction"]["track"] == a["body_interaction"]["track"]
+    assert len(calls) == 4
+    legacy = json.loads(json.dumps(a))
+    poses = legacy["body_interaction"]["track"]["tracks"]["body-chan"]
+    poses["model"] = "female"
+    poses["frames"][0][42] = .27444
+    assert server.legacy_actor_track(legacy["body_interaction"]["track"])
+    assert bake(legacy, legacy)["body_interaction"]["track"] == a["body_interaction"]["track"]
+    assert len(calls) == 5
+    poses["frames"][0][42] = .22141
+    assert not server.legacy_actor_track(legacy["body_interaction"]["track"])
     b["body_interaction"]["captured_seconds"] = [2.5]
     bake(b, a)
     b["body_interaction"]["track"]["tracks"]["body-kun"]["frames"][0][1] = 2

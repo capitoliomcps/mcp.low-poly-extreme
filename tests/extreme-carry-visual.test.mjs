@@ -167,7 +167,7 @@ test('arm IK continuity: reach and retreat avoid shoulder singularity and pole-v
       const seconds = tick / hz;
       view.draw(1 + seconds * fps);
       view.scene.updateMatrixWorld(true);
-      const elbow = bones.get('elbowR').getWorldPosition(new THREE.Vector3());
+      const elbow = bones.get('lowerarm_r').getWorldPosition(new THREE.Vector3());
       if (prevElbow) {
         const speed = elbow.distanceTo(prevElbow) * hz;
         if (speed > maxElbowSpeed) {
@@ -179,7 +179,7 @@ test('arm IK continuity: reach and retreat avoid shoulder singularity and pole-v
     }
     assert.ok(
       maxElbowSpeed < 3.5,
-      `${model}: elbowR snapped at ${maxElbowSpeed.toFixed(2)} m/s near t=${worstTime.toFixed(3)}s (frame ${(1 + worstTime * fps).toFixed(1)})`,
+      `${model}: lowerarm_r snapped at ${maxElbowSpeed.toFixed(2)} m/s near t=${worstTime.toFixed(3)}s (frame ${(1 + worstTime * fps).toFixed(1)})`,
     );
   }
 });
@@ -202,8 +202,8 @@ test('ergonomics & female rig: carried grip stays below shoulder/head level and 
 
     view.draw(1 + spec.physics_carry.walk_at * spec.animation.fps);
     view.scene.updateMatrixWorld(true);
-    const headY = pos('head').y;
-    const handY = pos('handR').y;
+    const headY = pos('Head').y;
+    const handY = pos('hand_r').y;
     assert.ok(
       handY < headY - 0.12,
       `${model}: hand carries box at Y=${handY.toFixed(3)}m vs head Y=${headY.toFixed(3)}m (overhead carry)`,
@@ -212,7 +212,7 @@ test('ergonomics & female rig: carried grip stays below shoulder/head level and 
     view.draw(spec.animation.frames);
     view.scene.updateMatrixWorld(true);
     const endPelvisDrop = restPelvisY - pos('pelvis').y;
-    const endFootSplit = Math.abs(pos('footL').x - pos('footR').x);
+    const endFootSplit = Math.abs(pos('foot_l').x - pos('foot_r').x);
     assert.ok(endPelvisDrop < 0.03, `${model}: remains permanently crouched by ${(endPelvisDrop * 100).toFixed(1)} cm at end of take`);
     assert.ok(endFootSplit < 0.12, `${model}: remains frozen in ${(endFootSplit * 100).toFixed(1)} cm split lunge after stop_at`);
   }
@@ -233,7 +233,7 @@ test('gait balance: swing foot steps ahead of pelvis during mid-walk instead of 
     view.draw(1 + (tick / 60) * fps);
     view.scene.updateMatrixWorld(true);
     const pelvisX = pos('pelvis').x;
-    const frontFootX = Math.max(pos('footL').x, pos('footR').x);
+    const frontFootX = Math.max(pos('foot_l').x, pos('foot_r').x);
     maxFrontFootLead = Math.max(maxFrontFootLead, frontFootX - pelvisX);
   }
   assert.ok(

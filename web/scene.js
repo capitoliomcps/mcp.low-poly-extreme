@@ -1,6 +1,9 @@
+import { readGestureFrame } from './gesture-visibility.js';
+import { continuedPoseEvents } from './transport-clock.js';
 import { inspectionPasses } from './inspection-passes.js';
 import * as THREE from 'three';
 import { pairView } from './pair-view.js';
+import { locomotionView } from './locomotion-view.js';
 import { floorContact } from './floor-contact.js';
 import { SEGMENTS, applySegmentPoses } from './body-segments.js';
 import { captureBodyState, restoreBodyState } from './body-state.js';
@@ -10,18 +13,24 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { buildCinematicCity, buildScaffolding } from './city.js';
-import { buildRider, buildStandingActor, buildSeatedActor, buildAnimatedBodyKun } from './rider.js';
-import { isUniversalModel } from './universal-characters.js';
+import { buildRider, buildStandingActor, buildSeatedActor, buildAnimatedActor } from './rider.js';
+import { seatPlayer } from './seat-exit.js';
+import { constrainedActors, usesClips, seatBinding } from './actor-mode.js';
 import { buildLibraryVehicle } from './library-vehicles.js';
 import { buildCar, buildHeavyVehicle, buildMotorcycle, MOTORCYCLE_MOUNTS } from './vehicles.js';
 import { applyAppearance, neutralColor } from './appearance.js';
 import { sampleGroundPath } from './ground-path.js';
 import { prepareRedirects, sampleRedirect } from './route-redirect.js';
 import { correctedPosition, motionHeadingOffset, prepareMotionOffsets, sourceFrameAt, wheelDistanceOffset } from './motion-offsets.js';
+import { actingPlayer } from './ual-acting.js';
+import { resolveDirectedClip, createMannequin, seatClips } from './universal-characters.js';
+import { directedSampler, performanceFrame, validateDirection, worldFrame } from './directed-state.js';
 import { walkingPhase } from './walking.js';
 import { buildVegetation } from './vegetation.js';
 import { createChoreography, installArticulations } from './choreography.js';
 import { createDepthPass, createClayPreview } from './depth.js';
+import { addScenery, finishMannequin } from './scenery.js';
+import { authoredLighting, cameraMove, worldLighting } from './photography.js';
 import { simulateFlight, flightStateAt, flightAnchor } from './flight.js';
 import { contactTime, createSoftContact } from './soft-contact.js';
 
@@ -75,7 +84,7 @@ function randomFor(seed) {
   };
 }
 
-function makeKit(palette, carryActor) {
+function makeKit(palette, carryActor, constrained) {
   const materials = new Map();
   const geometries = new Map();
 
@@ -147,15 +156,16 @@ function makeKit(palette, carryActor) {
     truck: (parent, color, entry) => parent.add(buildHeavyVehicle('truck', color, entry.variant)),
     scaffolding: (parent, color) => parent.add(buildScaffolding(color)),
     actor: (parent, color, entry) => parent.add(
-      (entry.actor?.motion || isUniversalModel(entry.actor?.model ?? 'universal_male'))
-        ? buildAnimatedBodyKun(entry.actor?.model ?? 'universal_male', entry.actor?.color ?? color,
+      entry.actor?.seat_exit ? createMannequin(entry.actor.color ?? color, entry.actor.model) :
+      usesClips(entry, constrained)
+        ? buildAnimatedActor(entry.actor?.model ?? 'universal_pro', entry.actor?.color ?? color,
           entry.actor?.motion)
         : ['seated', 'driving'].includes(entry.actor?.pose)
-        ? buildSeatedActor(entry.actor.model ?? 'male', entry.actor.color ?? color ?? undefined, entry.actor.pose === 'driving', entry.actor.seated_action)
-        : buildStandingActor(entry.actor?.model ?? 'male', entry.actor?.color ?? color ?? undefined, entry.id === carryActor)),
+        ? buildSeatedActor(entry.actor.model ?? 'universal_pro', entry.actor.color ?? color ?? undefined, entry.actor.pose === 'driving', entry.actor.seated_action)
+        : buildStandingActor(entry.actor?.model ?? 'universal_pro', entry.actor?.color ?? color ?? undefined, entry.id === carryActor)),
     motorcycle: (parent, color, entry) => {
       parent.add(buildMotorcycle(color, entry.variant));
-      if (entry.rider) parent.add(buildRider(entry.rider.model ?? 'male', MOTORCYCLE_MOUNTS, entry.rider.color ?? undefined));
+      if (entry.rider) parent.add(buildRider(entry.rider.model ?? 'universal_pro', MOTORCYCLE_MOUNTS, entry.rider.color ?? undefined));
     },
   };
 
@@ -170,6 +180,8 @@ function makeKit(palette, carryActor) {
     rotateObject(group, entry);
     group.scale.set(x, z, y);
     asset(group, color, entry);
+    const finish = entry.actor?.finish ?? entry.rider?.finish;
+    if (finish) finishMannequin(group, finish);
     installArticulations(group, entry);
     parent.add(group);
     return group;
@@ -331,16 +343,27 @@ function defaultCamera(preset, objects) {
   };
 }
 
-export function buildScene(spec) {
+export function buildScene(spec, constrained = constrainedActors(spec), isolateSkins = false, captureWorld) {
+  // A build owns its dependency snapshot (including clocks, events and UAL rigs).
+  // Only the route editor can replace a directed trajectory within that revision.
+  if (spec.direction != null) spec = structuredClone(spec);
+  const seat = seatBinding(spec);
+  const directed = spec.direction == null ? null : validateDirection(spec);
+  const cut = spec.direction?.continuation;
+  const samplers = new Map(), directedStates = new Map();
+  const counts = { world: 0, actors: 0, cameras: 0 };
+  let revision = 0, evaluated;
   const scene = new THREE.Scene();
   const palette = { ...DEFAULT_PALETTE };
   for (const key of Object.keys(palette)) {
     palette[key] = spec.palette?.[key] ?? palette[key];
   }
   const random = randomFor(spec.seed ?? 0);
-  const kit = makeKit(palette, spec.physics_carry?.actor);
+  const kit = makeKit(palette, spec.physics_carry?.actor, constrained);
   const appearance = spec.appearance ?? 'color';
-  const { sunlight, offset } = lightScene(scene, spec.lighting, appearance, spec.sky_color, spec.fog_density);
+  const rig = spec.light_rig ? authoredLighting(scene, spec.light_rig, appearance)
+    : worldLighting(scene, spec.lighting, appearance);
+  const legacy = rig ? null : lightScene(scene, spec.lighting, appearance, spec.sky_color, spec.fog_density);
   const environment = new THREE.Group();
   environment.name = 'Cenário';
   environment.userData.lowPolyEnvironment = true;
@@ -356,6 +379,7 @@ export function buildScene(spec) {
     const floor = kit.box(environment, palette.terrain, [0, 0, spec.physics_drop || spec.flight ? -0.1 : -0.11], [floorSize, floorSize, 0.2], false);
     if (controlled) flightFloor = floor;
   }
+  if (spec.scenery) addScenery(environment, spec.scenery, rotateObject);
   applyAppearance(environment, appearance);
 
   const objects = [];
@@ -364,6 +388,16 @@ export function buildScene(spec) {
   const placed = new Map();
 
   function animateObject(entry, object, groundRoute, useRedirects = true) {
+    if (directed?.has(entry.id)) {
+      const track = prepareTrack({ location: entry.location ?? [0, 0, 0], rotation_z: entry.rotation_z ?? 0,
+        pitch: entry.pitch ?? 0, roll: entry.roll ?? 0 }, entry.keyframes);
+      const sample = directedSampler(spec, entry, directed.get(entry.id), groundRoute, track, frameAt);
+      const walker = entry.actor?.seat_exit ? object.children[0] : object.children.find(child => child.userData.updateWalk);
+      const score = directed.get(entry.id).score;
+      const act = score && actingPlayer(walker, score, entry.actor?.model, resolveDirectedClip, placed);
+      samplers.set(entry.id, { object, walker, sample, act });
+      return null;
+    }
     // Bézier routes are sampled by arc length in ground-path.js; linear routes keep the original code below.
     const groundCurve = groundRoute?.interpolation === 'bezier' ? groundRoute : undefined;
     let groundTrack = groundRoute && !groundCurve ? groundRoute.keyframes : undefined;
@@ -489,15 +523,27 @@ export function buildScene(spec) {
   }
   const [width, height] = [spec.width ?? 1280, spec.height ?? 720];
   const camera = new THREE.PerspectiveCamera(45, width / height, 0.06, 210);
-  const selectedCamera = spec.cameras?.find((item) => item.id === spec.active_camera) ?? spec.camera;
-  const { keyframes, interpolation, id: cameraId, name: cameraName, ...cameraBase } = selectedCamera ?? {};
-  const track = prepareTrack({
-    ...defaultCamera(spec.preset, objects), roll: 0, focus_distance: 0, depth_of_field: 0, ...cameraBase,
-  }, keyframes);
-  const orbit = keyframes?.length ? 0 : (spec.animation?.camera_orbit ?? 0) * TO_RADIANS;
+  const cameraKey = spec.active_camera ? 'camera:' + spec.active_camera : 'camera';
+  const defaults = defaultCamera(spec.preset, objects);
+  const cameras = new Map();
+  function prepareCamera(key, selected) {
+    const { keyframes, interpolation, id, name, event_move, ...base } = selected ?? {};
+    // Only event cameras opt into the schema's lens default for raw scenes.
+    if (event_move && base.lens === undefined) base.lens = 32;
+    const track = prepareTrack({ ...defaults, roll: 0, focus_distance: 0, depth_of_field: 0, ...base }, keyframes);
+    const orbit = keyframes?.length ? 0 : (spec.animation?.camera_orbit ?? 0) * TO_RADIANS;
+    const move = cameraMove(spec, key, selected);
+    cameras.set(key, { track, orbit, interpolation, move, ...routeCamera(spec.ground_paths?.[key]) });
+  }
+  prepareCamera('camera', spec.camera);
+  for (const item of spec.cameras ?? []) {
+    if (directed || item.event_move || item.id === spec.active_camera) prepareCamera('camera:' + item.id, item);
+  }
+  if (!cameras.has(cameraKey)) cameras.set(cameraKey, cameras.get('camera'));
   const frames = spec.animation?.frames ?? 1;
   const fps = spec.animation?.fps ?? 24;
   const speedWindows = spec.animation?.speed_windows ?? [];
+  const exitPlayer = seat && seatPlayer(placed, seat, fps, seatClips());
   const flying = placed.get(spec.flight?.object_id);
   const flight = flying ? simulateFlight(spec.flight, flying.entry.location ?? [0, 0, 0],
     (sourceFrameAt(frames, fps, speedWindows) - 1) / fps, flying.entry.rotation_z ?? 0) : null;
@@ -512,8 +558,23 @@ export function buildScene(spec) {
     ];
     rotateObject(object, entry);
   }
+  // Contact solvers retain the attributes they deform. Never replace them afterwards.
+  if (isolateSkins) {
+    // SkeletonUtils clones the bones but shares the provider's geometry.
+    // A renderer subscribes to geometry disposal. Keep those subscriptions
+    // local to this view, even when a second monitor uses the same UAL body.
+    const localSkins = new Map();
+    scene.traverse(node => {
+      if (!node.isSkinnedMesh) return;
+      if (!localSkins.has(node.geometry)) localSkins.set(node.geometry, node.geometry.clone());
+      node.geometry = localSkins.get(node.geometry);
+    });
+  }
   const applySoftContact = createSoftContact(spec.soft_contact, placed);
-  const drawPair = pairView(spec.body_interaction, placed, fps);
+  const isLocomotion = Boolean(spec.body_interaction?.locomotion || spec.body_interaction?.track?.schema === 2);
+  const drawLocomotion = isLocomotion ? locomotionView(spec.body_interaction, placed, fps) : null;
+  const locomotionActors = new Set(drawLocomotion ? (spec.body_interaction?.actors ?? []) : []);
+  const drawPair = isLocomotion ? null : pairView(spec.body_interaction, placed, fps);
   let pairState;
   const fall = spec.fall;
   const falling = fall?.track && placed.get(fall.actor).object;
@@ -534,7 +595,7 @@ export function buildScene(spec) {
       const quaternion=new THREE.Quaternion().fromArray(a,k+3).normalize().slerp(new THREE.Quaternion().fromArray(b,k+3).normalize(),u);
       return {name,position:position.toArray(),quaternion:quaternion.toArray()};
     });
-    applySegmentPoses(falling,segments);
+    applySegmentPoses(falling, segments, poses[0]);
     fallState={phase:fall.track.outcome==='step'?'step':'dynamic',seconds:t,pelvis:segments[0].position,...floorPatch.solve()};
   }
   let softContactState;
@@ -543,23 +604,19 @@ export function buildScene(spec) {
   const objectFrameAt = (id, source) => Object.hasOwn(objectSpeedWindows, id)
     ? sourceFrameAt(source, fps, objectSpeedWindows[id]) : source;
   const up = new THREE.Vector3(0, 1, 0);
-  const cameraKey = spec.active_camera ? 'camera:' + spec.active_camera : 'camera';
-  const choreography = createChoreography(spec, placed, cameraKey);
+  const choreography = createChoreography(spec, placed, cameraKey, directed);
   let cameraPose;
-  let cameraCurve, cameraRoute, cameraPath, cameraAim, cameraLift;
   function routeCamera(path) {
-    cameraPath = path;
-    cameraCurve = path?.interpolation === 'bezier' ? path : undefined;
-    cameraRoute = cameraCurve ? undefined : path?.keyframes;
-    cameraAim = path?.aim === 'path' ? { yaw: (path.aim_yaw ?? 0) * TO_RADIANS, pitch: (path.aim_pitch ?? 0) * TO_RADIANS } : undefined;
-    // Height cues (Y) on the anchors. Legacy routes have none and keep exactly the authored height.
-    cameraLift = Boolean(path?.keyframes?.some(key => key.height_offset));
+    const cameraCurve = path?.interpolation === 'bezier' ? path : undefined;
+    const cameraRoute = cameraCurve ? undefined : path?.keyframes;
+    const cameraAim = path?.aim === 'path' ? { yaw: (path.aim_yaw ?? 0) * TO_RADIANS, pitch: (path.aim_pitch ?? 0) * TO_RADIANS } : undefined;
+    const cameraLift = Boolean(path?.keyframes?.some(key => key.height_offset));
+    return { cameraPath: path, cameraCurve, cameraRoute, cameraAim, cameraLift };
   }
-  routeCamera(spec.ground_paths?.[cameraKey]);
 
   const motion = new Map();
   const motionDrafts = new Map();
-  const poseEvents = spec.pose_events ?? {};
+  const poseEvents = continuedPoseEvents(spec);
   const poseObjectIds = Object.keys(poseEvents);
   const poseDrafts = new Map();
   const publishedImpacts = spec.impact_poses;
@@ -581,7 +638,7 @@ export function buildScene(spec) {
 
   function setPoseDraft(id, pose) {
     const item = placed.get(id);
-    if (!item || animated.has(id) || motion.has(id)) return false;
+    if (directed || exitPlayer?.owns(id) || !item || animated.has(id) || motion.has(id)) return false;
     if (!pose) {
       poseDrafts.delete(id);
       if (!poseEvents[id]) setPropDraft(id, null);
@@ -698,7 +755,7 @@ export function buildScene(spec) {
   }
 
   function setMotionDraft(id, correction) {
-    if (!placed.has(id)) return false;
+    if (directed || exitPlayer?.owns(id) || !placed.has(id)) return false;
     if (!correction) {
       motionDrafts.delete(id);
       rebuildMotion(id);
@@ -725,10 +782,14 @@ export function buildScene(spec) {
 
   const walkStates = new Map();
   const capturedWalks = [...placed.values()].filter(({entry}) => entry.captured_walk?.length);
-  function draw(frame) {
+  function evaluateWorld(sourceFrame, actorFrame) {
+    counts.world++;
     if(falling) {floorPatch.reset();restoreBodyState(falling,restBody);}
+    drawLocomotion?.reset();
     wheelTravel.clear();
-    const sourceFrame = sourceFrameAt(frame, fps, speedWindows);
+    const locomotionFrame = drawLocomotion
+      ? Math.min(1 + contactTime(spec.body_interaction, sourceFrame, fps) * fps, 1 + spec.body_interaction.at * fps)
+      : sourceFrame;
     choreography.resetObjects();
     const at = roundSource(sourceFrame);
     for (const id of poseObjectIds) drawPose(id, at);
@@ -736,7 +797,7 @@ export function buildScene(spec) {
       if (!Object.hasOwn(poseEvents, id)) drawPose(id, at);
     }
     for (const { entry, object, track, axles, smooth, groundAt, groundCurve, redirects, walker, walkTrack, phase } of animated.values()) {
-      const objectFrame = objectFrameAt(entry.id, sourceFrame);
+      const objectFrame = locomotionActors.has(entry.id) ? locomotionFrame : objectFrameAt(entry.id, sourceFrame);
       const pose = frameAt(track, objectFrame, smooth);
       object.position.copy(vector(pose.location));
       // On a curve the wheels turn by the real distance along it (the heading stays as directed; see Chamada 02).
@@ -777,13 +838,14 @@ export function buildScene(spec) {
       }
     }
     for (const { entry, object } of placed.values()) {
-      if (entry.kind !== 'actor' || animated.has(entry.id)) continue;
+      if (entry.kind !== 'actor' || directed || animated.has(entry.id)) continue;
       const actor = object.children.find(child => child.userData.updateUniversal);
       actor?.userData.updateUniversal(0, 0, false, entry.actor?.gait ?? 'walk', (sourceFrame - 1) / fps);
     }
     for (const {entry,object} of capturedWalks) {
       const samples = entry.captured_walk;
-      const i = THREE.MathUtils.clamp(objectFrameAt(entry.id,sourceFrame)-1,0,samples.length-1);
+      const walkFrame = locomotionActors.has(entry.id) ? locomotionFrame : objectFrameAt(entry.id, sourceFrame);
+      const i = THREE.MathUtils.clamp(walkFrame - 1, 0, samples.length - 1);
       const distance = THREE.MathUtils.lerp(samples[Math.floor(i)][0],samples[Math.ceil(i)][0],i-Math.floor(i));
       const moving = samples[Math.round(i)][1];
       walkStates.set(entry.id,[distance,moving]);
@@ -806,8 +868,28 @@ export function buildScene(spec) {
     }
     if (applySoftContact) softContactState = applySoftContact(contactTime(spec.soft_contact, sourceFrame, fps));
     choreography.applyObjects(sourceFrame);
+    for (const [id, { object, walker, sample, act }] of samplers) {
+      if (cut && directedStates.get(id)?.sourceFrame === actorFrame) continue;
+      const state = sample(actorFrame, object.scale.x);
+      counts.actors++;
+      const { pose, distance, phase, moving, gait, seconds } = state;
+      object.position.copy(vector(pose.location));
+      rotateObject(object, pose);
+      walkStates.set(id, [distance, moving]);
+      // The seat supplies the base pose and leg IK, including standing idle.
+      // Apply the upper layer once, after that pose and before camera reuse.
+      if (id === seat?.id) exitPlayer.draw(actorFrame);
+      else if (!['body', 'dance'].includes(state.performance?.channel)) {
+        if (state.transition) walker.userData.updateWalk(distance, phase, moving, gait, seconds, state.transition);
+        else walker.userData.updateWalk(distance, phase, moving, gait, seconds);
+      }
+      act?.(state);
+      directedStates.set(id, state);
+    }
     if (drawPair) pairState = drawPair(sourceFrame);
+    if (drawLocomotion) pairState = drawLocomotion.draw(sourceFrame, walkStates);
     if(falling) drawFall(sourceFrame);
+    if (!directed) exitPlayer?.draw(sourceFrame);
     for (const { entry, object } of placed.values()) {
       const action = entry.actor?.seated_action;
       if (action) {
@@ -815,9 +897,36 @@ export function buildScene(spec) {
         actor?.userData.updateSeatedAction((sourceFrame - 1) / fps, placed.get(action.prop)?.object);
       }
     }
+  }
+
+  function draw(frame, key = cameraKey) {
+    if (!directed) key = cameraKey;
+    if (!cameras.has(key)) throw Error('Câmera inexistente: ' + key);
+    const sourceFrame = directed ? worldFrame(spec, frame) : sourceFrameAt(frame, fps, speedWindows);
+    // Map the original clock before rounding, even on fractional seeks.
+    const actorFrame = cut ? performanceFrame(cut, frame) : sourceFrame;
+    // The live scene is a one-state cache. A seek away replaces it. Reading any
+    // number of cameras or holding a freeze never advances the mixer.
+    if (!directed || evaluated?.revision !== revision || evaluated.sourceFrame !== sourceFrame || evaluated.actorFrame !== actorFrame) {
+      evaluated = undefined;
+      if (directed && captureWorld) {
+        captureWorld(placed, sourceFrame, actorFrame, () => evaluateWorld(sourceFrame, actorFrame));
+      } else evaluateWorld(sourceFrame, actorFrame);
+      if (directed) evaluated = { revision, sourceFrame, actorFrame };
+    }
+    // Coverage is editorial. A freeze can enter a screen requirement while
+    // the body stays on the exact same source sample.
+    if (directed) evaluated.screenFrame = frame;
+    return readCamera(key, sourceFrame);
+  }
+
+  function readCamera(key, sourceFrame) {
+    counts.cameras++;
+    const { track, orbit, interpolation, move, cameraAim, cameraPath, cameraCurve, cameraRoute, cameraLift } = cameras.get(key);
     const shot = { ...frameAt(track, sourceFrame, interpolation === 'smooth') };
     const target = vector(shot.target);
     const cameraPosition = vector(shot.location);
+    if (move) shot.lens = move(sourceFrame, cameraPosition, target, shot.lens);
     if (orbit && frames > 1) {
       const progress = THREE.MathUtils.clamp((sourceFrame - 1) / (frames - 1), 0, 1);
       cameraPosition.sub(target).applyAxisAngle(up, progress * orbit).add(target);
@@ -850,7 +959,7 @@ export function buildScene(spec) {
       cameraPosition.z = -position[1];
       cameraPosition.y += lift;
     }
-    const overlay = choreography.cameraPose(sourceFrame);
+    const overlay = choreography.cameraPose(sourceFrame, key);
     if (overlay.location) cameraPosition.copy(vector(overlay.location));
     if (overlay.look_at) target.copy(vector(overlay.look_at));
     if (overlay.lens != null) shot.lens = overlay.lens;
@@ -864,8 +973,10 @@ export function buildScene(spec) {
     camera.lookAt(target);
     camera.rotateZ(shot.roll * TO_RADIANS);
     if (camera.getFocalLength() !== shot.lens) camera.setFocalLength(shot.lens);
-    sunlight.target.position.copy(target);
-    sunlight.position.copy(target).add(offset);
+    if (!directed && legacy) {
+      legacy.sunlight.target.position.copy(target);
+      legacy.sunlight.position.copy(target).add(legacy.offset);
+    }
     cameraPose = { location: [cameraPosition.x, -cameraPosition.z, cameraPosition.y],
       target: [target.x, -target.z, target.y], lens: shot.lens, roll: shot.roll, source_frame: sourceFrame };
     return { focus: shot.focus_distance || cameraPosition.distanceTo(target), blur: shot.depth_of_field };
@@ -875,14 +986,27 @@ export function buildScene(spec) {
   // Returns false when the target is not part of this view (a camera other than the active one).
   function setGroundPath(key, path, useRedirects = true) {
     if (key === 'camera' || key.startsWith('camera:')) {
-      if (key !== cameraKey) return false;
-      routeCamera(path ?? undefined);
+      if (!cameras.has(key) || cameras.get(key).move || (!directed && key !== cameraKey)) return false;
+      Object.assign(cameras.get(key), routeCamera(path ?? undefined));
       return true;
     }
     const id = key === 'object:camera' ? 'camera' : key;
     const item = placed.get(id);
-    if (!item || item === flying) return false;
+    if (!item || exitPlayer?.owns(id) || item === flying) return false;
+    if (directed) {
+      if (directed.get(id)?.root === 'choreography') return false;
+      path = path ? structuredClone(path) : undefined;
+      const ground_paths = { ...spec.ground_paths };
+      if (path) ground_paths[key] = path;
+      else delete ground_paths[key];
+      validateDirection({ ...spec, ground_paths });
+      spec.ground_paths = ground_paths;
+      directedStates.delete(id);
+      walkStates.delete(id);
+      revision++;
+    }
     const record = animateObject(item.entry, item.object, path ?? undefined, useRedirects);
+    if (directed?.has(id)) return true;
     if (record) animated.set(id, record);
     else {
       animated.delete(id);
@@ -910,7 +1034,7 @@ export function buildScene(spec) {
 
   function setPropDraft(id, pose) {
     const item = placed.get(id);
-    if (!item || animated.has(id)) return false;
+    if (!item || exitPlayer?.owns(id) || directed?.has(id) || animated.has(id) || spec.direction?.bindings?.some(b => b.surface === id)) return false;
     const transform = { ...item.entry, ...pose };
     item.object.position.copy(vector(transform.location ?? [0, 0, 0]));
     rotateObject(item.object, transform);
@@ -920,10 +1044,34 @@ export function buildScene(spec) {
   const routeTrack = id => (impactDraft ?? (poseDrafts.size ? null : publishedImpacts))?.vehicle_tracks?.[id];
   draw(1);
   return { scene, camera, draw, setGroundPath, cameraKey, width, height, fps, frames,
+    getEvaluationCounts: () => ({ ...counts }),
+    getExposure: () => rig?.exposure() ?? 1.03,
+    setWorldLighting(name) {
+      if (!rig) throw Error('A cena usa um preset legado.');
+      rig.select(name);
+    },
+    renderClay: render => rig ? rig.clay(render) : render(),
     getSceneObject: id => placed.get(id)?.object,
     getRouteHandover: id => routeTrack(id)?.at,
     getPairState: () => pairState,
     getFallState: () => fallState,
+    getSeatState: () => exitPlayer?.inspect(),
+    getDirectedState(id) {
+      const state = directedStates.get(id), score = directed?.get(id)?.score;
+      if (state && id === seat?.id && !state.transition) {
+        // Keep expensive skin/triangle checks out of clean playback.
+        const { frame, feet, issues } = exitPlayer.inspect();
+        for (const foot of feet) {
+          const error = issues.find(i => i.region === foot.side);
+          if (error) Object.assign(foot, { state: 'invalid', issue: error.reason });
+        }
+        state.transition = { frame, feet, issues };
+      }
+      if (!state || !score) return structuredClone(state);
+      const q = evaluated.screenFrame;
+      const coverage = score.coverage.filter(c => q >= c.interval.first && q <= c.interval.last);
+      return structuredClone({ ...state, coverage });
+    },
     getWalkState: id => walkStates.get(id)?.slice(),
     getRouteTrack: routeTrack,
     getWheelTravel: id => wheelTravel.get(id) ?? 0,
@@ -932,6 +1080,9 @@ export function buildScene(spec) {
       return redirect ? [redirect.at, ...redirect.segments.map(segment => segment.to.frame)] : [];
     },
     getRoutePosition(id, frame) {
+      const actor = samplers.get(id);
+      if (actor) return actor.sample(cut ? performanceFrame(cut, frame) : worldFrame(spec, frame),
+        actor.object.scale.x).pose.location.slice(0, 2);
       const source = sourceFrameAt(frame, fps, speedWindows);
       const physical = sampleImpactTrack(routeTrack(id), roundSource(source));
       if (physical) {
@@ -945,7 +1096,7 @@ export function buildScene(spec) {
       return (record && sampleRedirect(record.redirects, objectFrame)?.position) ?? originalPosition(id, objectFrame)?.slice(0, 2);
     },
     pickSceneObject, setPropDraft, setMotionDraft, setPoseDraft,
-    setImpactDraft(track) { impactDraft = track; },
+    setImpactDraft(track) { if (!directed) impactDraft = track; },
     getPosePosition(id, frame) {
       const at = sourceMoment(frame);
       const pose = poseAt(id, at);
@@ -991,14 +1142,14 @@ export function buildScene(spec) {
     getCameraPose: () => structuredClone(cameraPose) };
 }
 
-export function createScene(canvas, spec, {mask=false, profile=false}={}) {
-  const view = buildScene(spec);
+export function createScene(canvas, spec, {mask=false, profile=false, captureWorld}={}) {
+  const view = buildScene(spec, undefined, true, captureWorld);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mask, preserveDrawingBuffer: true });
   renderer.setSize(view.width, view.height, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.03;
+  renderer.toneMappingExposure = view.getExposure();
 
   let composer;
   let bokeh;
@@ -1007,7 +1158,8 @@ export function createScene(canvas, spec, {mask=false, profile=false}={}) {
   const passes = inspectionPasses(view,spec,renderer);
   let legend;
   const clayPreview = createClayPreview(view.scene);
-  let mode = 'color', currentFrame = 1;
+  let mode = 'color', currentFrame = 1, currentCamera;
+  let rendered = false, blur;
   let selection;
   let selectedObject;
 
@@ -1046,10 +1198,17 @@ export function createScene(canvas, spec, {mask=false, profile=false}={}) {
     bokeh.uniforms.maxblur.value = 0.028 * blur;
     composer.render(0);
   }
-  function draw(frame) {
+  function pose(frame, key) {
+    const options = view.draw(frame, key);
+    rendered = false;
+    blur = options.blur;
     currentFrame = frame;
+    currentCamera = key;
+    return options;
+  }
+  function draw(frame, key) {
     const begin = profile && performance.now();
-    const options = view.draw(frame);
+    const options = pose(frame, key);
     if (profile) window.lowPolyTiming = {evaluation:performance.now()-begin};
     legend = undefined;
     if (selection) {
@@ -1057,12 +1216,16 @@ export function createScene(canvas, spec, {mask=false, profile=false}={}) {
       if (selection.visible) selection.update();
     }
     if (mode === 'depth') depthPass.render();
-    else if (mode === 'clay') clayPreview.render(() => renderBeauty(options));
+    else if (mode === 'clay') view.renderClay(() => clayPreview.render(() => renderBeauty(options)));
     else if (mode === 'color') renderBeauty(options);
     else legend = passes.render(mode, () => renderBeauty(options));
+    rendered = (mode === 'color' || mode === 'clay') && !selection?.visible;
   }
   draw(1);
+  let disposed = false;
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     bokeh?.dispose();
     output?.dispose();
     composer?.dispose();
@@ -1071,14 +1234,34 @@ export function createScene(canvas, spec, {mask=false, profile=false}={}) {
       selection.removeFromParent();
       selection.dispose();
     }
+    // Shared within the view: dispose each shadow, skeleton and mesh resource once.
+    const resources = new Set();
+    view.scene.traverse(node => {
+      if (node.isLight || node.isInstancedMesh) resources.add(node);
+      if (node.isSkinnedMesh) resources.add(node.skeleton);
+      if (node.isMesh) resources.add(node.geometry);
+      if (node.material) for (const m of [node.material].flat()) resources.add(m);
+    });
+    for (const resource of resources) resource.dispose();
     renderer.dispose();
   }
   // pose(frame) moves the scene without rendering, for the path editor's plan view.
-  return { ...view, pose: view.draw, renderer, draw, dispose, setPropSelection, setMotionGuide,
+  return { ...view, pose, renderer, draw, dispose, setPropSelection, setMotionGuide,
+    setWorldLighting(name) {
+      view.setWorldLighting(name);
+      renderer.toneMappingExposure = view.getExposure();
+      draw(currentFrame, currentCamera);
+    },
+    readGestureVisibility(rules, options) {
+      const camera = spec.direction ? currentCamera ?? view.cameraKey : view.cameraKey;
+      return readGestureFrame(view, spec, renderer.domElement, rules, {
+        frame: currentFrame, camera, rendered: rendered && !disposed && !renderer.getContext().isContextLost(), blur, mode,
+      }, options);
+    },
     getLegend: () => legend,
-    setViewMode(value) { if (!['color','clay','depth','ids','regions','wire','clean'].includes(value)) throw new TypeError('Passe inválido.'); mode = value; draw(currentFrame); return mode; },
+    setViewMode(value) { if (!['color','clay','depth','ids','regions','wire','clean'].includes(value)) throw new TypeError('Passe inválido.'); mode = value; draw(currentFrame, currentCamera); return mode; },
     getViewMode: () => mode,
-    setDepthSettings(value) { const settings = depthPass.setSettings(value); if (mode === 'depth') draw(currentFrame); return settings; },
+    setDepthSettings(value) { const settings = depthPass.setSettings(value); if (mode === 'depth') draw(currentFrame, currentCamera); return settings; },
     getDepthSettings: depthPass.getSettings,
     readDepth16(frame) { if (frame !== undefined) draw(frame); return depthPass.readDepth16(); },
   };

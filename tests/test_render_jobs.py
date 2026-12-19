@@ -218,3 +218,23 @@ print(json.dumps(JobStore(Path(sys.argv[1])).start(Path(sys.argv[2]),{**json.loa
         with patch.object(render_jobs,"HEARTBEAT_SECONDS",.05):
             execute_job(self.workspace,self.revision,first["job_id"],runner)
         self.assertEqual(self.store.get(self.revision,first["job_id"])["status"],"succeeded")
+
+
+def test_temporary_render_expiry_is_per_job_and_stops_running_worker():
+    store = render_jobs.TemporaryJobs(lifetime=60)
+    def waiting(job):
+        job.stop.wait(10)
+        job.checkpoint()
+    try:
+        a = store.start("a","p","check",lambda _: None,waiting)
+        b = store.start("a","p","check",lambda _: None,lambda _: {"ok":True})
+        assert b.done.wait(2)
+        a.deadline = time.monotonic()
+        with unittest.TestCase().assertRaises(ValueError):
+            store.get("a","p",a.job_id)
+        assert a.done.wait(2) and not a.root.exists()
+        assert b.status == "succeeded" and b.root.is_dir()
+        assert store.get("a","p",b.job_id) is b
+    finally:
+        store.shutdown()
+    assert not b.root.exists()

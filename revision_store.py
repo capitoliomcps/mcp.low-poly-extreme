@@ -17,6 +17,7 @@ added with ``attach`` and are the only files that may be replaced.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -74,6 +75,10 @@ class UnknownRevision(RevisionStoreError, LookupError):
 
 
 class ImmutableRevision(RevisionStoreError):
+    pass
+
+
+class InvalidHistory(RevisionStoreError):
     pass
 
 
@@ -144,6 +149,7 @@ class _Blob:
     codec: str | None = None  # None: content goes to objects/; else it is stored in the database with this codec
     payload: bytes | None = None
     parts: tuple["_Blob", ...] | None = None  # codec "parts": content is the concatenation of these blobs
+    on_disk: bool = False  # observed during preparation, before a concurrent gc could remove it
 
 
 def _now() -> str:
@@ -241,36 +247,65 @@ CREATE INDEX IF NOT EXISTS files_by_blob ON files (sha256)
 
 
 class RevisionStore:
-    def __init__(self, root: Path | str, *, inline_limit: int = INLINE_LIMIT):
+    def __init__(self, root: Path | str, *, inline_limit: int = INLINE_LIMIT, create: bool = True):
         self.root = Path(root).expanduser().resolve()
         self.db_path = self.root / "history.sqlite3"
         self.objects = self.root / "objects"
         self.inline_limit = inline_limit
-        self.objects.mkdir(parents=True, exist_ok=True)
-        con = self._connect()
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
+        # Serialize first open only. A second initializer must wait for the
+        # first one's schema, never mistake the transient zero-length file for loss.
+        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            con.execute("PRAGMA journal_mode=WAL")  # persistent; readers never block the writer
-            con.execute("BEGIN IMMEDIATE")
-            if con.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
-                raise RevisionStoreError("Histórico criado por uma versão mais nova do módulo.")
-            for statement in SCHEMA.split(";"):
-                con.execute(statement)
-            con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-            con.execute("COMMIT")
-        except BaseException:
-            if con.in_transaction:
-                con.execute("ROLLBACK")
-            raise
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            new = create and not any(self.root.iterdir())
+            if new:
+                self.objects.mkdir()
+            con = self._connect(initialize=new)
+            try:
+                if new:
+                    con.execute("PRAGMA journal_mode=WAL")
+                # Preserve the ordinary writer's additive schema setup. Reopening
+                # an intact history must not rewrite the version on every restart.
+                if new or (create and not con.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='blob_parts'").fetchone()):
+                    con.execute("BEGIN IMMEDIATE")
+                    for statement in SCHEMA.split(";"):
+                        con.execute(statement)
+                    con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                    con.execute("COMMIT")
+            finally:
+                con.close()  # rolls back an interrupted initialization
         finally:
-            con.close()
+            os.close(fd)
 
     # ---------------------------------------------------------------- plumbing
-    def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)  # autocommit; we issue BEGIN ourselves
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA foreign_keys=ON")
-        con.execute("PRAGMA synchronous=FULL")
-        return con
+    def _connect(self, *, initialize=False) -> sqlite3.Connection:
+        # Recheck even on a cached store. mode=rw prevents a missing index
+        # from being recreated between the filesystem check and sqlite3_open.
+        if not initialize:
+            if (self.db_path.is_symlink() or not self.db_path.is_file() or
+                    self.db_path.stat().st_size < 100 or not _real_dir(self.objects)):
+                raise InvalidHistory("Histórico compacto incompleto. Confira o índice e os objetos.")
+        mode = "rwc" if initialize else "rw"
+        con = sqlite3.connect(self.db_path.as_uri() + "?mode=" + mode, uri=True, timeout=30, isolation_level=None)
+        try:
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA foreign_keys=ON")
+            con.execute("PRAGMA synchronous=FULL")
+            if not initialize:
+                if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                    raise InvalidHistory("Versão incompatível do histórico compacto.")
+                if con.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN "
+                               "('revisions','files','scenes','blobs')").fetchone()[0] != 4:
+                    raise CorruptRevision("Índice de revisões incompleto.")
+            return con
+        except BaseException as exc:
+            con.close()
+            if getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+                raise InvalidHistory("Índice de revisões inválido.") from exc
+            raise
 
     @contextmanager
     def _transaction(self, write: bool) -> Iterator[sqlite3.Connection]:
@@ -289,7 +324,7 @@ class RevisionStore:
     def _object(self, sha256: str) -> Path:
         return self.objects / sha256[:2] / sha256[2:]
 
-    def _write_object(self, chunks) -> tuple[str, int]:
+    def _write_object(self, chunks, blob: _Blob) -> None:
         """Stream content into objects/ (once). Safe to repeat and to race: tmp file, fsync, atomic rename."""
         tmp_dir = self.objects / ".tmp"
         tmp_dir.mkdir(exist_ok=True)
@@ -303,20 +338,18 @@ class RevisionStore:
                     out.write(chunk)
                 out.flush()
                 os.fsync(out.fileno())
-            final = self._object(digest.hexdigest())
-            if final.is_file() and final.stat().st_size == size:
-                os.unlink(tmp_name)
-            else:
-                final.parent.mkdir(exist_ok=True)
-                os.replace(tmp_name, final)
+            if digest.hexdigest() != blob.sha256 or size != blob.size:
+                raise RevisionStoreError("O arquivo de origem mudou durante a gravação.")
+            final = self._object(blob.sha256)
+            final.parent.mkdir(exist_ok=True)
+            os.replace(tmp_name, final)
         except BaseException:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
             raise
-        return digest.hexdigest(), size
 
     def _ingest(self, source: bytes | Path, path: str | None = None) -> _Blob:
-        """Hash the content and place it: compressed in the database when small, in objects/ when large.
+        """Prepare content without replacing, repairing or materializing any shared object.
 
         An ``.html`` page with the build-preview layout is split into head | data | tail first, so the bundle that
         every revision repeats is stored once.
@@ -339,11 +372,10 @@ class RevisionStore:
             codec, payload = ("zlib", packed) if len(packed) < len(raw) else ("raw", raw)
             return _Blob(hashlib.sha256(raw).hexdigest(), len(raw), source, codec, payload)
         if raw is not None:
-            sha, size = self._write_object([raw])
+            digest, size = hashlib.sha256(raw).hexdigest(), len(raw)
         else:
-            with open(source, "rb") as handle:
-                sha, size = self._write_object(iter(lambda: handle.read(CHUNK), b""))
-        return _Blob(sha, size, source)
+            digest = _sha256_file(source)
+        return _Blob(digest, size, source, on_disk=self._object(digest).is_file())
 
     def _prepare(self, files: Mapping[str, bytes | Path]) -> dict[str, _Blob]:
         if not files:
@@ -359,42 +391,76 @@ class RevisionStore:
         return prepared
 
     def _ensure_blobs(self, con: sqlite3.Connection, blobs: Mapping[str, _Blob]) -> None:
-        """Inside the write lock: gc cannot run now, so what exists stays. Restore whatever gc removed before we got here."""
-        for blob in {b.sha256: b for b in blobs.values()}.values():
-            self._ensure_blob(con, blob)
+        """Validate the stored representation under BEGIN IMMEDIATE, before moving the head.
 
-    def _ensure_blob(self, con: sqlite3.Connection, blob: _Blob) -> None:
-        row = con.execute("SELECT codec FROM blobs WHERE sha256=?", (blob.sha256,)).fetchone()
-        if blob.parts is not None:
-            for part in blob.parts:
-                self._ensure_blob(con, part)
-            if row is None:
-                con.execute("INSERT INTO blobs (sha256, size, created_at, codec, data) VALUES (?, ?, ?, 'parts', x'')",
-                            (blob.sha256, blob.size, time.time()))
-                con.executemany("INSERT INTO blob_parts VALUES (?, ?, ?, ?)",
-                                [(blob.sha256, index, part.sha256, part.size) for index, part in enumerate(blob.parts)])
+        The same bytes can arrive as a whole file or HTML parts, with a different
+        inline limit. Only the existing row determines how readers will open them.
+        """
+        pending = {}
+        for blob in {b.sha256: b for b in blobs.values()}.values():
+            self._ensure_blob(con, blob, pending)
+        # Leave no new objects on a rejected reuse. GC holds the same write lock.
+        for blob in pending.values():
+            if _is_bytes(blob.source):
+                self._write_object([blob.source], blob)
+            else:
+                with open(blob.source, "rb") as handle:
+                    self._write_object(iter(lambda: handle.read(CHUNK), b""), blob)
+
+    def _ensure_blob(self, con, blob, pending, *, part=False):
+        row = con.execute("SELECT size, codec FROM blobs WHERE sha256=?", (blob.sha256,)).fetchone()
+        # Match gc's live set across all revisions, including historical and
+        # derived files. A part is live only while its parent page is referenced.
+        if row is None and con.execute(
+                "SELECT 1 FROM files WHERE sha256=? UNION ALL "
+                "SELECT 1 FROM blob_parts p JOIN files f ON f.sha256=p.parent_sha256 "
+                "WHERE p.part_sha256=? LIMIT 1", (blob.sha256, blob.sha256)).fetchone():
+            raise CorruptRevision("Conteúdo ausente em revisão publicada.")
+        if row is not None:
+            if row["size"] != blob.size or (part and row["codec"] == "parts"):
+                raise CorruptRevision("Representação de conteúdo incompatível.")
+            if row["codec"] is not None:
+                entry = FileEntry("conteúdo compartilhado", blob.sha256, blob.size, "core")
+                # A replaced page can outlive a collected piece. Reuse the
+                # supplied piece only through the same live-reference guard.
+                if row["codec"] == "parts" and blob.parts:
+                    missing = {r[0] for r in con.execute(
+                        "SELECT p.part_sha256 FROM blob_parts p LEFT JOIN blobs b ON b.sha256=p.part_sha256 "
+                        "WHERE p.parent_sha256=? AND b.sha256 IS NULL", (blob.sha256,))}
+                    for piece in blob.parts:
+                        if piece.sha256 in missing:
+                            self._ensure_blob(con, piece, pending, part=True)
+                candidates = {p.sha256: p for p in blob.parts or () if p.on_disk or p.sha256 in pending}
+                data = self._content(con, entry, restore=candidates, pending=pending)
+                if len(data) != blob.size or hashlib.sha256(data).hexdigest() != blob.sha256:
+                    raise CorruptRevision("Conteúdo compartilhado alterado.")
+                return
+        elif blob.parts is not None:
+            for piece in blob.parts:
+                self._ensure_blob(con, piece, pending, part=True)
+            con.execute("INSERT INTO blobs (sha256, size, created_at, codec, data) VALUES (?, ?, ?, 'parts', x'')",
+                        (blob.sha256, blob.size, time.time()))
+            con.executemany("INSERT INTO blob_parts VALUES (?, ?, ?, ?)",
+                            [(blob.sha256, i, p.sha256, p.size) for i, p in enumerate(blob.parts)])
             return
-        if blob.codec is not None:
-            if row is None:
-                con.execute("INSERT INTO blobs (sha256, size, created_at, codec, data) VALUES (?, ?, ?, ?, ?)",
-                            (blob.sha256, blob.size, time.time(), blob.codec, blob.payload))
+        elif blob.codec is not None:
+            con.execute("INSERT INTO blobs (sha256, size, created_at, codec, data) VALUES (?, ?, ?, ?, ?)",
+                        (blob.sha256, blob.size, time.time(), blob.codec, blob.payload))
             return
+
         path = self._object(blob.sha256)
-        if not path.is_file() or path.stat().st_size != blob.size:
-            self._restore_object(blob)
+        if path.is_symlink() or path.parent.is_symlink():
+            raise CorruptRevision("Objeto inválido.")
+        if path.exists():
+            if not path.is_file() or path.stat().st_size != blob.size or _sha256_file(path) != blob.sha256:
+                raise CorruptRevision("Objeto compartilhado alterado.")
+        elif row is None or blob.on_disk:
+            pending[blob.sha256] = blob
+        elif blob.sha256 not in pending:
+            raise CorruptRevision("Objeto compartilhado ausente.")
         if row is None:
             con.execute("INSERT INTO blobs (sha256, size, created_at) VALUES (?, ?, ?)",
                         (blob.sha256, blob.size, time.time()))
-
-    def _restore_object(self, blob: _Blob) -> None:
-        raw = blob.source if _is_bytes(blob.source) else None
-        if raw is not None:
-            sha, _ = self._write_object([raw])
-        else:
-            with open(blob.source, "rb") as handle:
-                sha, _ = self._write_object(iter(lambda: handle.read(CHUNK), b""))
-        if sha != blob.sha256:
-            raise RevisionStoreError("O arquivo de origem mudou durante a gravação.")
 
     # ------------------------------------------------------------------ writes
     def commit(self, project: str, scene_id: str, revision: str, files: Mapping[str, bytes | Path], *,
@@ -505,9 +571,13 @@ class RevisionStore:
             raise UnknownRevision(f"{project}/{scene_id}/{revision} não existe.")
         return found[0]
 
-    def list(self, project: str, scene_id: str | None = None) -> list[RevisionRecord]:
+    def list(self, project: str, scene_id: str | None = None, *, reject_orphans=False) -> list[RevisionRecord]:
         """Oldest first (created_at, then insertion order)."""
         with self._transaction(write=False) as con:
+            if reject_orphans and con.execute(
+                    "SELECT 1 FROM files f LEFT JOIN revisions r USING (project, scene_id, revision) "
+                    "WHERE f.project=? AND r.revision IS NULL LIMIT 1", (project,)).fetchone():
+                raise CorruptRevision("Há arquivos sem revisão correspondente.")
             if scene_id is None:
                 return self._records(con, "project=?", (project,))
             return self._records(con, "project=? AND scene_id=?", (project, scene_id))
@@ -529,14 +599,20 @@ class RevisionStore:
 
     @staticmethod
     def _decode(row: sqlite3.Row, label: str) -> bytes:
+        data = row["data"]
+        if not isinstance(data, bytes):
+            raise CorruptRevision(f"Conteúdo binário inválido em {label}.")
         try:
-            return zlib.decompress(row["data"]) if row["codec"] == "zlib" else bytes(row["data"])
+            return zlib.decompress(data) if row["codec"] == "zlib" else data
         except zlib.error as exc:
             raise CorruptRevision(f"Conteúdo ilegível em {label}.") from exc
 
-    def _content(self, con: sqlite3.Connection, entry: FileEntry) -> bytes | None:
+    def _content(self, con: sqlite3.Connection, entry: FileEntry, *, restore=None, pending=None) -> bytes | None:
         """Original bytes of a small or split file; None when it is a single large object in objects/ (stream it)."""
-        row = con.execute("SELECT codec, data FROM blobs WHERE sha256=?", (entry.sha256,)).fetchone()
+        # SQLite accepts TEXT even in a BLOB column. Avoid decoding invalid
+        # UTF-8 in the driver before _decode can report the storage error.
+        query = "SELECT codec, size, CASE WHEN typeof(data)='blob' THEN data END AS data FROM blobs WHERE sha256=?"
+        row = con.execute(query, (entry.sha256,)).fetchone()
         if row is None:
             raise CorruptRevision(f"Conteúdo ausente para {entry.path}.")
         if row["codec"] is None:
@@ -544,18 +620,30 @@ class RevisionStore:
         if row["codec"] != "parts":
             return self._decode(row, entry.path)
         pieces = []
-        for part in con.execute("SELECT part_sha256, size FROM blob_parts WHERE parent_sha256=? ORDER BY idx",
+        for part in con.execute("SELECT idx, part_sha256, size FROM blob_parts WHERE parent_sha256=? ORDER BY idx",
                                 (entry.sha256,)):
-            row = con.execute("SELECT codec, data FROM blobs WHERE sha256=?", (part["part_sha256"],)).fetchone()
+            digest = part["part_sha256"]
+            row = con.execute(query, (digest,)).fetchone()
             if row is None:
                 raise CorruptRevision(f"Parte ausente em {entry.path}.")
+            if part["idx"] != len(pieces) or row["size"] != part["size"] or row["codec"] == "parts":
+                raise CorruptRevision(f"Encadeamento inválido em {entry.path}.")
             if row["codec"] is not None:
-                pieces.append(self._decode(row, entry.path))
-                continue
-            try:
-                pieces.append(self._object(part["part_sha256"]).read_bytes())
-            except FileNotFoundError as exc:
-                raise CorruptRevision(f"Parte ausente em {entry.path}.") from exc
+                data = self._decode(row, entry.path)
+            else:
+                path = self._object(digest)
+                if path.is_symlink() or path.parent.is_symlink():
+                    raise CorruptRevision(f"Objeto inválido em {entry.path}.")
+                try:
+                    data = path.read_bytes()
+                except FileNotFoundError as exc:
+                    if not restore or digest not in restore:
+                        raise CorruptRevision(f"Parte ausente em {entry.path}.") from exc
+                    pending[digest] = restore[digest]
+                    data = restore[digest].source  # HTML pieces are immutable bytes
+            if len(data) != part["size"] or hashlib.sha256(data).hexdigest() != digest:
+                raise CorruptRevision(f"Parte alterada em {entry.path}.")
+            pieces.append(data)
         return b"".join(pieces)
 
     def read_file(self, project: str, scene_id: str, revision: str, path: str) -> bytes:
@@ -677,9 +765,9 @@ class RevisionStore:
     def gc(self, *, grace_seconds: float = 3600, dry_run: bool = True) -> GcReport:
         """Delete content no revision references. Dry run unless told otherwise.
 
-        Safe against concurrent commits and reads: it holds the write lock for the whole sweep; a commit that already
-        wrote an object but has not yet taken the lock finds it missing and restores it; readers see a snapshot and
-        retry once. Content younger than ``grace_seconds`` is kept (objects of an unfinished commit, content that
+        Safe against concurrent commits and reads: it holds the write lock for the whole sweep; a commit that observed
+        an object before taking the lock can restore it from its checked source. Readers retry once.
+        Content younger than ``grace_seconds`` is kept (objects of an unfinished commit, content that
         a replace has just unreferenced).
         """
         report, cutoff = GcReport(dry_run=dry_run), time.time() - grace_seconds
@@ -852,6 +940,72 @@ class RevisionStore:
             report.updated.append(label)
         else:
             report.skipped.append(label)
+
+
+class _PlanningSnapshot(RevisionStore):
+    """Reuse the history queries on a detached database, without initializing a store."""
+
+    def __init__(self, root: Path, connection: sqlite3.Connection):
+        self.root = root
+        self.objects = root / "objects"
+        self.connection = connection
+
+    def _prepare(self, files):
+        # commit/attach normally prepare large files before acquiring the write transaction.
+        raise RevisionStoreError("Consulta de planejamento somente para leitura.")
+
+    @contextmanager
+    def _transaction(self, write: bool):
+        if write:
+            raise RevisionStoreError("Consulta de planejamento somente para leitura.")
+        yield self.connection
+
+
+@contextmanager
+def planning_snapshot(root: Path):
+    """Even SQLite mode=ro can create -wal and -shm files on a cold WAL database.
+
+    Only copy a checkpointed database. Never ignore an active writer or open the
+    live database as immutable. Large content objects stay outside the snapshot.
+    """
+    path = root / "history.sqlite3"
+
+    def fingerprint():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not _real_dir(root / "objects"):
+            raise RevisionStoreError("Histórico compacto incompleto. Confira o banco e a pasta de objetos.")
+        if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-journal")):
+            raise RevisionStoreError("Histórico em uso ou com gravação pendente. Tente novamente após o fechamento.")
+        return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    connection = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        before = fingerprint()
+        data = bytearray(path.read_bytes())
+        if before != fingerprint():
+            raise RevisionStoreError("O histórico mudou durante a leitura. Consulte a base novamente.")
+        if not hasattr(connection, "deserialize"):
+            raise RevisionStoreError("SQLite sem suporte à leitura em memória do histórico.")
+        # SQLite's in-memory pager requires rollback mode (header bytes 18/19).
+        # The only copy touched here is private and has no pending WAL frames.
+        if data[18:20] == b"\x02\x02":
+            data[18:20] = b"\x01\x01"
+        connection.deserialize(data)
+        del data
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("PRAGMA temp_store=MEMORY")
+        if connection.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            raise RevisionStoreError("Versão incompatível do histórico compacto.")
+        required = {statement.strip().replace("IF NOT EXISTS ", "") for statement in SCHEMA.split(";")}
+        actual = {row[0].strip() for row in connection.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+        if not required <= actual:
+            raise RevisionStoreError("Esquema incompleto ou incompatível do histórico compacto.")
+        yield _PlanningSnapshot(root, connection)
+    except (sqlite3.Error, OSError) as exc:
+        raise RevisionStoreError("Não foi possível consultar o histórico compacto sem gravar.") from exc
+    finally:
+        connection.close()
 
 
 def _read_regular_json(path: Path, limit: int = 16 * 1024 * 1024) -> tuple[dict, int]:

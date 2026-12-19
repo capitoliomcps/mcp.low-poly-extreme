@@ -119,6 +119,14 @@ class BoxGeometryTests(Workspace):
                                   {"id": "obstacle", "kind": "cube", "location": [0, 0, 3.8]}])
         self.assertEqual(contacts, {("tall", "obstacle")})
 
+    def test_native_landing_changes_contact_volume_without_a_path(self):
+        contacts, _ = self.check([
+            {"id": "ator", "kind": "actor", "actor": {"model": "universal_pro", "motion": "Jump_Land"}},
+            {"id": "near", "kind": "cube", "location": [0, 0, 1.5], "scale": [.1, .1, .1]},
+            {"id": "far", "kind": "cube", "location": [6, 0, 1.5], "scale": [.1, .1, .1]},
+        ], clearance=0)
+        self.assertEqual(contacts, {("ator", "near")})
+
     def test_translated_scaled_actor_is_measured_after_bone_matrices_update(self):
         contacts, _ = self.check([
             {"id": "person", "kind": "actor", "actor": {"model": "male"}, "location": [8, 4, 0],

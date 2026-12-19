@@ -1,4 +1,6 @@
 import { build } from 'esbuild';
+import { readExit } from './ual-seat.mjs';
+import { readPilot } from './ual-pilot.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +13,10 @@ export async function engine() {
       contents: [
         "export * as THREE from 'three';",
         "export { OBB } from 'three/addons/math/OBB.js';",
+        "export { auditChoreography, choreographyMoments } from './web/choreography.js';",
         "export { buildScene } from './web/scene.js';",
         "export { preloadRiders } from './web/rider.js';",
+        "export { setUniversalAssetProvider, resolveDirectedClip, createDirectedSampler } from './web/universal-characters.js';",
       ].join('\n'),
       resolveDir: root, sourcefile: 'contacts-entry.js', loader: 'js',
     },
@@ -23,7 +27,9 @@ export async function engine() {
   const file = join(folder, 'engine.mjs');
   await writeFile(file, result.outputFiles[0].text);
   try {
-    return await import(pathToFileURL(file).href);
+    const runtime = await import(pathToFileURL(file).href);
+    runtime.setUniversalAssetProvider(name => name === 'pilot' ? readPilot() : name === 'seat_exit' ? readExit() : undefined);
+    return runtime;
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

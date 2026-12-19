@@ -1,0 +1,1476 @@
+{
+  "project": "default",
+  "basis": {
+    "kind": "new",
+    "scene": {
+      "name": "ensaio-dupla",
+      "preset": "studio",
+      "appearance": "color",
+      "insertion_appearance": "color",
+      "lighting": "cinematic",
+      "palette": {
+        "terrain": "#28232a"
+      },
+      "width": 1280,
+      "height": 640,
+      "animation": {
+        "fps": 24,
+        "frames": 336
+      },
+      "camera": {
+        "location": [
+          1.6,
+          -8.1,
+          1.8
+        ],
+        "target": [
+          1.86,
+          0,
+          1.24
+        ],
+        "lens": 43
+      },
+      "cameras": [
+        {
+          "location": [
+            0.2,
+            -4.65,
+            1.56
+          ],
+          "target": [
+            4,
+            0,
+            1.69
+          ],
+          "lens": 47,
+          "id": "palco",
+          "name": "Palco",
+          "interpolation": "smooth",
+          "keyframes": [
+            {
+              "location": [
+                0.2,
+                -4.65,
+                1.56
+              ],
+              "target": [
+                4,
+                0,
+                1.69
+              ],
+              "lens": 47,
+              "frame": 2
+            },
+            {
+              "location": [
+                0.52,
+                -4.35,
+                1.6
+              ],
+              "target": [
+                4,
+                0,
+                1.69
+              ],
+              "lens": 47,
+              "frame": 36
+            }
+          ]
+        },
+        {
+          "location": [
+            2.06,
+            -1.32,
+            1.22
+          ],
+          "target": [
+            -0.23,
+            0,
+            1.12
+          ],
+          "lens": 53,
+          "id": "espectador",
+          "name": "Espectador"
+        },
+        {
+          "location": [
+            1.7,
+            -0.29,
+            1.88
+          ],
+          "target": [
+            4,
+            0,
+            1.9
+          ],
+          "lens": 69,
+          "id": "maos",
+          "name": "Mãos"
+        },
+        {
+          "location": [
+            0.64,
+            -1.22,
+            1.94
+          ],
+          "target": [
+            4,
+            0,
+            2.06
+          ],
+          "lens": 50,
+          "id": "interrupcao",
+          "name": "Interrupção",
+          "interpolation": "smooth",
+          "keyframes": [
+            {
+              "location": [
+                0.64,
+                -1.22,
+                1.94
+              ],
+              "target": [
+                4,
+                0,
+                2.06
+              ],
+              "lens": 50,
+              "frame": 73
+            },
+            {
+              "location": [
+                0.866,
+                -1.138,
+                1.94
+              ],
+              "target": [
+                4,
+                0,
+                2.06
+              ],
+              "lens": 50,
+              "frame": 120
+            }
+          ]
+        },
+        {
+          "location": [
+            1.93,
+            -3.68,
+            1.12
+          ],
+          "target": [
+            -0.08,
+            0,
+            0.99
+          ],
+          "lens": 30,
+          "id": "iniciativa",
+          "name": "Iniciativa"
+        },
+        {
+          "location": [
+            0.44,
+            -0.98,
+            1.89
+          ],
+          "target": [
+            4,
+            0,
+            2.03
+          ],
+          "lens": 52,
+          "id": "resposta",
+          "name": "Resposta"
+        },
+        {
+          "location": [
+            6,
+            -1.5,
+            2.23
+          ],
+          "target": [
+            3,
+            0,
+            2.09
+          ],
+          "lens": 42,
+          "id": "costas",
+          "name": "Dupla por trás dela"
+        },
+        {
+          "location": [
+            1.22,
+            -6.47,
+            1.62
+          ],
+          "target": [
+            1.9,
+            0,
+            1.26
+          ],
+          "lens": 36,
+          "id": "perfil",
+          "name": "Dupla de perfil",
+          "interpolation": "smooth",
+          "keyframes": [
+            {
+              "location": [
+                1.22,
+                -6.47,
+                1.62
+              ],
+              "target": [
+                1.9,
+                0,
+                1.26
+              ],
+              "lens": 36,
+              "frame": 265
+            },
+            {
+              "location": [
+                2.1,
+                -8.7,
+                2.15
+              ],
+              "target": [
+                1.9,
+                0,
+                1.26
+              ],
+              "lens": 36,
+              "frame": 336
+            }
+          ]
+        }
+      ],
+      "objects": [
+        {
+          "id": "piso",
+          "kind": "cube",
+          "location": [
+            1,
+            0,
+            -0.1
+          ],
+          "scale": [
+            14,
+            10,
+            0.1
+          ],
+          "color": "#655761"
+        },
+        {
+          "id": "palco",
+          "kind": "cube",
+          "location": [
+            4.5,
+            0,
+            0
+          ],
+          "scale": [
+            4,
+            9,
+            0.7
+          ],
+          "color": "#895134"
+        },
+        {
+          "id": "tablado",
+          "kind": "cube",
+          "location": [
+            4.5,
+            0,
+            0.7
+          ],
+          "scale": [
+            4.1,
+            9,
+            0.07
+          ],
+          "color": "#c38b59"
+        },
+        {
+          "id": "faixa",
+          "kind": "cube",
+          "location": [
+            2.485,
+            0,
+            0.53
+          ],
+          "scale": [
+            0.035,
+            9,
+            0.026
+          ],
+          "color": "#f2bd66"
+        },
+        {
+          "id": "fundo",
+          "kind": "cube",
+          "location": [
+            6.4,
+            0,
+            0.77
+          ],
+          "scale": [
+            0.15,
+            9,
+            4.8
+          ],
+          "color": "#311826"
+        },
+        {
+          "id": "prega-0",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -4.34,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-1",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -4.03,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-2",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -3.72,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-3",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -3.41,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-4",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -3.1,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-5",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -2.79,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-6",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -2.48,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-7",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -2.17,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-8",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -1.86,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-9",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -1.55,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-10",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -1.24,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-11",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -0.93,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-12",
+          "kind": "cube",
+          "location": [
+            6.24,
+            -0.62,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-13",
+          "kind": "cube",
+          "location": [
+            6.155,
+            -0.31,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-14",
+          "kind": "cube",
+          "location": [
+            6.24,
+            0.0,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-15",
+          "kind": "cube",
+          "location": [
+            6.155,
+            0.31,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-16",
+          "kind": "cube",
+          "location": [
+            6.24,
+            0.62,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-17",
+          "kind": "cube",
+          "location": [
+            6.155,
+            0.93,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-18",
+          "kind": "cube",
+          "location": [
+            6.24,
+            1.24,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-19",
+          "kind": "cube",
+          "location": [
+            6.155,
+            1.55,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-20",
+          "kind": "cube",
+          "location": [
+            6.24,
+            1.86,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-21",
+          "kind": "cube",
+          "location": [
+            6.155,
+            2.17,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-22",
+          "kind": "cube",
+          "location": [
+            6.24,
+            2.48,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-23",
+          "kind": "cube",
+          "location": [
+            6.155,
+            2.79,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-24",
+          "kind": "cube",
+          "location": [
+            6.24,
+            3.1,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-25",
+          "kind": "cube",
+          "location": [
+            6.155,
+            3.41,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-26",
+          "kind": "cube",
+          "location": [
+            6.24,
+            3.72,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "prega-27",
+          "kind": "cube",
+          "location": [
+            6.155,
+            4.03,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#862238"
+        },
+        {
+          "id": "prega-28",
+          "kind": "cube",
+          "location": [
+            6.24,
+            4.34,
+            0.77
+          ],
+          "scale": [
+            0.23,
+            0.32,
+            4.8
+          ],
+          "color": "#5f182b"
+        },
+        {
+          "id": "parede-2",
+          "kind": "cube",
+          "location": [
+            0,
+            4.55,
+            0
+          ],
+          "scale": [
+            13,
+            0.1,
+            5.6
+          ],
+          "color": "#4b394b"
+        },
+        {
+          "id": "coxia-2",
+          "kind": "cube",
+          "location": [
+            2.82,
+            4,
+            0.77
+          ],
+          "scale": [
+            0.45,
+            1,
+            4.8
+          ],
+          "color": "#851e38"
+        },
+        {
+          "id": "assento",
+          "kind": "cube",
+          "location": [
+            -0.423,
+            0.0,
+            0.382
+          ],
+          "scale": [
+            0.234,
+            0.724,
+            0.096
+          ],
+          "color": "#bd3446"
+        },
+        {
+          "id": "encosto",
+          "kind": "cube",
+          "location": [
+            -0.587,
+            0.0,
+            0.28
+          ],
+          "scale": [
+            0.094,
+            0.85,
+            0.82
+          ],
+          "color": "#90273a"
+        },
+        {
+          "id": "braco-esq",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            0.393,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "braco-dir",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            -0.393,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "base",
+          "kind": "cube",
+          "location": [
+            -0.53,
+            0.0,
+            0
+          ],
+          "scale": [
+            0.115,
+            0.705,
+            0.382
+          ],
+          "color": "#302632"
+        },
+        {
+          "id": "assento-1",
+          "kind": "cube",
+          "location": [
+            -0.423,
+            1.02,
+            0.382
+          ],
+          "scale": [
+            0.234,
+            0.724,
+            0.096
+          ],
+          "color": "#bd3446"
+        },
+        {
+          "id": "encosto-1",
+          "kind": "cube",
+          "location": [
+            -0.587,
+            1.02,
+            0.28
+          ],
+          "scale": [
+            0.094,
+            0.85,
+            0.82
+          ],
+          "color": "#90273a"
+        },
+        {
+          "id": "braco-esq-1",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            1.413,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "braco-dir-1",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            0.627,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "base-1",
+          "kind": "cube",
+          "location": [
+            -0.53,
+            1.02,
+            0
+          ],
+          "scale": [
+            0.115,
+            0.705,
+            0.382
+          ],
+          "color": "#302632"
+        },
+        {
+          "id": "assento-2",
+          "kind": "cube",
+          "location": [
+            -0.423,
+            2.04,
+            0.382
+          ],
+          "scale": [
+            0.234,
+            0.724,
+            0.096
+          ],
+          "color": "#bd3446"
+        },
+        {
+          "id": "encosto-2",
+          "kind": "cube",
+          "location": [
+            -0.587,
+            2.04,
+            0.28
+          ],
+          "scale": [
+            0.094,
+            0.85,
+            0.82
+          ],
+          "color": "#90273a"
+        },
+        {
+          "id": "braco-esq-2",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            2.433,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "braco-dir-2",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            1.647,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "base-2",
+          "kind": "cube",
+          "location": [
+            -0.53,
+            2.04,
+            0
+          ],
+          "scale": [
+            0.115,
+            0.705,
+            0.382
+          ],
+          "color": "#302632"
+        },
+        {
+          "id": "assento-3",
+          "kind": "cube",
+          "location": [
+            -0.423,
+            3.06,
+            0.382
+          ],
+          "scale": [
+            0.234,
+            0.724,
+            0.096
+          ],
+          "color": "#bd3446"
+        },
+        {
+          "id": "encosto-3",
+          "kind": "cube",
+          "location": [
+            -0.587,
+            3.06,
+            0.28
+          ],
+          "scale": [
+            0.094,
+            0.85,
+            0.82
+          ],
+          "color": "#90273a"
+        },
+        {
+          "id": "braco-esq-3",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            3.453,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "braco-dir-3",
+          "kind": "cube",
+          "location": [
+            -0.345,
+            2.667,
+            0.583
+          ],
+          "scale": [
+            0.43,
+            0.064,
+            0.055
+          ],
+          "color": "#a74a37"
+        },
+        {
+          "id": "base-3",
+          "kind": "cube",
+          "location": [
+            -0.53,
+            3.06,
+            0
+          ],
+          "scale": [
+            0.115,
+            0.705,
+            0.382
+          ],
+          "color": "#302632"
+        },
+        {
+          "id": "parede-fundo",
+          "kind": "cube",
+          "location": [
+            -3.1,
+            0,
+            0
+          ],
+          "scale": [
+            0.16,
+            9.2,
+            5.6
+          ],
+          "color": "#392839"
+        },
+        {
+          "id": "ele",
+          "kind": "actor",
+          "location": [
+            0,
+            0,
+            0
+          ],
+          "rotation_z": 0,
+          "actor": {
+            "model": "universal_pro",
+            "color": "#77b4c9",
+            "seat_exit": {
+              "clip": "ual1/Sitting_Exit:in_place:d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+              "first": 129,
+              "last": 159,
+              "seat": "assento",
+              "back": "encosto",
+              "left_arm": "braco-esq",
+              "right_arm": "braco-dir",
+              "floor": "piso"
+            }
+          }
+        },
+        {
+          "id": "ela",
+          "kind": "actor",
+          "location": [
+            4,
+            0,
+            0.77
+          ],
+          "rotation_z": 180,
+          "actor": {
+            "model": "universal_female",
+            "color": "#f6b750"
+          }
+        }
+      ]
+    }
+  },
+  "record": {
+    "request": "Em um teatro quase vazio, uma bailarina ensaia. A música falha. Ela para. Um único espectador se levanta e reproduz o movimento dela. Ela retoma a dança. Os dois permanecem separados e a música não volta. Não explique a relação entre eles.\n\nDirija em 14 segundos, sem diálogos nem letreiros, com os dois manequins UAL e o som fornecido. Proponha duas leituras por montagem, preservando a atuação e o som. Quero os filmes em Color e Clay, a 24 quadros por segundo e 1.280 × 640, com as guias por plano. Use apenas os recursos disponíveis no Extreme.",
+    "scope": "scene",
+    "brief": {
+      "action": "create",
+      "intent": "Ensaio técnico contínuo. Tornar visível quem dá o tempo depois da pane, sem resolver a relação.",
+      "requirements": [
+        "Teatro quase vazio, uma bailarina e um espectador. Ela dança, para com a falha da música, ele se levanta e repete o gesto, ela retoma.",
+        "Sem aproximação, diálogo, texto ou retorno da música. UAL, 14 s a 24 fps em 1280 × 640. Conservar atuação e som para duas montagens em Color e Clay."
+      ],
+      "assumptions": [
+        "A parada pesa na nuca. Ele pode parecer de saída antes de oferecer o pulso.",
+        "Frase de peito e braços alternados do Dance_Loop sobre pés plantados. Mesma fase anatômica na resposta, frente a frente.",
+        "Controle C com pane em Q73 e janelas do estudo. Revelar o espectador ou só as mãos dela no segundo plano."
+      ],
+      "staging": "Ela tenta conservar o ritmo, cede, escuta e procura a origem. Ele troca o apoio da poltrona pelos pés e prolonga o gesto dela. Ela responde sem deixar o palco.",
+      "form": "Recortar o corpo dourado contra cortina escura e o azul contra a plateia. Vão desocupado.",
+      "cinematography": "Luz fixa no mundo. Avanço no palco e na interrupção, corpo inteiro na iniciativa, resposta mais próxima e recuo em diagonal no fim.",
+      "change": "Criar somente uma revisão de teste com atuação, sala e vistas. Reservar as montagens para a etapa seguinte.",
+      "preserve": "Preservar modelos, cores, orientação, apoios e som de sala após a pane.",
+      "check": "Rever os 336 quadros em aberto, conferir inclinação, mãos, pés, assento, vão e contraste com e sem som."
+    }
+  },
+  "operations": [
+    {
+      "type": "event",
+      "event": {
+        "id": "frase",
+        "title": "Ensaio",
+        "participants": [
+          "object:ela"
+        ],
+        "setup_at": 0.0,
+        "at": 1.5,
+        "resolve_at": 3.5,
+        "preparation": "Ela mantém o pulso no palco.",
+        "action": "Alterna os dois braços.",
+        "aftermath": "A pane corta o tempo, o impulso se esgota."
+      }
+    },
+    {
+      "type": "event",
+      "event": {
+        "id": "escuta",
+        "title": "Pane",
+        "participants": [
+          "object:ela"
+        ],
+        "setup_at": 3.0,
+        "at": 4.416666666666667,
+        "resolve_at": 4.958333333333333,
+        "preparation": "O som de sala permanece.",
+        "action": "Ela sai da inclinação.",
+        "aftermath": "Ergue a cabeça e aguarda."
+      }
+    },
+    {
+      "type": "event",
+      "event": {
+        "id": "sair",
+        "title": "Poltrona",
+        "participants": [
+          "object:ele"
+        ],
+        "setup_at": 1.5,
+        "at": 5.333333333333333,
+        "resolve_at": 6.583333333333333,
+        "preparation": "Ele acompanha sentado.",
+        "action": "Leva o peso adiante.",
+        "aftermath": "Fica em pé sem avançar."
+      }
+    },
+    {
+      "type": "event",
+      "event": {
+        "id": "oferta",
+        "title": "Iniciativa",
+        "participants": [
+          "object:ele"
+        ],
+        "setup_at": 6.833333333333333,
+        "at": 7.416666666666667,
+        "resolve_at": 13.958333333333334,
+        "preparation": "Solta os braços.",
+        "action": "Assume a frase dela.",
+        "aftermath": "Continua no lugar."
+      }
+    },
+    {
+      "type": "event",
+      "event": {
+        "id": "retomar",
+        "title": "Retomada",
+        "participants": [
+          "object:ela"
+        ],
+        "setup_at": 8.458333333333334,
+        "at": 9.041666666666666,
+        "resolve_at": 13.958333333333334,
+        "preparation": "Ela recebe a marcação.",
+        "action": "Volta ao pulso.",
+        "aftermath": "Responde no palco até o fim."
+      }
+    },
+    {
+      "type": "perform",
+      "actor": "ela",
+      "event": "frase",
+      "clip": "ual1/Dance_Loop",
+      "interval": {
+        "first": 1,
+        "last": 84
+      },
+      "channel": "upper_body",
+      "repeat": "loop",
+      "offset_s": 0,
+      "blend_in": 0,
+      "blend_out": 12,
+      "look_up": 0
+    },
+    {
+      "type": "perform",
+      "actor": "ela",
+      "event": "escuta",
+      "clip": "ual1/Idle_Loop",
+      "interval": {
+        "first": 85,
+        "last": 119
+      },
+      "channel": "upper_body",
+      "repeat": "loop",
+      "offset_s": 1,
+      "blend_in": 12,
+      "blend_out": 13,
+      "look_up": -32
+    },
+    {
+      "type": "perform",
+      "actor": "ele",
+      "event": "oferta",
+      "clip": "ual1/Dance_Loop",
+      "interval": {
+        "first": 165,
+        "last": 336
+      },
+      "channel": "upper_body",
+      "repeat": "loop",
+      "offset_s": 0.8333333333333334,
+      "blend_in": 14,
+      "blend_out": 0,
+      "look_up": 9
+    },
+    {
+      "type": "perform",
+      "actor": "ela",
+      "event": "retomar",
+      "clip": "ual1/Dance_Loop",
+      "interval": {
+        "first": 204,
+        "last": 336
+      },
+      "channel": "upper_body",
+      "repeat": "loop",
+      "offset_s": 0.4583333333333333,
+      "blend_in": 14,
+      "blend_out": 0,
+      "look_up": 0
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "frase",
+      "camera": "camera:palco",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 1,
+        "last": 36
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ele",
+      "event": "sair",
+      "camera": "camera:espectador",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 37,
+        "last": 72
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "frase",
+      "camera": "camera:maos",
+      "anchor": "right_hand",
+      "visibility": "required",
+      "interval": {
+        "first": 37,
+        "last": 72
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "escuta",
+      "camera": "camera:interrupcao",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 107,
+        "last": 120
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ele",
+      "event": "sair",
+      "camera": "camera:iniciativa",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 129,
+        "last": 159
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ele",
+      "event": "oferta",
+      "camera": "camera:iniciativa",
+      "anchor": "right_hand",
+      "visibility": "required",
+      "interval": {
+        "first": 179,
+        "last": 197
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "retomar",
+      "camera": "camera:resposta",
+      "anchor": "right_hand",
+      "visibility": "required",
+      "interval": {
+        "first": 218,
+        "last": 228
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "frase",
+      "camera": "camera:maos",
+      "anchor": "left_hand",
+      "visibility": "required",
+      "interval": {
+        "first": 37,
+        "last": 72
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "retomar",
+      "camera": "camera:costas",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 229,
+        "last": 264
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ele",
+      "event": "oferta",
+      "camera": "camera:costas",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 229,
+        "last": 264
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ele",
+      "event": "oferta",
+      "camera": "camera:perfil",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 265,
+        "last": 336
+      }
+    },
+    {
+      "type": "coverage",
+      "actor": "ela",
+      "event": "retomar",
+      "camera": "camera:perfil",
+      "anchor": "head",
+      "visibility": "required",
+      "interval": {
+        "first": 265,
+        "last": 336
+      }
+    }
+  ],
+  "preserve": [
+    {
+      "target": "object:ele",
+      "channel": "identity"
+    },
+    {
+      "target": "object:ele",
+      "channel": "path"
+    },
+    {
+      "target": "object:ela",
+      "channel": "identity"
+    },
+    {
+      "target": "object:ela",
+      "channel": "path"
+    }
+  ]
+}

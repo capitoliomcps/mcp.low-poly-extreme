@@ -1,13 +1,26 @@
 import * as THREE from 'three';
 
-// Original DX meshes are rigidly weighted. Resolve at most 3 mm of local
-// compression in bind coordinates. No extra impulse on the physical body.
-export function floorContact(root){
-  let mesh;
-  root.traverse(o=>{if(o.isSkinnedMesh)mesh=o});
+import { skinMatrix, skins } from './ual-rig.js';
+
+// Resolve up to 3 mm of compression in bind coordinates on both skins.
+export function floorContact(root) {
+  const patches = skins(root).map(floorPatch);
+  return {
+    reset() { for (const p of patches) p.reset(); },
+    solve() {
+      const states = patches.map(p => p.solve());
+      return { penetration: Math.max(...states.map(s => s.penetration)),
+        compression: Math.max(...states.map(s => s.compression)),
+        clearance: Math.min(...states.map(s => s.clearance)) };
+    },
+  };
+}
+
+function floorPatch(mesh) {
+  const scratch = new THREE.Matrix4();
   const original=mesh.geometry;
   const geom=mesh.geometry=original.clone();
-  const {position,normal,skinIndex}=geom.attributes;
+  const {position,normal}=geom.attributes;
   const p=new THREE.Vector3(), matrix=new THREE.Matrix4();
   const moved=[];
   function reset(){
@@ -26,8 +39,7 @@ export function floorContact(root){
         const depth=Math.min(.003,-p.y);
         compression=Math.max(compression,depth);
         p.y+=depth;
-        const j=skinIndex.getX(i), sk=mesh.skeleton;
-        matrix.multiplyMatrices(sk.bones[j].matrixWorld,sk.boneInverses[j]).multiply(mesh.bindMatrix);
+        skinMatrix(mesh, i, matrix, scratch);
         p.applyMatrix4(matrix.invert());
         position.setXYZ(i,p.x,p.y,p.z);
         moved.push(i);

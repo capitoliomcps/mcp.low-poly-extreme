@@ -1,0 +1,43 @@
+{
+  "lighting": "platform_dusk_v1",
+  "cameras": [
+    {
+      "id": "geral", "name": "Chegada e partida",
+      "location": [-0.7, -8.6, 1.42], "target": [-0.7, 0, 1.1],
+      "lens": 46, "roll": 0, "focus_distance": 0, "depth_of_field": 0,
+      "event_move": {"event": "saida", "kind": "truck", "duration_s": 2.7916666666666665, "shift_x": 1.65}
+    },
+    {
+      "id": "dupla", "name": "Relação",
+      "location": [0.23, -5.1, 1.5], "target": [0.2, 0.12, 0.87],
+      "lens": 40, "roll": 0, "focus_distance": 0, "depth_of_field": 0
+    },
+    {
+      "id": "chamado", "name": "Chamado",
+      "location": [0.05, -2.48, 1.58], "target": [0.87, 0.88, 1.267],
+      "lens": 58, "roll": 0, "focus_distance": 3.36, "depth_of_field": 0
+    },
+    {
+      "id": "escuta", "name": "Escuta e resposta",
+      "location": [1.69, -2.315, 1.56], "target": [-0.61, -0.43, 1.35],
+      "lens": 50, "roll": 0, "focus_distance": 3.035, "depth_of_field": 0
+    },
+    {
+      "id": "recusa", "name": "Recusa fixa",
+      "location": [2.64, -1.77, 1.59], "target": [-0.64, -0.4, 1.46],
+      "lens": 85, "roll": 0, "focus_distance": 0, "depth_of_field": 0
+    },
+    {
+      "id": "avanco", "name": "Avanço na resposta",
+      "location": [3.2632, -2.0303, 1.6147], "target": [-0.64, -0.4, 1.46],
+      "lens": 85, "roll": 0, "focus_distance": 0, "depth_of_field": 0,
+      "event_move": {"event": "resposta", "kind": "dolly", "duration_s": 0.8333333333333334, "ratio": 1.19}
+    },
+    {
+      "id": "zoom", "name": "Zoom na resposta",
+      "location": [3.2632, -2.0303, 1.6147], "target": [-0.64, -0.4, 1.46],
+      "lens": 85, "roll": 0, "focus_distance": 0, "depth_of_field": 0,
+      "event_move": {"event": "resposta", "kind": "zoom", "duration_s": 0.8333333333333334, "ratio": 1.19}
+    }
+  ]
+}

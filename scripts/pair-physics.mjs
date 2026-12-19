@@ -1,3 +1,4 @@
+import { owner, skins } from '../web/ual-rig.js';
 // Physics of the 0.18 pair interaction: two original actors in one Rapier world, 17 rigid segments each
 // (web/body-segments.js) with convex hulls of their own vertices, spherical joints driven by explicit muscles that hold
 // the pose against gravity, and the right palms in support (web/pair-support.js). Actor A pushes. While an actor
@@ -40,17 +41,18 @@ const SLIP = .03, TIP_MARGIN = .01, TIP = .05;
 const REANCHOR = .25, FALL_TILT = 35 * Math.PI / 180;
 // Damping ratio of the whole body swaying over its anchored ankles. Each joint's own damping is bounded by its light
 // segments, far below what a 70 kg pendulum needs; the ankles damp that mode from the velocity of the centre of mass.
-const SWAY = .4;
+// Near-critical damping at full activation, less for a relaxed actor.
+const SWAY = 1;
 // 0.16 palm pad, for the visual depth only.
 const PAD = { stiffness: 2400, cap: .004 };
 // Solver passes, internal PGS iterations, contact natural frequency (Hz), allowed penetration and prediction (m).
-export const SOLVER = { iterations: 8, internal: 2, contact_hz: 150, allowed: 1e-4, prediction: .004 };
+export const SOLVER = { iterations: 12, internal: 2, contact_hz: 150, allowed: 1e-4, prediction: .004 };
 // Multicontact (0.19). Ligament stop: a passive cone (degrees) about the authored standing pose, never tighter than the
 // pose at the transition plus LIMIT_MARGIN; past it a spring and damper of a fifth of each axis's stability budget.
 const LIMITS_DEG = { abdomen: 30, thorax: 30, neck: 50, head: 45, upper_arm: 130, forearm: 130, hand: 75, thigh: 100, shin: 130, foot: 45 };
 const LIMIT_MARGIN = 15 * Math.PI / 180, LIMIT_HYSTERESIS = 2 * Math.PI / 180, LIMIT_SHARE = .2;
 // Letting go: the arms return to the standing pose over this long.
-export const LET_GO_SECONDS = .5;
+export const LET_GO_SECONDS = .9;
 const ARMS = new Set(['upper_arm', 'forearm', 'hand']);
 // Collision groups: a padded core meets bodies only and its full skin only the floor (an arm on the floor stays rigid,
 // as in 0.18); every other hull, the feet included, meets both.
@@ -84,8 +86,8 @@ export function readInteraction(spec) {
   const entries = actors.map((id) => spec.objects?.find((object) => object.id === id));
   entries.forEach((entry, i) => {
     if (!entry || entry.kind !== 'actor') fail(`O ator ${actors[i]} não existe na cena.`);
-    if (!['male', 'female'].includes(entry.actor?.model)) fail(`O ator ${actors[i]} precisa ser um manequim original (male ou female).`);
-    if (entry.keyframes?.length || entry.actor.motion || (entry.actor.pose ?? 'standing') !== 'standing' || entry.captured_walk) {
+    if (!['male', 'female', 'universal_pro', 'universal_male', 'universal_female'].includes(entry.actor?.model ?? 'universal_pro')) fail(`O ator ${actors[i]} precisa ser um manequim UAL.`);
+    if (entry.keyframes?.length || entry.actor?.motion || (entry.actor?.pose ?? 'standing') !== 'standing' || entry.captured_walk) {
       fail(`O ator ${actors[i]} precisa estar em pé e parado: retire keyframes, motion e passada.`);
     }
   });
@@ -129,15 +131,10 @@ function readMulticontact(input, at, end) {
 
 // Each segment's vertices in its own frame, as drawn now: the points of its convex hull.
 function hullPoints(object, segments) {
-  let mesh;
-  object.traverse((child) => { if (child.isSkinnedMesh) mesh = child; });
   const frames = segments.map((s) => [new THREE.Vector3(...s.position), new THREE.Quaternion(...s.quaternion).invert()]);
   const points = segments.map(() => []), vertex = new THREE.Vector3();
-  const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
-  for (let i = 0; i < position.count; i++) {
-    let main = 0;
-    for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, main)) main = j;
-    const s = OWNER.get(mesh.skeleton.bones[skinIndex.getComponent(i, main)].name);
+  for (const mesh of skins(object)) for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+    const s = OWNER.get(owner(mesh, i));
     mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
     points[s].push(...vertex.sub(frames[s][0]).applyQuaternion(frames[s][1]).toArray());
   }
@@ -324,10 +321,10 @@ function startStep(actor, center, capture, t) {
   const length = Math.min(STEP.longest, Math.max(STEP.shortest, 1.3 * capture.clone().sub(middle).dot(direction) + .05));
   const shin = foot.parent, thigh = shin.parent;
   const [hip, knee, ankle] = [thigh, shin, foot].map((part) => v3(part.body.translation()));
-  // Knees flex forward. (Not the way the knee sits now: the rig's knee bone lies 13 mm behind the hip-ankle line.)
+  // Preserve the flexion of the UAL knee, including at full extension.
   const bend = actor.forward.clone();
   actor.stepping = { foot, shin, thigh, from: ankle, to: ankle.clone().addScaledVector(direction, length), started: t,
-    rotation: foot.body.rotation(), upper: knee.distanceTo(hip), lower: ankle.distanceTo(knee), bend: bend.normalize(),
+    maxReach: ankle.distanceTo(hip), rotation: foot.body.rotation(), upper: knee.distanceTo(hip), lower: ankle.distanceTo(knee), bend: bend.normalize(),
     thighRest: q4(thigh.body.rotation()), shinRest: q4(shin.body.rotation()),
     thighAxis: knee.clone().sub(hip).normalize(), shinAxis: ankle.clone().sub(knee).normalize() };
   for (const part of [thigh, shin]) part.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
@@ -343,7 +340,7 @@ function swing(actor, t) {
   const goal = from.clone().lerp(to, THREE.MathUtils.smoothstep(s, 0, 1)).addScaledVector(UP, STEP.lift * Math.sin(Math.PI * s));
   const pelvis = actor.pelvis.body;
   const hip = thigh.anchor.clone().applyQuaternion(q4(pelvis.rotation())).add(v3(pelvis.translation()));
-  const axis = goal.clone().sub(hip), reach = THREE.MathUtils.clamp(axis.length(), Math.abs(upper - lower) + 1e-4, upper + lower - 1e-4);
+  const axis = goal.clone().sub(hip), reach = THREE.MathUtils.clamp(axis.length(), Math.abs(upper - lower) + 1e-4, Math.min(actor.stepping.maxReach, upper + lower - 1e-4));
   axis.normalize();
   const along = (upper * upper - lower * lower + reach * reach) / (2 * reach), height = Math.sqrt(Math.max(0, upper * upper - along * along));
   const side = bend.clone().addScaledVector(axis, -bend.dot(axis)).normalize();
@@ -454,7 +451,7 @@ function control(actor, t, dt, gravity, friction, pushing, palmForce, pushForce,
   actor.tipFor = tipping ? actor.tipFor + dt : 0;
   // Sway damping at the ankles: torque against the horizontal velocity of the centre of mass, shin against anchored foot.
   const height = Math.max(.3, actor.height), stiffness = actor.feet.reduce((sum, foot) => sum + foot.k.x, 0);
-  const damping = 2 * SWAY * Math.sqrt(Math.max(0, stiffness - actor.mass * gravity * height) * actor.mass) * height;
+  const damping = 2 * SWAY * (pushing ? .85 : 1) * (.25 + .75 * actor.activation) * Math.sqrt(Math.max(0, stiffness - actor.mass * gravity * height) * actor.mass) * height;
   const strength = actor.feet.reduce((sum, foot) => sum + foot.strength, 0);
   const sway = flat(velocity).multiplyScalar(damping).cross(UP).clampLength(0, strength).multiplyScalar(dt / actor.feet.length);
   for (const foot of actor.feet) foot.parent.body.applyTorqueImpulse(xyz(sway), true);
@@ -570,7 +567,7 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   delete spec.animation.editorial_reverse;
   runtime ??= await engine();
   await runtime.preloadRiders(spec);
-  const view = runtime.buildScene(spec);
+  const view = runtime.buildScene(spec, new Set(config.actors));
   const objects = config.actors.map((id) => view.getSceneObject(id));
   const mc = config.multicontact;
   const support = pairSupport(objects, config.point, mc?.gesture);
@@ -587,7 +584,8 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
   let retreat;
   if (mc?.release != null) {
     // Clear the opposing fingers before turning the wrists toward rest.
-    support(.10);
+    // Turn the extended UAL fingers outward on withdrawal.
+    support(.12);
     retreat = objects.map(object => captureSegments(object).segments);
   }
 
@@ -671,14 +669,15 @@ export async function simulatePair(input, { runtime, gravity = GRAVITY, floor = 
         report('pair', 'gesture_release');
         actors.forEach((actor, a) => ['L', 'R'].forEach((side) => contacts.rest(a, side)));
       }
-      // Overlap withdrawal and lowering by 50 ms. Ease the last part of
-      // the descent so the forearms settle without bouncing off the hips.
-      const withdraw = smooth(t, letGoAt, letGoAt + .14);
-      const u = smooth(t, letGoAt + .09, letGoAt + LET_GO_SECONDS);
-      const s = u + .6 * u * (1 - u);
+      // Withdraw the hands before lowering the forearms.
+      const withdraw = smooth(t, letGoAt, letGoAt + .10);
+      const u = smooth(t, letGoAt + .12, letGoAt + LET_GO_SECONDS);
+      const s = u + .6 * u * (1 - u); // ease out before the elbows settle against the torso
       for (const part of actors.flatMap((actor) => actor.parts)) {
         if (!part.letGo) continue;
-        part.target = part.letGo.from.clone().slerp(part.letGo.back, withdraw).slerp(part.letGo.to, s);
+        // Keep the hands turned out while lowering the elbows.
+        const turn = part.kind === 'hand' ? smooth(u, .35, 1) : s;
+        part.target = part.letGo.from.clone().slerp(part.letGo.back, withdraw).slerp(part.letGo.to, turn);
         const [from, to] = part.letGo.hold;
         if (from && to) part.hold = from.clone().lerp(to, s);
       }
