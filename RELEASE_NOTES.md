@@ -1,3 +1,22 @@
+# LOW-POLY Extreme v0.21.0
+
+## Revisão por quadro
+
+- No monitor de uma cena salva ou da montagem, use **Anotar quadro**. Escolha um ponto, uma área ou o quadro inteiro e registre a correção, o que preservar e quem vai revisar. Em uma dissolução, escolha o trecho de origem.
+- A fila do projeto guarda a miniatura, o intervalo e o histórico. **Ir para Q…** retorna ao quadro quando a origem corresponde. Se a revisão mudou, a nota continua legível sem apontar para outra imagem.
+- A fila é manual. Salvar uma nota não envia seu texto a um modelo nem altera a cena. Inclua `.review-notes.json` e `.review-images/` ao fazer backup. A fila fica fora do ZIP de cada revisão.
+- A proteção de cena confere a revisão vista no monitor. É possível desproteger pelo catálogo mesmo quando a cena não abre.
+
+## Laboratório cinematográfico experimental
+
+Compare dois enquadramentos na mesma curva. Em B, pause para examinar o efeito do obturador, do foco e do esterço de cada roda. A pista verifica a aderência quando a velocidade muda. A experiência fica separada das cenas de produção.
+
+## Instalação
+
+O Extreme público funciona sem chaves de IA. A ajuda `get_low_poly_help(topic="private")` explica como configurar o complemento local opcional, distribuído separadamente. A instalação pública não inicia consultas pagas.
+
+[Guia de revisão e laboratório](REVISAO-E-LABORATORIO.md) · [Instalação](AJUDA_INSTALACAO.md)
+
 # LOW-POLY Extreme v0.20.0
 
 ## Direção e revisão de atuação

@@ -19,7 +19,7 @@ export function frameSources(edit,n) {
 // The program and up to four angle monitors share the same saved scene data.
 export function attachPreview(el, call, unpack, move, cut) {
   let data, writable, ticket = 0, frame = 1, playing = false, timer;
-  let picturePending = false;
+  let picturePending = false, readyFrame;
   const outgoing = document.createElement('canvas'), incoming = document.createElement('canvas');
   const sound = soundtrack(call);
   const cache = new Map();
@@ -94,6 +94,7 @@ export function attachPreview(el, call, unpack, move, cut) {
     return transport;
   }
   function clear() {
+    readyFrame = undefined;
     pause();
     sound.clear();
     releaseAngles();
@@ -149,6 +150,8 @@ export function attachPreview(el, call, unpack, move, cut) {
     return spec;
   }
   async function show(n, id, thumbnails = false, beginSound = null) {
+    if (id !== ticket) return;
+    readyFrame = undefined;
     try {
       const start = performance.now();
       const layers = frameSources(data,n);
@@ -175,6 +178,7 @@ export function attachPreview(el, call, unpack, move, cut) {
         if (id !== ticket) return;
       }
       picturePending = false;
+      readyFrame = frame;
       el('time').textContent = 'q'+frame+' / '+data.frames+' · trecho '+(i+1);
       [...strip.children].forEach((b,j) => b.setAttribute('aria-current',String(i===j)));
       if (playing) {
@@ -283,5 +287,32 @@ export function attachPreview(el, call, unpack, move, cut) {
     play.disabled = Boolean(data?.audio && !canListen);
     if (data) show(frame,ticket,true);
   }
-  return {load,clear,pause,restore};
+  function review(open) {
+    if (!data) return false;
+    pause();
+    if (picturePending || readyFrame !== frame) {
+      show(frame,ticket,true);
+      return false;
+    }
+    const layers = frameSources(data,frame).map(layer => {
+      const clip = data.clips[layer.index];
+      return {scene_id:layer.scene_id,revision:layer.revision,camera:layer.camera ?? null,
+        clip:layer.index,timeline_version:data.version,start:clip.start_frame,end:clip.end_frame};
+    });
+    // Navigation is safe across clips only while this exact edit is still displayed.
+    const edit = data;
+    const canJump = a => {
+      const clip = edit.clips[a.clip];
+      return edit === data && a.timeline_version === edit.version && clip &&
+        clip.scene_id === a.scene_id && clip.revision === a.revision &&
+        (clip.active_camera ?? null) === (a.camera ?? null) &&
+        clip.start_frame <= a.frame && a.frame <= clip.end_frame;
+    };
+    open({project:edit.project,frame,canvas:screen,layers,canJump,jump});
+    // pause() invalidated the previous thumbnail pass. Resume missing frames
+    // without seeking or restarting the audio transport.
+    void fillStrip(ticket);
+    return true;
+  }
+  return {load,clear,pause,restore,review};
 }

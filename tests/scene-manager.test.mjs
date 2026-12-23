@@ -68,6 +68,9 @@ const TEST_HOST_MODULE = `
 
   const store = window.mockStore = initialStore();
   window.mockCalls = [];
+  window.contextUpdates = [];
+  window.sentMessages = [];
+  const notes = [];
   window.heldSceneLoads = new Map();
   window.holdSceneLoad = (sceneId) => {
     let release;
@@ -95,6 +98,7 @@ const TEST_HOST_MODULE = `
         position: idx + 1,
         copy_request: item.copy_request,
         head_revision: item.head_revision,
+        approved_revision: item.approved_revision,
         updated_at: item.updated_at,
       }));
   }
@@ -110,6 +114,7 @@ const TEST_HOST_MODULE = `
         position: idx + 1,
         archived: false,
         head_revision: item.head_revision,
+        approved_revision: item.approved_revision,
         created_at: item.created_at,
         updated_at: item.updated_at,
         revision_count: item.revision_count,
@@ -126,6 +131,7 @@ const TEST_HOST_MODULE = `
         position: null,
         archived: true,
         head_revision: item.head_revision,
+        approved_revision: item.approved_revision,
         created_at: item.created_at,
         updated_at: item.updated_at,
         revision_count: item.revision_count,
@@ -194,9 +200,35 @@ const TEST_HOST_MODULE = `
       window.mockCalls.push({ name, args });
       if (name === 'get_low_poly_director_state') {
         if (args.scene_id && window.heldSceneLoads.has(args.scene_id)) {
-          await window.heldSceneLoads.get(args.scene_id).gate;
+          const held = window.heldSceneLoads.get(args.scene_id);
+          held.poll = args.after_revision;
+          await held.gate;
+          window.releasedRevision = store.scenes.get(args.scene_id)?.head_revision;
         }
         return { structuredContent: directorStateFor(args.scene_id ?? null) };
+      }
+      if (name === 'get_low_poly_capabilities') return { structuredContent: { cinema: { read_timeline:true } } };
+      if (name === 'get_low_poly_timeline') {
+        const common = { scene_id:'cena-a', revision:'aaaa11110001', cameras:[], active_camera:null,
+          camera_id:null, primary:true, source_frames:24 };
+        return { structuredContent: { project:store.project,version:3,frames:21,fps:24,clips:[
+          {...common,first:1,last:12,start_frame:1,end_frame:12,transition:'cut',transition_frames:0},
+          {...common,first:13,last:24,start_frame:10,end_frame:21,transition:'dissolve',transition_frames:3}
+        ] } };
+      }
+      if (name === 'get_low_poly_timeline_source') return {structuredContent:{scene:store.scenes.get(args.scene_id).scene}};
+      if (name === 'list_low_poly_review_notes') {
+        const items = args.note_id ? notes.filter(n => n.id === args.note_id)
+          : notes.map(({ thumbnail, history, ...summary }) => summary);
+        return { structuredContent: { project: store.project, version: notes.length, total: items.length, items } };
+      }
+      if (name === 'save_low_poly_review_note') {
+        if (args.expected_version !== notes.length) return err('A fila mudou.');
+        const { anchor } = args.action;
+        const event = { status: 'open', author: 'mock-author', at: '2026-12-23T10:00:00Z', assignee: args.action.assignee };
+        notes.push({ ...args.action, ...event, origin: {source_frame:anchor.clip === 1 ? anchor.frame+3 : anchor.frame}, anchor: { clip: null, timeline_version: null, ...anchor },
+          id: args.operation_id, history: [event] });
+        return { structuredContent: { note_id: args.operation_id, version: notes.length, replayed: false } };
       }
       if (name === 'list_low_poly_scene_catalog') {
         const include = Boolean(args.include_archived);
@@ -219,13 +251,23 @@ const TEST_HOST_MODULE = `
           },
         };
       }
-      if (name === 'rename_low_poly_scene') {
-        if (store.forceCasConflictOnce) {
-          store.forceCasConflictOnce = false;
-          store.version += 1;
-          store.seq += 1;
-          return err('O catálogo de cenas mudou. Recarregue a lista e tente de novo.');
+      if ((name === 'approve_low_poly_scene' || name === 'rename_low_poly_scene') && store.forceCasConflictOnce) {
+        store.forceCasConflictOnce = false;
+        store.version++;
+        store.seq++;
+      }
+      if (name === 'approve_low_poly_scene') {
+        const entry = store.scenes.get(args.scene_id);
+        if (args.expected_version !== store.version) return err('O catálogo de cenas mudou. Recarregue a lista e tente de novo.');
+        if (args.approved && args.base_revision !== entry.head_revision) {
+          return err('A cena recebeu outra revisão. Atualize o painel e confira a revisão antes de aprová-la.');
         }
+        entry.approved_revision = args.approved ? args.base_revision : null;
+        store.version++;
+        store.seq++;
+        return { structuredContent: catalogSummaryPayload() };
+      }
+      if (name === 'rename_low_poly_scene') {
         if (args.expected_version != null && args.expected_version !== store.version) {
           return err('O catálogo de cenas mudou. Recarregue a lista e tente de novo.');
         }
@@ -328,7 +370,9 @@ const TEST_HOST_MODULE = `
       return { structuredContent: {} };
     }
     getHostCapabilities() { return {}; }
+    async sendMessage(payload) { window.sentMessages.push(payload); }
     async updateModelContext(payload) {
+      window.contextUpdates.push(structuredClone(payload));
       window.modelContext = payload?.structuredContent;
       window.modelContextMessage = payload?.content?.[0]?.text ?? '';
     }
@@ -794,4 +838,190 @@ test('the empty artwork stays off for studio scenery or a light rig alone', asyn
     assert.equal(await frame.locator('#empty-art').isVisible(), empty, revision);
   }
   assert.deepEqual(errors, []);
+});
+
+test('Proteção confirma só a revisão vista antes de abrir o catálogo, mesmo após atualização em segundo plano', async t => {
+  const browser = await launchBrowser(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const { page, frame, errors, evalInFrame } = await mountPanel(browser);
+  const manage = frame.locator('#manage-scenes');
+  const close = frame.locator('#scene-catalog-close');
+  const row = id => frame.locator('.scene-catalog-item[data-scene-id="' + id + '"]');
+  const approval = id => row(id).getByRole('button', { name: 'Aprovar e proteger' });
+  const calls = () => evalInFrame(() => window.mockCalls.filter(x => x.name === 'approve_low_poly_scene').map(x => x.args));
+  await frame.locator('#revision').waitFor();
+  await manage.click();
+  await approval('cena-b').waitFor();
+  assert.equal(await approval('cena-a').isDisabled(), true);
+  assert.equal(await approval('cena-b').isEnabled(), true);
+
+  // A head race after listing must keep the original CAS argument. The server refuses it.
+  await evalInFrame(() => {
+    window.holdSceneLoad('cena-b');
+    window.mockStore.scenes.get('cena-b').head_revision = 'bbbb33330002';
+    window.mockStore.seq++;
+  });
+  await approval('cena-b').click();
+  await row('cena-b').getByText(/confira a revisão atual no monitor/i).waitFor();
+  assert.equal(await approval('cena-b').isDisabled(), true);
+  assert.deepEqual(await calls(), [{project:'meu-filme', scene_id:'cena-b', base_revision:'bbbb22220001', approved:true, expected_version:1}]);
+  assert.equal(await evalInFrame(() => window.mockStore.scenes.get('cena-b').approved_revision), undefined);
+
+  // A poll can now change the renderer underneath the open dialog. Even a catalog
+  // refresh cannot count as having looked at that new revision.
+  await evalInFrame(() => window.releaseSceneLoad('cena-b'));
+  await page.waitForFunction(() =>
+    document.querySelector('iframe')?.contentDocument?.querySelector('#revision')?.title === 'bbbb33330002');
+  await frame.locator('#scene-catalog-refresh').click();
+  await row('cena-b').getByText(/confira a revisão atual no monitor/i).waitFor();
+  assert.equal(await approval('cena-b').isDisabled(), true);
+  await approval('cena-b').dispatchEvent('click');
+  assert.equal((await calls()).length, 1);
+
+  await close.click();
+  await manage.click();
+  await approval('cena-b').click();
+  const unlock = row('cena-b').getByRole('button', {name:'Desproteger'});
+  await unlock.waitFor();
+  assert.equal((await calls())[1].base_revision, 'bbbb33330002');
+  await unlock.click();
+  await approval('cena-b').waitFor();
+  assert.equal((await calls())[2].approved, false);
+  assert.deepEqual(errors, []);
+});
+
+test('Desproteger usa a versão do catálogo e dispensa renderizar a cena protegida', async t => {
+  const browser = await launchBrowser(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const {frame, errors, evalInFrame} = await mountPanel(browser);
+  await frame.locator('#revision').waitFor();
+  await evalInFrame(() => {
+    const entry = window.mockStore.scenes.get('cena-a');
+    entry.approved_revision = entry.head_revision;
+  });
+  await frame.locator('#manage-scenes').click();
+  const row = frame.locator('.scene-catalog-item[data-scene-id="cena-a"]');
+  const unlock = row.getByRole('button', {name:'Desproteger'});
+  await unlock.waitFor();
+  assert.match(await row.textContent(), /protegida em aaaa11110001/);
+  // Advance the catalog at dispatch so a background refresh cannot consume the race.
+  await evalInFrame(() => { window.mockStore.forceCasConflictOnce = true; });
+  await unlock.click();
+  await frame.locator('#scene-catalog-status').filter({hasText:'O catálogo de cenas mudou'}).waitFor();
+  assert.equal(await evalInFrame(() => window.mockStore.scenes.get('cena-a').approved_revision), 'aaaa11110001');
+  await unlock.click();
+  const approve = row.getByRole('button', {name:'Aprovar e proteger'});
+  await approve.waitFor();
+  assert.ok(await approve.isDisabled());
+  assert.deepEqual(await evalInFrame(() => window.mockCalls.filter(c => c.name==='approve_low_poly_scene').map(c=>c.args)), [
+    {project:'meu-filme',scene_id:'cena-a',approved:false,expected_version:1},
+    {project:'meu-filme',scene_id:'cena-a',approved:false,expected_version:2},
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test('Revisão por quadro mantém a origem durante um poll pendente e preserva a nota fora do contexto', async t => {
+  const browser = await launchBrowser(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const { frame, page, errors, evalInFrame } = await mountPanel(browser);
+  await evalInFrame(() => {
+    window.mockStore.scenes.get('cena-a').scene.scenery = {
+      groups: [{ id: 'wall', instances: [[0,0,0]],
+        parts: [{ kind: 'box', size: [3,.3,2], offset: [0,0,1], color: '#00cc33' }] }],
+    };
+  });
+  await frame.locator('#scene-select').selectOption('cena-a');
+  await frame.locator('#revision[title="aaaa11110001"]').waitFor();
+  await evalInFrame(() => window.holdSceneLoad('cena-a'));
+  await page.waitForFunction(() =>
+    document.querySelector('iframe').contentWindow.heldSceneLoads.get('cena-a')?.poll === 'aaaa11110001');
+
+  await frame.locator('#scrubber').fill('12');
+  await frame.locator('#review-open').click();
+  await frame.locator('#review-text').fill('Afastar a parede verde.');
+  await frame.locator('#review-preserve').fill('Preservar a sombra lateral.');
+  await frame.locator('#review-first').fill('5');
+  await frame.locator('#review-last').fill('24');
+  const picture = frame.locator('#review-picture');
+  await picture.scrollIntoViewIfNeeded();
+  const box = await picture.boundingBox();
+  await page.mouse.move(box.x + box.width * .3, box.y + box.height * .3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .7, box.y + box.height * .7);
+  await page.mouse.up();
+
+  // Deliver a poll already sent before opening the dialog. The next revision removes the wall.
+  await evalInFrame(() => {
+    const scene = window.mockStore.scenes.get('cena-a');
+    scene.head_revision = 'aaaa11110002';
+    scene.scene = { ...scene.scene, scenery: undefined };
+    window.mockStore.seq++;
+    window.releaseSceneLoad('cena-a');
+  });
+  await page.waitForFunction(() => document.querySelector('iframe').contentWindow.releasedRevision === 'aaaa11110002');
+  assert.equal(await frame.locator('#revision').getAttribute('title'), 'aaaa11110001');
+  assert.equal(await frame.locator('#review-text').inputValue(), 'Afastar a parede verde.');
+  await frame.locator('#review-save').click();
+  await frame.locator('#review-items button').click();
+  await frame.locator('#review-proof').waitFor();
+  const saved = await evalInFrame(() => window.mockCalls.filter(c => c.name === 'save_low_poly_review_note'));
+  assert.equal(saved.length, 1);
+  const { project, action, expected_version } = saved[0].args;
+  assert.equal(project, 'meu-filme');
+  assert.equal(expected_version, 0);
+  assert.equal(action.text, 'Afastar a parede verde.');
+  assert.equal(action.preserve, 'Preservar a sombra lateral.');
+  const { region, ...origin } = action.anchor;
+  assert.deepEqual(origin, { scene_id: 'cena-a', revision: 'aaaa11110001', camera: null, first: 5, frame: 12, last: 24 });
+  for (const [key, value] of Object.entries({ x: .3, y: .3, x2: .7, y2: .7 })) {
+    assert.ok(Math.abs(region[key] - value) < .01, key);
+  }
+  assert.match(action.thumbnail, /^\/9j\//);
+  // Check actual scenery pixels in the decoded JPEG, not just the canvas size or overlaid mark.
+  const greenPixels = await frame.locator('#review-proof').evaluate(c => {
+    const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i+1] > Math.max(pixels[i], pixels[i+2]) + 20) count++;
+    }
+    return count;
+  });
+  assert.ok(greenPixels > 50, 'a miniatura deve registrar a parede verde original');
+  await frame.locator('#review-close').click();
+  await frame.locator('#revision[title="aaaa11110002"]').waitFor();
+  const { updates, messages } = await evalInFrame(() => ({ updates: window.contextUpdates, messages: window.sentMessages }));
+  assert.ok(updates.length > 0);
+  assert.doesNotMatch(JSON.stringify(updates), /Afastar a parede verde|Preservar a sombra lateral/);
+  assert.deepEqual(messages, []);
+  assert.deepEqual(errors, []);
+});
+
+test('montagem com cena repetida fixa o trecho escolhido na dissolução', async t=>{
+  const browser=await launchBrowser(t);
+  if (!browser) return t.skip('Chromium indisponível');
+  const {frame,evalInFrame,errors}=await mountPanel(browser);
+  await frame.locator('#scene-select').selectOption('cena-a');
+  await frame.locator('#revision[title="aaaa11110001"]').waitFor();
+  await frame.locator('#timeline-open').click();
+  await frame.locator('#timeline-seek').fill('11',{timeout:5000});
+  await frame.locator('#timeline-time').filter({hasText:'q11 / 21'}).waitFor({timeout:5000});
+  await frame.locator('#timeline-review').click();
+  assert.equal(await frame.locator('#review-layer option').count(),2);
+  await frame.locator('#review-layer').selectOption('1');
+  assert.equal(await frame.locator('#review-first').getAttribute('min'),'10');
+  await frame.locator('#review-text').fill('Ajustar a entrada no segundo trecho');
+  await frame.locator('#review-save').click();
+  await frame.locator('#review-items button').waitFor();
+  const saved=await evalInFrame(()=>window.mockCalls.find(c=>c.name==='save_low_poly_review_note'));
+  assert.deepEqual(saved.args.action.anchor,{clip:1,timeline_version:3,camera:null,region:null,
+    scene_id:'cena-a',revision:'aaaa11110001',first:11,last:11,frame:11});
+  await frame.locator('#review-close').click();
+  await frame.locator('#timeline-seek').fill('2');
+  await frame.locator('#timeline-time').filter({hasText:'q2 / 21'}).waitFor({timeout:5000});
+  await frame.locator('#timeline-review').click();
+  assert.equal(await frame.locator('#review-layer option').count(),1);
+  await frame.locator('#review-items button').click();
+  await frame.locator('#review-jump').click({timeout:5000});
+  await frame.locator('#timeline-time').filter({hasText:'q11 / 21'}).waitFor({timeout:5000});
+  assert.deepEqual(errors,[]);
 });

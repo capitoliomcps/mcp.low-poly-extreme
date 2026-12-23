@@ -22,6 +22,12 @@ codex mcp add low-poly-extreme -- /bin/sh '/CAMINHO/ABSOLUTO/mcp.low-poly-extrem
 
 O servidor usa `.venv` por padrão. Se necessário, indique os binários com `LOW_POLY_PYTHON`, `LOW_POLY_NODE`, `LOW_POLY_CHROMIUM_PATH` e `LOW_POLY_FFMPEG`. Use `LOW_POLY_WORKSPACE_DIR` para escolher onde salvar. O lançamento local funciona sem Docker ou Colima.
 
+## Complemento local opcional
+
+O Extreme padrão funciona sem chaves. Para experimentar a interpretação de fatos e a escrita de cenas com OpenAI ou Gemini, peça **“Guie a instalação do -private”** ou consulte `get_low_poly_help(topic="private")`. O MCP orienta a instalação do pacote separado `mcp.low-poly-extreme-private.zip`, disponível com o responsável pela distribuição. O servidor público não inclui o conector.
+
+O complemento requer um cliente local com stdio e confirmação por formulário. As regras são calculadas localmente. As consultas enviam o texto mostrado ao provedor selecionado e podem gerar cobrança. Crie a chave na [OpenAI](https://platform.openai.com/api-keys) ou no [Google AI Studio](https://aistudio.google.com/apikey). Configure os segredos exclusivamente no processo privado. Nunca forneça chaves no chat, no servidor público ou no projeto. Para remover o complemento, desconecte apenas `low-poly-extreme-private` e retire os segredos dessa conexão.
+
 ## Instalação opcional com Docker
 
 Instale o [Docker](https://docs.docker.com/get-started/get-docker/) e o [Git](https://git-scm.com/downloads). Abra um terminal e execute.
@@ -152,10 +158,10 @@ Depois de revisar os arquivos, criar o commit e a tag, publique a branch e a tag
 ```sh
 docker compose --env-file ../.env --profile tools build github
 docker compose --env-file ../.env --profile tools run --rm -T github status
-docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.20.0
+docker compose --env-file ../.env --profile tools run --rm -T github push --branch main --tag v0.21.0
 ```
 
-Para criar a página da versão, use `github release --tag v0.20.0 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
+Para criar a página da versão, use `github release --tag v0.21.0 --notes RELEASE_NOTES.md` no mesmo comando Compose. O token fica no `.env`, fora do Git e do contexto de construção.
 
 ## Autorizar uma pasta de projetos
 

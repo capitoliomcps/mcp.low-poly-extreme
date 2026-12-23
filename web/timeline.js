@@ -78,7 +78,7 @@ export async function saveSelection(call, base, clips, current = () => true, pro
 }
 
 // Each edit is committed against the last version read in this dialog.
-export function attachTimeline(panel, context, call, unpack) {
+export function attachTimeline(panel, context, call, unpack, openReview) {
   const el = key => panel['timeline-'+key];
   const dialog = el('dialog');
   let source, snapshot, writable = false, generation = 0;
@@ -103,6 +103,10 @@ export function attachTimeline(panel, context, call, unpack) {
     }
     request(clips,frame,true);
   });
+  if (openReview && el('review')) el('review').onclick = () => {
+    if (!el('editor').disabled && !preview.review(openReview))
+      el('status').textContent = 'Aguarde a imagem do quadro e clique em Anotar quadro novamente.';
+  };
   dialog.onclose = () => { generation++; preview.clear(); };
   async function request(clips,frame=1,cameraOnly=false) {
     if (clips && !canEdit()) return;

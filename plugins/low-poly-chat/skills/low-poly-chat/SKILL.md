@@ -7,7 +7,9 @@ Use as ferramentas do LOW POLY para executar a direção no projeto escolhido pe
 
 No Codex e ChatGPT, use as regras do MCP como piso de qualidade. Enriqueça a geometria autoral conforme a referência e conserve proporções, profundidade, circulação e revisão visual.
 
-## Direção cinematográfica do Extreme 0.20
+## Direção cinematográfica do Extreme 0.21
+
+No monitor ou na montagem, use **Anotar quadro** para guardar uma correção na fila manual do projeto. As notas pertencem ao painel e não autorizam mudanças. **Laboratório** abre uma pista experimental independente das cenas de produção.
 
 Antes de chamar ferramentas, entenda a entrega pedida agora, a mudança que o público deve perceber e o que deve permanecer em aberto. Separe a orientação do diretor das falas, rubricas e referências. Use cada referência só para a função indicada. Se perguntarem por quê, explique sua escolha. Uma correção muda apenas o ponto corrigido. Preserve as decisões anteriores compatíveis e o alcance de “só” e “sem”.
 

@@ -1,8 +1,14 @@
 # LOW-POLY Extreme
 
-**v0.20.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
+**v0.21.0** · [Instalar e começar](AJUDA_INSTALACAO.md) · [Notas da versão](RELEASE_NOTES.md)
 
 MCP local para dirigir cenas 3D low poly no chat, acompanhar a composição em um painel e exportar clipes de referência para IAs de vídeo. A cena é desenhada com Three.js e reproduzida em HTML. O FFmpeg codifica a captura do navegador em MP4.
+
+## Revisão e laboratório
+
+Use **Anotar quadro** em uma cena salva ou na montagem para registrar uma correção no tempo e na área exatos. A fila do projeto guarda a imagem e o histórico. Para testar câmera, foco, obturador e direção veicular, abra **Laboratório**. [Veja como usar a fila e comparar as duas versões da pista](REVISAO-E-LABORATORIO.md).
+
+O Extreme funciona sem chaves de IA. Quem quiser usar OpenAI ou Gemini pode consultar o [guia do complemento local opcional](AJUDA_INSTALACAO.md#complemento-local-opcional) pelo chat com `get_low_poly_help(topic="private")`. O complemento é distribuído separadamente.
 
 ## Cinemateca de direção
 
@@ -203,7 +209,7 @@ A biblioteca guarda definições de objetos individuais. Não inclui as trajetó
 
 ## Como o modelo interpreta a direção
 
-### Direção cinematográfica do Extreme 0.20
+### Direção cinematográfica do Extreme 0.21
 
 O [método de direção](direction_method.py) faz parte da inicialização do servidor MCP tanto por stdio quanto por HTTP. Uma nova sessão recebe as instruções sem anexar a bíblia. A [habilidade do plugin local](plugins/low-poly-chat/skills/low-poly-chat/SKILL.md) traz o mesmo fluxo. Para uma instalação já aberta, reinicie o servidor da versão 0.20 e reconecte o cliente. Conexões que usam outra instalação conservam o método daquela versão.
 

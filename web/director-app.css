@@ -626,3 +626,82 @@ main { padding-bottom: 32px; }
 #contact-markers span[data-state="slip"] { color:#ffbf79; }
 #contact-toggle { font:11px var(--mono); padding:3px 7px; }
 #contact-toggle[aria-pressed="true"] { color:#adffdb; border-color:currentColor; }
+
+/* Frame review stays on the original picture even when the project changes. */
+#review-dialog {
+  width:min(960px,96vw); max-height:94dvh; padding:0; overflow:auto;
+  border:1px solid var(--rail); border-radius:10px; color:var(--paper); background:var(--console);
+  font:13px/1.45 var(--sans); overflow-wrap:anywhere;
+}
+#review-dialog::backdrop { background:#060809ba; }
+#review-dialog header, .review-line { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+#review-dialog .review-head { position:sticky; top:0; z-index:1; }
+#review-dialog header { background:var(--desk); padding:14px 18px; }
+#review-dialog h2 { font-size:17px; }
+#review-dialog h3 { font-size:15px; }
+#review-dialog p, #review-dialog small { color:var(--soft); font-size:12px; }
+#review-dialog :is(button,input,select,textarea) {
+  border-radius:5px; color:var(--paper); border:1px solid var(--rail); background:var(--desk);
+  padding:8px 10px; min-width:0; max-width:100%; font:inherit;
+}
+#review-dialog button { background:#303336; }
+#review-dialog button:hover:enabled { border-color:var(--amber); }
+#review-dialog :is(input,textarea,select) { width:100%; }
+#review-dialog textarea { resize:vertical; }
+#review-dialog label { display:grid; gap:4px; min-width:0; flex:1; }
+#review-caption,#review-mark,#review-origin,#review-history { font:11px/1.5 var(--mono); }
+#review-notice { padding:9px 18px; background:var(--desk); color:var(--tally) !important; z-index:1; }
+#review-notice[data-error=true], #review-discard { color:var(--fault) !important; }
+#review-notice:empty { display:none; }
+#review-actions {
+  display:grid; grid-template-columns:minmax(0,1.22fr) minmax(0,1fr); gap:24px;
+  padding:16px 18px 20px; margin:0; border:0; min-width:0;
+}
+#review-actions :is(section,form),#review-detail { display:grid; align-content:start; gap:10px; min-width:0; }
+.review-image { display:grid; place-items:center; background:#090a0a; }
+#review-picture { display:block; max-height:40dvh; max-width:100%; touch-action:none; cursor:crosshair; }
+#review-proof { max-width:100%; max-height:200px; justify-self:center; }
+#review-dialog :is(#review-save,#review-change) { background:var(--amber); color:var(--desk); font-weight:650; }
+#review-items { display:grid; gap:6px; max-height:35dvh; overflow:auto; }
+#review-items button { text-align:left; display:grid; gap:4px; overflow-wrap:anywhere; }
+#review-items [aria-current=true] { border-color:var(--amber); }
+#review-items span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#review-items b,#review-total { color:var(--amber); }
+#review-detail { scroll-margin-top:118px; border-top:1px solid var(--rail); padding-top:12px; white-space:pre-wrap; }
+#review-dialog summary { cursor:pointer; }
+#review-dialog .review-line button { flex:none; }
+@media (max-width:660px) {
+  #review-actions { grid-template-columns:minmax(0,1fr); gap:18px; padding:12px; }
+  #review-dialog header { flex-wrap:wrap; padding:10px 12px; }
+}
+
+
+/* Standalone optics lab */
+#cinema-dialog {
+  width:min(790px,96vw); max-height:96dvh; color:var(--paper); background:var(--desk);
+  padding:clamp(10px,2vw,20px); border:1px solid var(--rail); border-radius:10px; font:14px/1.4 var(--sans);
+}
+#cinema-dialog::backdrop { background:#060809bd; }
+#cinema-dialog header,.cinema-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+#cinema-dialog header { justify-content:space-between; padding-bottom:6px; }
+#cinema-dialog h2 { font-size:19px; }
+#cinema-dialog small,#cinema-dialog output { font:12px/1.6 var(--mono); }
+#cinema-dialog small,#cinema-dialog #cinema-data { color:var(--amber); }
+.cinema-line { margin:10px 0; }
+#cinema-dialog :is(button,select) {
+  background:var(--console); border:1px solid var(--rail); color:var(--paper); border-radius:5px;
+  font:13px var(--sans); padding:8px 10px;
+}
+#cinema-dialog button:hover { border-color:var(--soft); }
+#cinema-dialog button[aria-pressed=true] { color:var(--desk); background:var(--amber); font-weight:600; }
+#cinema-samples { color:var(--soft); margin-left:auto; }
+#cinema-screen { width:100%; display:block; border-radius:4px; }
+#cinema-frame { flex:1; min-width:60px; accent-color:var(--amber); }
+#cinema-error { padding:26px 16px; color:var(--fault); border:1px solid var(--fault); }
+.cinema-settings { display:grid; grid-template-columns:repeat(3,1fr) 1.4fr; gap:10px; margin:14px 0; }
+.cinema-settings label { display:grid; gap:4px; font-size:12px; color:var(--soft); }
+#cinema-dialog p { font:13px/1.4 var(--sans); color:var(--soft); margin:6px 0 0; }
+@media (max-width:560px) {
+  .cinema-settings { grid-template-columns:1fr 1fr; }
+  #cinema-dialog :is(button,select) { padding:7px 6px; }
+}

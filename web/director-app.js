@@ -1,3 +1,5 @@
+import { attachReview } from './review-notes.js';
+import { openCinemaLab } from './cinema-lab.js';
 import { Vector3 } from 'three';
 import { attachTimeline } from './timeline.js';
 import { App } from '@modelcontextprotocol/ext-apps';
@@ -41,6 +43,7 @@ const LOST_HOST_STATE = /widget state not found|conversation state not found|cou
 const contextReferences = new Map();
 const thumbnails = new Map();
 
+let reviewDesk;
 let project;
 let followScene;
 let sceneId;
@@ -112,6 +115,7 @@ const projectPicker = attachProjectPicker({
   onChange: updateControls,
 });
 function activeDraftReason() {
+  if (reviewDesk?.active) return 'Feche a revisão de quadro antes de trocar de cena.';
   if (exporting) return 'Aguarde a exportação do vídeo terminar antes de trocar de cena.';
   if (editorialBusy) return 'Aguarde o salvamento da montagem terminar antes de trocar de cena.';
   if (pathEditor.active) return 'Aplique ou cancele o percurso em edição antes de trocar de cena.';
@@ -144,6 +148,8 @@ const sceneManager = attachSceneManager({
     pendingNewScene,
     duplicating,
     draftReason: activeDraftReason,
+    canReviewRevision: Boolean(viewer && displayedSpec === sceneSpec && !editorialPreview &&
+      !hostLost && !stopped && failedRevision !== revision),
   }),
   onSelectScene: switchToScene,
   onNewScene: enterNewScene,
@@ -569,6 +575,7 @@ function message(element, text = '', error = false) {
 }
 
 function updateControls() {
+  panel['review-open'].disabled = !viewer || !connected || !revision || !sceneId || editorialPreview || stopped || hostLost;
   panel.scrubber.disabled = !viewer || frames <= 1;
   panel.play.disabled = panel.scrubber.disabled || !dropEditor.canPlay || propEditor?.canPlay === false;
   panel['play-reverse'].disabled = panel.scrubber.disabled || !dropEditor.canPlay || propEditor?.canPlay === false;
@@ -1242,6 +1249,21 @@ function isRpcTimeout(error) {
   return /timeout|timed out|exceeded|aborted|-32001/i.test(error?.message || String(error || ''));
 }
 
+reviewDesk = attachReview(panel,
+  async (name,args) => structured(await callTool(name,args,30000)),
+  () => wakePoll(0));
+panel['review-open'].onclick = () => {
+  const blocked = activeDraftReason();
+  if (blocked) return sceneManager.setStatus(blocked);
+  if (!viewer || !connected || !revision || !sceneId || editorialPreview || stopped || hostLost ||
+      loadingRevision || pendingNewScene || duplicating || displayedSpec !== sceneSpec || failedRevision === revision) {
+    return sceneManager.setStatus('Volte à revisão salva e aguarde o monitor carregar para anotar.');
+  }
+  seekFrame(Math.round(currentFrame));
+  reviewDesk.open({project,frame:currentFrame,canvas,jump:seekFrame,
+    layers:[{scene_id:sceneId,revision,camera:sceneSpec.active_camera ?? null,start:1,end:frames}]});
+};
+panel['cinema-lab'].onclick = () => { pause(); openCinemaLab(); };
 attachTimeline(panel, () => {
   const blocked = activeDraftReason();
   if (blocked) { sceneManager.setStatus(blocked); return null; }
@@ -1249,7 +1271,7 @@ attachTimeline(panel, () => {
   pause();
   return {project,scene_id:sceneId,revision,frames,first:editorialFrameAt(Math.round(currentFrame),
     editorialPreview ? null : sceneSpec?.animation?.editorial_reverse)};
-}, async (name,args) => structured(await callTool(name,args,30000)), unpackScene);
+}, async (name,args) => structured(await callTool(name,args,30000)), unpackScene, reviewDesk.open);
 
 let continuationSource;
 const continuationDialog = panel['continue-dialog'];
@@ -1436,7 +1458,7 @@ async function unpackScene(state) {
 }
 
 async function applyState(state, { acceptPropRevision = false } = {}) {
-  if (!state) return;
+  if (!state || reviewDesk?.active) return;
   if (state.catalog && state.catalog.project === project) {
     sceneManager.update({ ...state.catalog, project });
     if (!state.scene) return;
@@ -1457,7 +1479,7 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
   if (state.scene_gzip) {
     const initialScope = scope;
     state = { ...state, scene: await unpackScene(state) };
-    if (initialScope !== scope || stopped) return;
+    if (initialScope !== scope || stopped || reviewDesk?.active) return;
   }
   projectPicker.update(state.project_location);
   sceneManager.update(state);
@@ -1584,6 +1606,7 @@ async function applyState(state, { acceptPropRevision = false } = {}) {
       state = { ...state, scene: { ...state.scene, physics_poses: poses } };
     }
     await preloadRiders(state.scene);
+    if (reviewDesk?.active) return;
     if (stopped || request !== renderRequest || (followScene && state.scene_id !== followScene) || propEditor.active && !acceptPropRevision) return;
     showScene(state);
     failedRevision = undefined;
@@ -1603,7 +1626,7 @@ function choosingProject() {
 }
 
 function pollPaused() {
-  return stopped || hostLost || !connected || !project || choosingProject() || document.visibilityState === 'hidden';
+  return reviewDesk?.active || stopped || hostLost || !connected || !project || choosingProject() || document.visibilityState === 'hidden';
 }
 
 function schedulePoll(delay = pollDelay) {
@@ -2061,6 +2084,7 @@ app.ontoolinput = ({ arguments: args }) => {
   setProject(typeof args.project === 'string' ? args.project : 'default', args.scene_id ?? undefined);
 };
 app.ontoolresult = (result) => {
+  if (reviewDesk.active) return;
   const state = structured(result);
   if (state?.temporary_take) {
     if (state.project === project && state.job_id) void showTake(state.job_id);
@@ -2099,6 +2123,8 @@ app.onteardown = () => {
   clearTimeout(pollTimer);
   presence?.disconnect();
   pathEditor.dispose();
+  panel['review-dialog'].close();
+  document.getElementById('cinema-dialog')?.close();
   panel['timeline-dialog'].close();
   projectPicker.dispose();
   sceneManager.dispose();

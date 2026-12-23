@@ -8,7 +8,7 @@ import unittest
 
 from mcp import Client, StdioServerParameters
 
-from help_guide import guided_help
+from help_guide import PRIVATE_INVITATION, guided_help
 
 
 class HelpProtocolTests(unittest.IsolatedAsyncioTestCase):
@@ -22,6 +22,10 @@ class HelpProtocolTests(unittest.IsolatedAsyncioTestCase):
             )
             async with Client(params, read_timeout_seconds=15) as client:
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertIn(PRIVATE_INVITATION, client.instructions)
+                self.assertIn("topic=private", client.instructions)
+                self.assertFalse({"check_extreme_private", "inspect_private_rule",
+                                  "interpret_private_scene", "narrate_private_scene"}.intersection(tools))
                 tool = tools["get_low_poly_help"]
                 self.assertTrue(tool.annotations.read_only_hint)
                 self.assertFalse(tool.annotations.open_world_hint)
@@ -50,6 +54,16 @@ class HelpContentTests(unittest.TestCase):
         self.assertTrue(guided_help("trajectory")["steps"])
         self.assertIn("chão", guided_help("trajectory")["guide"])
         self.assertIn("só planeje", guided_help()["guide"])
+
+    def test_private_installation_is_optional_and_offline(self):
+        offer = guided_help()["optional_private"]
+        self.assertFalse(offer["required"])
+        self.assertEqual(offer["invitation"], PRIVATE_INVITATION)
+        section = guided_help(offer["help_topic"])
+        self.assertEqual(section["tools"], ["get_low_poly_help"])
+        for phrase in ("sem chaves", "Nunca cole", "mcp.low-poly-extreme-private.zip",
+                       "check_extreme_private", "--config", "desative"):
+            self.assertIn(phrase, section["guide"])
 
     def test_unknown_topic_is_explicit(self):
         with self.assertRaises(ValueError):

@@ -113,13 +113,21 @@ function instrument() {
 
 test('audio • global transport, pauses, cuts, retry, direct seeks and partial client', {timeout:240000}, async t=>{
   const root=await mkdtemp(join(tmpdir(),'audio-test-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
+  let browser;
   const env={PATH:process.env.PATH,PYTHONDONTWRITEBYTECODE:'1',LOW_POLY_WORKSPACE_DIR:root,
     LOW_POLY_PROJECT_ROOTS:'[]',LOW_POLY_UPDATE_CHECK:'0',LOW_POLY_COMPACT_HISTORY:'0'};
   if (process.env.LOW_POLY_CHROMIUM_PATH) env.LOW_POLY_CHROMIUM_PATH=process.env.LOW_POLY_CHROMIUM_PATH;
   const client=new Client({name:'audio-test',version:'1'});
+  // A poll may still be reading the revision when the last dialog closes.
+  // Stop the browser and the stdio server before removing their workspace.
+  t.after(async ()=>{
+    try { await browser?.close(); }
+    finally {
+      try { await client.close(); }
+      finally { await rm(root,{recursive:true,force:true}); }
+    }
+  });
   await client.connect(new StdioClientTransport({command:process.env.LOW_POLY_PYTHON||'python3',args:['server.py'],env}));
-  t.after(()=>client.close());
   const calls=[];
   const call=async(name,args={})=>{
     calls.push(name);
@@ -144,10 +152,9 @@ test('audio • global transport, pauses, cuts, retry, direct seeks and partial 
   await record('input.json',{wav:original.length,base64:upload.data_base64.length,state});
   const html=(await client.readResource({uri:'ui://low-poly-director/director.html'})).contents[0].text;
   await writeFile(join(root,'host.html'),'<iframe width="1220" height="850"></iframe>');
-  const browser=await chromium.launch({executablePath:[process.env.LOW_POLY_CHROMIUM_PATH,chromium.executablePath(),
+  browser=await chromium.launch({executablePath:[process.env.LOW_POLY_CHROMIUM_PATH,chromium.executablePath(),
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/chromium'].find(p=>p && existsSync(p)),
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  t.after(()=>browser.close());
   const host=await browser.newPage({offline:true,viewport:{width:1280,height:900}});
   const errors=[];
   host.on('pageerror',e=>errors.push(e.message));
@@ -199,8 +206,25 @@ test('audio • global transport, pauses, cuts, retry, direct seeks and partial 
       status:el('status').textContent,events,firstDraws:draws.slice(0,16)}))}),{cause:e}); }
   };
   const play=()=>page.click('#timeline-play');
-  await page.click('#timeline-open');
-  await wait(()=>el('time').textContent.startsWith('q1 /'));
+  await t.test('anotar durante a carga retoma as miniaturas sem reproduzir o áudio', async () => {
+    await page.evaluate(()=>{
+      const observer = new MutationObserver(()=>{
+        const strip = el('strip');
+        if (!strip.querySelector('canvas[data-ready]')) return;
+        observer.disconnect();
+        window.readyAtReview = strip.querySelectorAll('canvas[data-ready]').length;
+        el('review').click();
+      });
+      observer.observe(el('strip'), {subtree:true,attributes:true,attributeFilter:['data-ready']});
+    });
+    await page.click('#timeline-open');
+    await wait(()=>document.getElementById('review-dialog').open);
+    assert.equal(await page.evaluate(()=>readyAtReview),1);
+    await wait(()=>[...el('strip').children].every(c=>c.firstChild.dataset.ready));
+    assert.equal(await page.evaluate(()=>el('strip').childElementCount),clips.length);
+    await page.click('#review-close');
+    await wait(()=>el('time').textContent.startsWith('q1 /'));
+  });
   assert.ok(await page.isDisabled('#timeline-play'));
   assert.equal(calls.filter(n=>n==='get_low_poly_timeline_audio').length,0);
   assert.deepEqual(await call('get_low_poly_timeline'),state);
@@ -591,5 +615,57 @@ test('audio • global transport, pauses, cuts, retry, direct seeks and partial 
   await call('save_low_poly_timeline',{clips:twoScenes,remove_audio:true,expected_version:15});
   await checkPause('paused-silent',17,'',confirmed);
   await record('pending-pause.json',{frames,closed,playback:await page.evaluate(()=>events.slice(12))});
+  await t.test('anotar na pausa que cruza o corte usa os pixels e a câmera de chegada', async () => {
+    await call('save_low_poly_timeline',{clips,audio_id:audio.id,expected_version:17});
+    await page.click('#timeline-refresh');
+    await wait(()=>el('status').textContent.includes('versão 18') && !el('play').disabled);
+    await seek(37);
+    await ready(37);
+    const arrival=await page.evaluate(()=>el('screen').toDataURL());
+    await seek(36);
+    await ready(36);
+    assert.notEqual(await page.evaluate(()=>el('screen').toDataURL()),arrival);
+    // Keep the actual audio source, decoding and scheduling. For this last
+    // pause only, freeze the observed clock 208 samples before the cut.
+    // The three scheduled 128-sample blocks must move the picture into Q37.
+    const before=await page.evaluate(()=>{
+      const create=AudioContext.prototype.createBufferSource;
+      AudioContext.prototype.createBufferSource=function() {
+        const source=create.call(this), start=source.start.bind(source);
+        source.start=(when,...args)=>{
+          start(when,...args);
+          Object.defineProperty(this,'currentTime',{value:when+1792/48000,configurable:true});
+          AudioContext.prototype.createBufferSource=create;
+        };
+        return source;
+      };
+      return events.length;
+    });
+    await play();
+    await page.waitForFunction(n=>events.length===n+1,before);
+    const paused=await page.evaluate(()=>{
+      el('review').click();
+      const [start,stop]=events.slice(-2);
+      delete clock.currentTime;
+      return {open:document.getElementById('review-dialog').open,
+        sample:start.offset+stop.at-start.at,frame:+el('seek').value};
+    });
+    assert.deepEqual(paused,{open:false,sample:sampleAt(37,24)+176,frame:37});
+    await ready(37);
+    await page.click('#timeline-review');
+    await wait(()=>document.getElementById('review-dialog').open);
+    assert.equal(await page.evaluate(()=>document.getElementById('review-picture').toDataURL()),arrival);
+    await page.fill('#review-text','Conferir a entrada da câmera lateral');
+    await page.click('#review-save');
+    await page.locator('#review-items button').waitFor();
+    const notes=await call('list_low_poly_review_notes',{project:state.project});
+    assert.equal(notes.total,1);
+    const [{anchor,origin}]=notes.items;
+    assert.deepEqual([anchor.frame,anchor.clip,anchor.camera,origin.source_frame,anchor.timeline_version],
+      [37,1,'side',37,18]);
+    await page.click('#review-close');
+    assert.equal(await page.evaluate(()=>events.length),before+2);
+    assert.equal(await page.evaluate(()=>el('play').textContent),'Reproduzir');
+  });
   assert.deepEqual(errors,[]);
 });

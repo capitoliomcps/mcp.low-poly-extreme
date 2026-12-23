@@ -69,6 +69,49 @@
       <button id="back-to-projects" class="secondary-button" type="button">Voltar aos projetos</button>
       <p id="project-error" class="error" role="alert" hidden></p>
     </form>
+    <dialog id="review-dialog" aria-labelledby="review-title">
+      <div class="review-head"><header><div><h2 id="review-title">Revisão de quadro</h2><p id="review-caption"></p></div>
+        <button type="button" id="review-discard" hidden>Descartar e fechar</button>
+        <button type="button" id="review-close" autofocus>Fechar</button>
+      </header>
+      <p id="review-notice" role="status"></p></div>
+      <fieldset id="review-actions">
+        <form id="review-form">
+          <label>Origem da nota<select id="review-layer"></select></label>
+          <div class="review-image"><canvas id="review-picture" tabindex="0" aria-label="Clique para marcar ou arraste uma área. Use as setas para mover e Shift com as setas para delimitar."></canvas></div>
+          <div class="review-line"><output id="review-mark"></output><button type="button" id="review-clear">Limpar marca</button></div>
+          <p>Clique para marcar um ponto ou arraste para indicar uma área.</p>
+          <div class="review-line">
+            <label>De Q<input id="review-first" type="number" required step="1"></label>
+            <label>Até Q<input id="review-last" type="number" required step="1"></label>
+          </div>
+          <label>Correção<textarea id="review-text" rows="3" required maxlength="1200" placeholder="O que deve mudar neste plano?"></textarea></label>
+          <label>O que preservar<textarea id="review-preserve" rows="2" maxlength="500" placeholder="Enquadramento, luz, continuidade…"></textarea></label>
+          <label>Responsável<input id="review-owner" maxlength="80" placeholder="Opcional"></label>
+          <button id="review-save" type="submit" disabled>Adicionar à fila</button>
+        </form>
+        <section aria-label="Fila de correções">
+          <h3>Fila de correções <span id="review-total"></span></h3>
+          <div class="review-line">
+            <select id="review-filter" aria-label="Filtrar por estado"><option value="">Todos os estados</option><option value="open">Aberta</option><option value="working">Em revisão</option><option value="resolved">Resolvida</option></select>
+            <button id="review-refresh">Atualizar</button>
+          </div>
+          <div id="review-items"></div>
+          <div id="review-pages" class="review-line" hidden><button id="review-prev">Anterior</button><span id="review-page"></span><button id="review-next">Próxima</button></div>
+          <div id="review-detail" hidden>
+            <p id="review-origin"></p>
+            <canvas id="review-proof" aria-label="Quadro original com a marca" hidden></canvas>
+            <div id="review-description"></div>
+            <p id="review-locked"></p>
+            <button id="review-jump"></button>
+            <label>Responsável<input id="review-edit-owner" maxlength="80"></label>
+            <div class="review-line"><select id="review-status" aria-label="Estado da nota"><option value="open">Aberta</option><option value="working">Em revisão</option><option value="resolved">Resolvida</option></select><button id="review-change">Gravar alteração</button></div>
+            <button id="review-undo" type="button" hidden>Desfazer edição da nota</button>
+            <details><summary>Histórico</summary><p id="review-history"></p></details>
+          </div>
+        </section>
+      </fieldset>
+    </dialog>
     <dialog id="folder-picker" class="folder-picker" aria-labelledby="folder-picker-title">
       <h3 id="folder-picker-title">Escolher onde salvar o projeto</h3>
       <p class="folder-intro">Escolha a pasta que vai receber o novo projeto.</p>
@@ -93,6 +136,7 @@
         <button id="timeline-add" class="secondary-button" type="button">Adicionar trecho</button>
         <section id="timeline-preview" hidden>
           <canvas id="timeline-screen" aria-label="Prévia da montagem"></canvas>
+          <button type="button" class="secondary-button" id="timeline-review" aria-haspopup="dialog">Anotar quadro</button>
           <button type="button" class="secondary-button" id="timeline-play">Reproduzir</button>
           <output id="timeline-time"></output>
           <input type="range" min="1" id="timeline-seek" aria-label="Quadro da montagem">
@@ -204,6 +248,8 @@
             <button id="object-speed-toggle" class="tool" type="button" aria-expanded="false" aria-controls="object-speed-controls" hidden>Ritmo por item</button>
             <button id="world-profile-toggle" class="tool" type="button" aria-expanded="false" aria-controls="world-profile-controls" hidden>Perfil de mundo</button>
             <button id="vehicle-response-toggle" class="tool" type="button" aria-expanded="false" aria-controls="vehicle-response-controls" hidden>Reação do carro</button>
+            <button id="review-open" class="tool" type="button" aria-haspopup="dialog" aria-controls="review-dialog" disabled>Anotar quadro</button>
+            <button id="cinema-lab" class="tool" type="button" aria-haspopup="dialog">Laboratório</button>
             <button id="guide-toggle" class="tool" type="button" aria-pressed="true" title="Alternar guias de composição">
               <span class="icon grid-icon" aria-hidden="true"></span><span>Guias</span>
             </button>

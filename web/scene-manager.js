@@ -51,6 +51,9 @@ export function attachSceneManager({
   let dialogVersion = 0;
   let dialogIncludeArchived = false;
   let dialogBusy = false;
+  // The catalog can refresh while it covers the monitor. Only reopening it
+  // captures a new review target, never a poll, a page change or a refresh.
+  let reviewTarget;
   let editingRenameId = null;
   let renameDraft = '';
   let catalogRequest = 0;
@@ -224,6 +227,19 @@ export function attachSceneManager({
     syncToolbar();
   }
 
+  function monitorTarget(ctx) {
+    if (!ctx.connected || !ctx.project || !ctx.sceneId || !ctx.revision || ctx.pendingNewScene ||
+        ctx.canReviewRevision === false || (ctx.followScene && ctx.sceneId !== ctx.followScene)) return null;
+    return { project: ctx.project, sceneId: ctx.sceneId, revision: ctx.revision };
+  }
+
+  function canConfirm(item, ctx) {
+    const shown = monitorTarget(ctx);
+    return reviewTarget && shown && shown.project === reviewTarget.project &&
+      shown.sceneId === reviewTarget.sceneId && shown.sceneId === item.scene_id &&
+      shown.revision === reviewTarget.revision && shown.revision === item.head_revision;
+  }
+
   function renderDialog() {
     const ctx = getContext();
     archivedCountBadge.textContent = String(archivedCount);
@@ -343,14 +359,38 @@ export function attachSceneManager({
       const approval = document.createElement('button');
       approval.type = 'button';
       approval.className = 'secondary-button';
-      approval.disabled = dialogBusy || !item.head_revision;
-      approval.textContent = item.approved_revision ? 'Desproteger' : 'Aprovar e proteger';
+      const approved = !item.approved_revision;
+      // Unlocking an existing approval must work even if this scene cannot
+      // render. The catalog version still guards the selected approval.
+      const available = current => current.connected && current.project === ctx.project &&
+        (approved ? canConfirm(item, current) : Boolean(item.approved_revision));
+      approval.disabled = dialogBusy || !available(ctx);
+      if (!approved) {
+        metaEl.textContent += ' · protegida em ' + item.approved_revision;
+      } else if (!canConfirm(item, ctx)) {
+        approval.title = isCurrent
+          ? 'Feche o catálogo, confira a revisão atual no monitor e reabra o catálogo.'
+          : 'Abra a cena no monitor para conferir a revisão antes de protegê-la.';
+        if (isCurrent) {
+          const warning = document.createElement('small');
+          warning.textContent = approval.title;
+          info.append(warning);
+        }
+      }
+      approval.textContent = approved ? 'Aprovar e proteger' : 'Desproteger';
       approval.addEventListener('click', async () => {
-        const reason = getContext().draftReason();
+        if (disposed || !dialog.open || dialogBusy || !catalogList.contains(approval)) return;
+        const current = getContext();
+        if (!available(current)) {
+          setCatalogStatus(approved ? 'Confira a revisão atual no monitor e reabra o catálogo.'
+            : 'Reabra o catálogo do projeto para desproteger a cena.', true);
+          renderDialog();
+          return;
+        }
+        const reason = current.draftReason();
         if (reason) return setCatalogStatus(reason, true);
-        const approved = !item.approved_revision;
         const result = await mutateCatalog('approve_low_poly_scene', {
-          scene_id:item.scene_id, base_revision:item.head_revision, approved,
+          scene_id:item.scene_id, approved, ...(approved && {base_revision:reviewTarget.revision}),
         }, approved ? 'Revisão protegida. Duplique para editar uma cópia.' : 'Cena liberada para edição.');
         if (result && !disposed) await loadCatalog({ offset:0, append:false, keepStatus:true });
       });
@@ -531,7 +571,7 @@ export function attachSceneManager({
         return null;
       }
       setCatalogStatus(error.message, true);
-      if (/mudou|Recarregue|versão/i.test(error.message || '')) {
+      if (/mudou|Recarregue|versão|recebeu outra revisão/i.test(error.message || '')) {
         dialogBusy = false;
         await loadCatalog({ offset: 0, append: false, keepStatus: true });
         return null;
@@ -681,7 +721,10 @@ export function attachSceneManager({
     editingRenameId = null;
     renameDraft = '';
     setCatalogStatus('');
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      reviewTarget = monitorTarget(getContext());
+      dialog.showModal();
+    }
     void loadCatalog({ offset: 0, append: false });
   });
 

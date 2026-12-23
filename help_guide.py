@@ -4,9 +4,32 @@ from copy import deepcopy
 from typing import Literal
 
 
-HelpTopic = Literal["start", "contact", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "video-guide", "updates", "troubleshooting"]
+HelpTopic = Literal["start", "private", "contact", "chat", "environment", "architecture", "depth", "crowds", "assets", "choreography", "trajectory", "cameras", "appearance", "export", "video-guide", "updates", "troubleshooting"]
+
+PRIVATE_INVITATION = (
+    "O raciocínio sobre cenas complexas pode melhorar com APIs de IA. "
+    "O complemento local usa suas próprias chaves, envia o texto autorizado ao provedor "
+    "e pode gerar cobranças. Deseja instalar a versão -private?"
+)
 
 _TOPICS = {
+    "private": {
+        "title": "Instalação opcional do Extreme -private",
+        "summary": "O Extreme padrão funciona sem chaves. O complemento roda no seu computador e pode consultar OpenAI ou Gemini.",
+        "steps": [
+            "Confirme que deseja o complemento. Se preferir o modo padrão, basta continuar. Nenhum projeto precisa ser convertido.",
+            "Use um cliente MCP local que aceite stdio e formulários de confirmação. Se estiver só no serviço hospedado, faça esta configuração no computador que executará o complemento.",
+            "Obtenha o pacote mcp.low-poly-extreme-private.zip com o responsável pela distribuição. Confira o SHA-256 informado por ele e extraia fora da pasta pública e dos projetos. Sem o pacote, mantenha o modo padrão.",
+            "Na pasta extraída, use Python 3.11 ou superior. Execute python3 -m venv .venv e depois .venv/bin/python -m pip install -r requirements.txt. No Windows use py e .venv\\Scripts\\python.exe.",
+            "Execute .venv/bin/python private.py --config e adicione apenas a entrada low-poly-extreme-private ao cadastro MCP local, preservando a conexão atual.",
+            "Escolha OpenAI ou Gemini. Configure OPENAI_API_KEY ou GOOGLE_AI_API_KEY somente no ambiente do processo privado. Se usar Docker, mantenha o .env desse serviço fora do Git e do contexto de build. Nunca cole a chave na conversa, no projeto ou no JSON de configuração.",
+            "Reconecte o cliente e peça check_extreme_private. O diagnóstico local verifica a presença da chave sem testar saldo ou validade. Revise o texto, o modelo e o limite antes de confirmar cada consulta paga.",
+            "Para voltar ao padrão, desative a conexão low-poly-extreme-private e retire o segredo associado no cliente.",
+        ],
+        "examples": ["Guie a instalação local do -private com Gemini.", "Quero continuar sem APIs."],
+        "tools": ["get_low_poly_help"],
+        "next": {"topic": "start", "action": "Continue a direção no Extreme padrão enquanto configura o complemento."},
+    },
     "contact": {
         "title": "Locomoção, quedas e contato entre palmas",
         "summary": "Use os manequins UAL no Estúdio para ensaiar passos, quedas, recuperação e apoio entre personagens.",
@@ -157,6 +180,7 @@ _TOPICS = {
     },
     "start": {
         "title": "Começar pelo chat",
+        "optional_private": {"required": False, "help_topic": "private", "invitation": PRIVATE_INVITATION},
         "summary": "Descreva o que deve aparecer e acompanhe a primeira composição no painel.",
         "steps": [
             "No monitor, selecione Novo projeto ou Abrir projeto existente. Para um novo, escolha a pasta de trabalho e depois informe o nome. Ao confirmar, a pasta é criada e o monitor vazio abre imediatamente.",
@@ -164,6 +188,8 @@ _TOPICS = {
             "Diga o assunto, a ação e a impressão que o plano deve causar. O MCP compõe rua urbana, Manhattanhenge, vila costeira ou terreiro da caatinga, mostra uma prévia e devolve uma revisão visual. Para outro assunto, informe os elementos centrais ou modele sua forma autoral.",
             "Nova cena mantém o projeto atual. Escolha uma cena pelo título para retomar a edição. Uma cópia tem histórico próprio. Arquivar preserva as revisões.",
             "Em Biblioteca, publique um objeto com um nome curto. Para uma nova versão, informe expected_version com a versão atual. Escolha a versão e um ID livre para inserir em outra cena. Atualize cada instância explicitamente.",
+            "No monitor de uma cena salva ou da montagem, use Anotar quadro para marcar uma correção e acompanhar a fila manual. Em uma transição, escolha o trecho de origem.",
+            "Abra Laboratório para testar a câmera, o foco, o obturador e o movimento do carro na pista experimental. O ensaio preserva as cenas do projeto.",
             "Continue dirigindo a mesma cena pelo chat. Identificadores dos objetos e revisões permitem corrigir apenas o ponto indicado.",
             "Quando quiser discutir primeiro, diga “só planeje”. A proposta fica no chat até você pedir a criação.",
         ],

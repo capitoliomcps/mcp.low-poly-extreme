@@ -71,3 +71,4 @@ cinemateca/estudos/*
 !web/assets/*.md
 
 !timeline_guides.py
+!review_notes.py

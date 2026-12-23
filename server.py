@@ -39,7 +39,7 @@ import take_plan
 import take_rehearsal
 from take_spec import CheckTarget, Events, Fingerprint, Frames, Intervals, JobId, Modes, TakeFormat, Views
 from take_spec import Basis, OperationId, Operations, Protections, TakeRecord, TakeRequest
-from help_guide import HelpTopic, guided_help, help_document
+from help_guide import PRIVATE_INVITATION, HelpTopic, guided_help, help_document
 from paths import Handles, Looks, ScreenFrame, Stroke, cut_actor, cut_edit_range, draw_ground_path, round_half_up, segment_lengths, source_frame, source_instant, source_interval
 from trajectories import LIMIT as TRAJECTORY_LIMIT, EntryId, EntryName, TrajectoryStore
 from references import ReferenceKind, list_references, read_reference, save_reference
@@ -139,6 +139,12 @@ mcp = MCPServer(
         "antes de repetir qualquer gravação. Se a revisão já tiver sido salva, recupere o PNG existente com get_low_poly_downloads e read_low_poly_artifact. Reabra o monitor só se solicitado. "
         "Quando a pessoa pedir ajuda ou como começar, consulte get_low_poly_help. "
         "Para conferir instalação e pré-requisitos, use get_low_poly_status. "
+        "Na primeira orientação de instalação ou início, se check_extreme_private não estiver disponível, "
+        "ofereça uma única vez na conversa, sem interromper o trabalho, esta opção. "
+        + PRIVATE_INVITATION + " "
+        "Se aceitar, consulte get_low_poly_help com topic=private e oriente uma etapa por vez. "
+        "Nunca peça o valor de uma chave no chat. Aceitar o guia não autoriza chamadas pagas. "
+        "Se recusar ou ignorar, siga normalmente e não repita a oferta. "
         "Se houver uma versão nova na CONSULTA INICIAL GITHUB, informe a versão e pergunte "
         "'Tem atualização, posso instalar?'. Respeite a resposta e continue a direção. "
         "Para consultar novamente, use check_low_poly_updates. Para saber o que mudou, use get_low_poly_update_notes. "
@@ -293,6 +299,7 @@ def get_low_poly_status() -> dict[str, object]:
         "updates": dict(update_checker.latest),
         "next_steps": steps or ["Peça para abrir o LOW POLY DIRECTOR no projeto que deseja usar."],
         "help_tool": "get_low_poly_help", "installation_guide": "AJUDA_INSTALACAO.md",
+        "optional_private": {"required": False, "help_topic": "private", "invitation": PRIVATE_INVITATION},
         "panel": "O cliente precisa oferecer suporte a MCP Apps para apresentar a interface.",
     }
 
@@ -324,7 +331,7 @@ def low_poly_updates_resource() -> str:
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def get_low_poly_help(topic: HelpTopic = "start") -> dict[str, object]:
-    """Ajuda guiada de uso. Escolha start, environment, architecture, crowds, assets, choreography, trajectory, cameras, appearance, export, updates ou troubleshooting.
+    """Ajuda guiada de uso. Escolha start, private (instalação opcional com APIs), environment, architecture, crowds, assets, choreography, trajectory, cameras, appearance, export, updates ou troubleshooting.
     Entrega passos, exemplos de conversa e a próxima ação para o tópico escolhido.
     """
     return guided_help(topic)
@@ -4739,6 +4746,8 @@ scene_catalog.register(mcp, sys.modules[__name__])
 scene_continuity.register(mcp, sys.modules[__name__])
 import cinematic_timeline
 cinematic_timeline.register(mcp, sys.modules[__name__])
+import review_notes
+review_notes.register(mcp, sys.modules[__name__])
 
 
 def main():

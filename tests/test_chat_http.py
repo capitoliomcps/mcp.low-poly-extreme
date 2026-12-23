@@ -133,6 +133,12 @@ class HTTPTransportTests(unittest.IsolatedAsyncioTestCase):
                                  ["B05", "N04", "O04"])
                 tools={tool.name for tool in (await client.list_tools()).tools}
                 self.assertIn("get_low_poly_help",tools)
+                self.assertIn("Deseja instalar a versão -private?", initialized.instructions)
+                self.assertTrue(tools.isdisjoint({"check_extreme_private", "inspect_private_rule",
+                                                "interpret_private_scene", "narrate_private_scene"}))
+                option = await client.call_tool("get_low_poly_help", {"topic": "private"})
+                self.assertFalse(option.is_error)
+                self.assertIn("Nunca cole", option.structured_content["guide"])
                 self.assertIn("get_low_poly_downloads",tools)
                 help_result=await client.call_tool("get_low_poly_help",{"topic":"start"})
                 self.assertFalse(help_result.is_error,help_result.content)
